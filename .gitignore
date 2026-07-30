@@ -1,0 +1,48 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Local secrets & DB
+.env
+*.sqlite3
+db.sqlite3
+
+# Django
+media/
+staticfiles/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Unnecessary docs / notes
+*.md
+!README.md
+
+# Unnecessary text dumps (keep requirements)
+*.txt
+!requirements.txt
+
+# Postman & scratch
+postman/
+.tmp-conversations/
+
+# Generated / local junk
+openapi-schema.yml
+*.log
+tmp_*.py
