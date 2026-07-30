@@ -1,0 +1,162 @@
+from django.conf import settings
+from django.db import models
+
+from apps.accounts.models import Facility, Organization, TimeStampedModel
+from apps.claims.models import Patient
+
+
+class Encounter(TimeStampedModel):
+    class Status(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        IN_PROGRESS = "in_progress", "In Progress"
+        TRANSCRIBED = "transcribed", "Transcribed"
+        CODES_PROPOSED = "codes_proposed", "Codes Proposed"
+        ATTESTED = "attested", "Attested"
+        CLAIM_GENERATED = "claim_generated", "Claim Generated"
+        CANCELLED = "cancelled", "Cancelled"
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="encounters"
+    )
+    facility = models.ForeignKey(
+        Facility, on_delete=models.PROTECT, related_name="encounters"
+    )
+    patient = models.ForeignKey(
+        Patient, on_delete=models.PROTECT, related_name="encounters"
+    )
+    clinician = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="encounters",
+    )
+    care_setting = models.CharField(max_length=128, blank=True, default="outpatient")
+    encounter_date = models.DateTimeField()
+    started_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(
+        max_length=32, choices=Status.choices, default=Status.SCHEDULED
+    )
+    transcript = models.TextField(blank=True, default="")
+    transcript_segments = models.JSONField(default=list, blank=True)
+    soap_note = models.TextField(blank=True, default="")
+    chief_complaint = models.CharField(max_length=512, blank=True, default="")
+    preauth_ref = models.CharField(max_length=128, blank=True, default="")
+    nphies_status = models.CharField(max_length=64, blank=True, default="")
+    operational_notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "encounters"
+
+    def __str__(self):
+        return f"ENC-{self.pk} {self.patient}"
+
+
+class EncounterSession(TimeStampedModel):
+    class Status(models.TextChoices):
+        RECORDING = "recording", "Recording"
+        PROCESSING = "processing", "Processing"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    encounter = models.ForeignKey(
+        Encounter, on_delete=models.CASCADE, related_name="sessions"
+    )
+    session_key = models.CharField(max_length=128, blank=True, default="")
+    title = models.CharField(max_length=255, blank=True, default="")
+    audio_url = models.URLField(blank=True, default="")
+    duration_seconds = models.PositiveIntegerField(default=0)
+    transcript_text = models.TextField(blank=True, default="")
+    status = models.CharField(
+        max_length=32, choices=Status.choices, default=Status.RECORDING
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "encounter_sessions"
+
+
+class ClinicalFact(TimeStampedModel):
+    class FactType(models.TextChoices):
+        SYMPTOM = "symptom", "Symptom"
+        DIAGNOSIS_MENTION = "diagnosis_mention", "Diagnosis Mention"
+        PROCEDURE_MENTION = "procedure_mention", "Procedure Mention"
+        MEDICATION = "medication", "Medication"
+        HISTORY = "history", "History"
+        OTHER = "other", "Other"
+
+    encounter = models.ForeignKey(
+        Encounter, on_delete=models.CASCADE, related_name="clinical_facts"
+    )
+    fact_type = models.CharField(max_length=64, choices=FactType.choices)
+    text = models.TextField()
+    evidence_span = models.TextField(blank=True, default="")
+    speaker = models.CharField(max_length=64, blank=True, default="")
+    confidence = models.FloatField(default=0.0)
+    source = models.CharField(max_length=64, default="nlp")
+
+    class Meta:
+        db_table = "clinical_facts"
+
+
+class ProposedCode(TimeStampedModel):
+    class CodeSystem(models.TextChoices):
+        ICD10 = "ICD10", "ICD-10"
+        CPT = "CPT", "CPT"
+        EM = "EM", "E/M"
+        HCPCS = "HCPCS", "HCPCS"
+
+    encounter = models.ForeignKey(
+        Encounter, on_delete=models.CASCADE, related_name="proposed_codes"
+    )
+    session = models.ForeignKey(
+        EncounterSession,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="proposed_codes",
+    )
+    code_system = models.CharField(max_length=16, choices=CodeSystem.choices)
+    code = models.CharField(max_length=32)
+    description = models.CharField(max_length=512, blank=True, default="")
+    evidence_text = models.TextField(blank=True, default="")
+    start_time = models.CharField(max_length=32, blank=True, default="")
+    end_time = models.CharField(max_length=32, blank=True, default="")
+    confidence = models.FloatField(default=0.0)
+    proposed_by = models.CharField(max_length=64, default="system")
+
+    class Meta:
+        db_table = "proposed_codes"
+
+
+class AttestedCode(TimeStampedModel):
+    class Status(models.TextChoices):
+        ACCEPTED = "accepted", "Accepted"
+        MODIFIED = "modified", "Modified"
+        REJECTED = "rejected", "Rejected"
+
+    encounter = models.ForeignKey(
+        Encounter, on_delete=models.CASCADE, related_name="attested_codes"
+    )
+    proposed_code = models.ForeignKey(
+        ProposedCode,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="attestations",
+    )
+    clinician = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="attested_codes",
+    )
+    code_system = models.CharField(max_length=16, choices=ProposedCode.CodeSystem.choices)
+    code = models.CharField(max_length=32)
+    description = models.CharField(max_length=512, blank=True, default="")
+    status = models.CharField(
+        max_length=32, choices=Status.choices, default=Status.ACCEPTED
+    )
+    attested_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "attested_codes"

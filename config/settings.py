@@ -1,0 +1,224 @@
+from pathlib import Path
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-insecure-change-me")
+DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() in ("1", "true", "yes")
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    if h.strip()
+]
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "corsheaders",
+    "django_filters",
+    "rest_framework",
+    "drf_spectacular",
+    # Domain apps (models retained; only 4 resources exposed via API)
+    "apps.accounts",
+    "apps.encounters",
+    "apps.claims",
+    "apps.agents",
+    "apps.eligibility",
+    "apps.preauth",
+    "apps.rules",
+    "apps.rag",
+    "apps.audit",
+    "apps.documents",
+    "apps.integrations",
+    "apps.claim_submission",
+    "apps.reconciliation",
+    "apps.denials",
+    "apps.analytics",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+_DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}")
+
+if _DATABASE_URL.startswith("postgres"):
+    import urllib.parse as _url
+
+    _u = _url.urlparse(_DATABASE_URL)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": _u.path.lstrip("/"),
+            "USER": _u.username,
+            "PASSWORD": _u.password,
+            "HOST": _u.hostname,
+            "PORT": _u.port or 5432,
+        }
+    }
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "Asia/Dubai"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+MEDIA_URL = "media/"
+MEDIA_ROOT = BASE_DIR / "media"
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+AUTH_USER_MODEL = "accounts.User"
+
+
+CORS_ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,https://ijaza-fe.vercel.app",
+    ).split(",")
+    if o.strip()
+]
+CORS_ALLOW_CREDENTIALS = True
+
+# Cognito reserved for future federation (not default auth)
+COGNITO_REGION = os.getenv("COGNITO_REGION", "me-central-1")
+COGNITO_USER_POOL_ID = os.getenv("COGNITO_USER_POOL_ID", "")
+COGNITO_APP_CLIENT_ID = os.getenv("COGNITO_APP_CLIENT_ID", "")
+JWT_SIGNING_SECRET = os.getenv(
+    "JWT_SIGNING_SECRET", "dev-medexa-jwt-secret-change-me-32b"
+)
+JWT_ACCESS_TTL_HOURS = int(os.getenv("JWT_ACCESS_TTL_HOURS", "24"))
+
+AUTH_REQUIRED = os.getenv("AUTH_REQUIRED", "False").lower() in ("1", "true", "yes")
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": (
+        ["apps.accounts.authentication.MedexaJWTAuthentication"]
+        if AUTH_REQUIRED
+        else []
+    ),
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated"
+        if AUTH_REQUIRED
+        else "rest_framework.permissions.AllowAny",
+    ],
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 25,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Medexa API — Phase 1 (nested)",
+    "DESCRIPTION": (
+        "Phase 1 outpatient encounter→claim API for https://ijaza-fe.vercel.app.\n\n"
+        "Nested paths (trailing slash required):\n"
+        "- `/api/organization/{id}/facility/`\n"
+        "- `/api/organization/{id}/facility/{id}/patient/`\n"
+        "- `/api/patient/{id}/encounter/` (+ propose-codes / attest / generate-claim)\n"
+        "- `/api/claim/{id}/eligibility|preauth|human-review|divergence/`\n\n"
+        "Auth: optional locally (`AUTH_REQUIRED=False`). When enabled, use Bearer JWT from `/api/auth/signin/`.\n"
+        "Import OpenAPI into Postman: GET `/api/schema/`."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
+    "COMPONENT_SPLIT_REQUEST": True,
+    **(
+        {
+            "SECURITY": [{"BearerAuth": []}],
+            "APPEND_COMPONENTS": {
+                "securitySchemes": {
+                    "BearerAuth": {
+                        "type": "http",
+                        "scheme": "bearer",
+                        "bearerFormat": "JWT",
+                    }
+                }
+            },
+        }
+        if AUTH_REQUIRED
+        else {}
+    ),
+    "TAGS": [
+        {"name": "auth", "description": "Signup / signin / me"},
+        {"name": "organization", "description": "Tenancy: organization → facility"},
+        {"name": "patient", "description": "Patients under facility"},
+        {"name": "encounter", "description": "Encounters, codes, attestation"},
+        {"name": "claim", "description": "Claims and claim lines"},
+        {"name": "eligibility", "description": "Eligibility agent"},
+        {"name": "preauth", "description": "Pre-auth agent"},
+        {"name": "agent", "description": "Agent catalog, runs, reviews, divergences"},
+        {"name": "payer", "description": "Payer catalog"},
+        {"name": "rule", "description": "Rules engine"},
+        {"name": "rag", "description": "Knowledge documents"},
+        {"name": "document", "description": "Attachments"},
+        {"name": "audit", "description": "Audit log (read-only)"},
+    ],
+}
+
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/0")
+CELERY_TASK_TRACK_STARTED = True
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
+CELERY_TIMEZONE = TIME_ZONE
+
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+LLM_MODEL = os.getenv("LLM_MODEL", "llama3.1")
+LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))
