@@ -1,3 +1,38 @@
-from django.shortcuts import render
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-# Create your views here.
+from apps.agents.models import Agent
+from apps.audit.services import log_event
+from apps.claims.models import Claim
+from apps.common.nesting import get_profile, require_parent
+from apps.rules.services import run_agent_stub_with_rules
+
+
+class SubmissionRunView(APIView):
+    @extend_schema(
+        tags=["submission"],
+        summary="Run claim submission agent (rules stub)",
+        request=None,
+        responses={201: dict},
+    )
+    def post(self, request, claim_id=None):
+        claim = require_parent(Claim, claim_id)
+        profile = get_profile(request)
+        result = run_agent_stub_with_rules(
+            claim=claim,
+            agent_type=Agent.AgentType.SUBMISSION,
+            agent_name="Claim Submission Agent",
+        )
+        log_event(
+            action="submission.run",
+            entity_type="Claim",
+            entity_id=str(claim.id),
+            organization=claim.organization,
+            actor=profile,
+            actor_type="agent",
+            claim_id=claim.claim_number,
+            payload={"rule_count": result["rule_count"]},
+        )
+        return Response(result, status=status.HTTP_201_CREATED)

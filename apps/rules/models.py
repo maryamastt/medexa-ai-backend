@@ -6,35 +6,41 @@ from apps.claims.models import Payer
 
 
 class Rule(TimeStampedModel):
+    """Knowledge rule: layer (rule_type) × workflow step (which agent)."""
+
     class RuleType(models.TextChoices):
+        MEDEXA = "MEDEXA", "Medexa"
+        REGULATORY = "REGULATORY", "Regulatory"
+
+    class WorkflowStep(models.TextChoices):
         ELIGIBILITY = "eligibility", "Eligibility"
         PREAUTH = "preauth", "Pre-Authorization"
-        MEDICAL_NECESSITY = "medical_necessity", "Medical Necessity"
-        DOCUMENTATION = "documentation", "Documentation"
-        CODING = "coding", "Coding"
-        REGULATORY = "regulatory", "Regulatory"
-        LEARNED = "learned", "Learned"
+        SUBMISSION = "submission", "Claim Submission"
+        RECONCILIATION = "reconciliation", "Reconciliation"
+        DENIAL = "denial", "Denial"
+
+    class CodeSystem(models.TextChoices):
+        ICD10 = "ICD10", "ICD-10"
+        CPT = "CPT", "CPT"
+        HCPCS = "HCPCS", "HCPCS"
+
+    class Action(models.TextChoices):
+        BLOCK = "BLOCK", "Block"
+        FLAG = "FLAG", "Flag"
+        WARN = "WARN", "Warn"
 
     class Severity(models.TextChoices):
-        INFO = "info", "Info"
-        WARNING = "warning", "Warning"
-        ERROR = "error", "Error"
-        BLOCK = "block", "Block"
+        CRITICAL = "CRITICAL", "Critical"
+        HIGH = "HIGH", "High"
+        MEDIUM = "MEDIUM", "Medium"
+        LOW = "LOW", "Low"
 
     class Source(models.TextChoices):
-        DHA = "dha", "DHA"
-        DHPO = "dhpo", "DHPO"
-        PAYER = "payer", "Payer"
-        HOSPITAL = "hospital", "Hospital"
-        LEARNED = "learned", "Learned"
         MANUAL = "manual", "Manual"
+        ECLAIMLINK = "eClaimLink", "eClaimLink"
+        DIVERGENCE = "divergence", "Divergence"
 
-    class Status(models.TextChoices):
-        DRAFT = "draft", "Draft"
-        ACTIVE = "active", "Active"
-        DEPRECATED = "deprecated", "Deprecated"
-        REJECTED = "rejected", "Rejected"
-
+    rule_id = models.BigAutoField(primary_key=True)
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
@@ -44,9 +50,13 @@ class Rule(TimeStampedModel):
     )
     rule_code = models.CharField(max_length=64, unique=True)
     name = models.CharField(max_length=255)
-    rule_type = models.CharField(max_length=64, choices=RuleType.choices)
-    layer = models.CharField(max_length=64, blank=True, default="")
-    workflow_step = models.CharField(max_length=64, blank=True, default="")
+    rule_type = models.CharField(max_length=32, choices=RuleType.choices)
+    workflow_step = models.CharField(
+        max_length=32,
+        choices=WorkflowStep.choices,
+        null=True,
+        blank=True,
+    )
     payer = models.ForeignKey(
         Payer,
         on_delete=models.CASCADE,
@@ -54,22 +64,26 @@ class Rule(TimeStampedModel):
         blank=True,
         related_name="rules",
     )
-    code_system = models.CharField(max_length=16, blank=True, default="")
-    code = models.CharField(max_length=32, blank=True, default="")
-    condition_json = models.JSONField(default=dict)
-    action = models.CharField(max_length=128)
-    outcome = models.CharField(max_length=128, blank=True, default="")
-    severity = models.CharField(
-        max_length=16, choices=Severity.choices, default=Severity.WARNING
+    code_system = models.CharField(
+        max_length=16,
+        choices=CodeSystem.choices,
+        blank=True,
+        default="",
     )
-    source = models.CharField(max_length=32, choices=Source.choices, default=Source.MANUAL)
-    origin = models.CharField(max_length=64, blank=True, default="")
-    is_learned = models.BooleanField(default=False)
-    status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.DRAFT
+    code = models.CharField(max_length=32, null=True, blank=True)
+    condition_json = models.JSONField(default=dict)
+    action = models.CharField(
+        max_length=16, choices=Action.choices, default=Action.FLAG
+    )
+    severity = models.CharField(
+        max_length=16, choices=Severity.choices, default=Severity.MEDIUM
+    )
+    source = models.CharField(
+        max_length=32, choices=Source.choices, default=Source.MANUAL
     )
     effective_from = models.DateField(null=True, blank=True)
     effective_to = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

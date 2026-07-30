@@ -16,6 +16,9 @@ urlpatterns = [
     path("claim/<int:claim_id>/", include(claim_scoped_urlpatterns)),
     path("claim/<int:claim_id>/", include("apps.eligibility.urls")),
     path("claim/<int:claim_id>/", include("apps.preauth.urls")),
+    path("claim/<int:claim_id>/", include("apps.claim_submission.urls")),
+    path("claim/<int:claim_id>/", include("apps.reconciliation.urls")),
+    path("claim/<int:claim_id>/", include("apps.denials.urls")),
     # Catalog / cross-cutting
     path("payer/", include("apps.claims.urls")),
     path("agent/", include(catalog_urlpatterns)),

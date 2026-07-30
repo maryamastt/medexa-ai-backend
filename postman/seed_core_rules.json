@@ -1,0 +1,179 @@
+[
+  {
+    "rule_code": "MX-ELIG-001",
+    "name": "Coverage must be present and active",
+    "rule_type": "MEDEXA",
+    "workflow_step": "eligibility",
+    "payer": null,
+    "code_system": "",
+    "code": null,
+    "condition_json": {
+      "coverage_status_in": ["active"],
+      "require_coverage": true
+    },
+    "action": "BLOCK",
+    "severity": "CRITICAL",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "REG-ELIG-ACTIVE",
+    "name": "Inactive or expired coverage is not eligible",
+    "rule_type": "REGULATORY",
+    "workflow_step": "eligibility",
+    "payer": null,
+    "code_system": "",
+    "code": null,
+    "condition_json": {
+      "coverage_status_not_in": ["active"]
+    },
+    "action": "BLOCK",
+    "severity": "CRITICAL",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-ELIG-002",
+    "name": "Member ID required when payer is linked",
+    "rule_type": "MEDEXA",
+    "workflow_step": "eligibility",
+    "payer": null,
+    "code_system": "",
+    "code": null,
+    "condition_json": {
+      "require_member_id": true
+    },
+    "action": "FLAG",
+    "severity": "HIGH",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-PA-97110",
+    "name": "Pre-auth docs for therapeutic exercises (97110)",
+    "rule_type": "MEDEXA",
+    "workflow_step": "preauth",
+    "payer": null,
+    "code_system": "CPT",
+    "code": "97110",
+    "condition_json": {
+      "required_documents": ["therapy_notes"]
+    },
+    "action": "FLAG",
+    "severity": "HIGH",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-PA-72148",
+    "name": "Pre-auth for MRI lumbar spine (72148)",
+    "rule_type": "MEDEXA",
+    "workflow_step": "preauth",
+    "payer": null,
+    "code_system": "CPT",
+    "code": "72148",
+    "condition_json": {
+      "required_documents": ["clinical_indication", "prior_xray_or_us"]
+    },
+    "action": "FLAG",
+    "severity": "HIGH",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-PA-99213",
+    "name": "E/M visit should have SOAP / clinical notes",
+    "rule_type": "MEDEXA",
+    "workflow_step": "preauth",
+    "payer": null,
+    "code_system": "CPT",
+    "code": "99213",
+    "condition_json": {
+      "required_documents": ["soap_note"]
+    },
+    "action": "WARN",
+    "severity": "MEDIUM",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-SUB-001",
+    "name": "Claim must include at least one ICD diagnosis",
+    "rule_type": "MEDEXA",
+    "workflow_step": "submission",
+    "payer": null,
+    "code_system": "ICD10",
+    "code": null,
+    "condition_json": {
+      "require_icd": true
+    },
+    "action": "BLOCK",
+    "severity": "CRITICAL",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-SUB-002",
+    "name": "Claim must include at least one CPT/HCPCS procedure",
+    "rule_type": "MEDEXA",
+    "workflow_step": "submission",
+    "payer": null,
+    "code_system": "CPT",
+    "code": null,
+    "condition_json": {
+      "require_cpt": true
+    },
+    "action": "BLOCK",
+    "severity": "CRITICAL",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-SUB-003",
+    "name": "CPT should align with attested ICD (medical necessity)",
+    "rule_type": "MEDEXA",
+    "workflow_step": "submission",
+    "payer": null,
+    "code_system": "",
+    "code": null,
+    "condition_json": {
+      "require_cpt_icd_alignment": true
+    },
+    "action": "FLAG",
+    "severity": "HIGH",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-REC-001",
+    "name": "Investigate paid amount vs billed variance",
+    "rule_type": "MEDEXA",
+    "workflow_step": "reconciliation",
+    "payer": null,
+    "code_system": "",
+    "code": null,
+    "condition_json": {
+      "flag_on_payment_variance": true
+    },
+    "action": "FLAG",
+    "severity": "MEDIUM",
+    "source": "manual",
+    "is_active": true
+  },
+  {
+    "rule_code": "MX-DEN-001",
+    "name": "Missing clinical docs — prioritize appeal pack",
+    "rule_type": "MEDEXA",
+    "workflow_step": "denial",
+    "payer": null,
+    "code_system": "",
+    "code": null,
+    "condition_json": {
+      "required_documents": ["clinical_notes", "denial_letter"]
+    },
+    "action": "FLAG",
+    "severity": "HIGH",
+    "source": "manual",
+    "is_active": true
+  }
+]

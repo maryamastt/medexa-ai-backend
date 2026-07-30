@@ -78,17 +78,17 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             confidence = 0.9
             explanation = "Coverage active; deterministic eligibility passed."
 
-        from django.db.models import Q
-
         from apps.rules.models import Rule
+        from apps.rules.services import rules_for_step
 
-        fired = list(
-            Rule.objects.filter(
-                status=Rule.Status.ACTIVE, rule_type=Rule.RuleType.ELIGIBILITY
-            )
-            .filter(Q(payer__isnull=True) | Q(payer=claim.payer))
-            .values_list("id", flat=True)
+        rules = list(
+            rules_for_step(Rule.WorkflowStep.ELIGIBILITY, payer=claim.payer)
         )
+        fired = [r.pk for r in rules]
+        if any(r.action == Rule.Action.BLOCK for r in rules):
+            result = EligibilityCheck.Result.NEEDS_REVIEW
+            confidence = min(confidence, 0.55)
+            explanation = f"{explanation} BLOCK eligibility rule(s) cited."
 
         decision_map = {
             EligibilityCheck.Result.ELIGIBLE: AgentDecision.Decision.ELIGIBLE,

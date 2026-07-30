@@ -1,4 +1,3 @@
-from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import serializers, status, viewsets
@@ -11,6 +10,7 @@ from apps.claims.models import Claim, ClaimStatusHistory
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.preauth.models import PreAuthRequest
 from apps.rules.models import Rule
+from apps.rules.services import rules_for_step
 
 
 class PreAuthRequestSerializer(serializers.ModelSerializer):
@@ -65,17 +65,16 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
         )
 
         cpt_codes = [ln.cpt_code for ln in claim.lines.all() if ln.cpt_code]
-        rules = Rule.objects.filter(
-            status=Rule.Status.ACTIVE,
-            rule_type=Rule.RuleType.PREAUTH,
-        ).filter(Q(payer__isnull=True) | Q(payer=claim.payer))
+        rules = rules_for_step(Rule.WorkflowStep.PREAUTH, payer=claim.payer)
 
         fired = []
         required_docs = []
         for rule in rules:
-            if rule.code and rule.code in cpt_codes:
-                fired.append(rule.id)
-                required_docs.extend(rule.condition_json.get("required_documents", []))
+            # Code-specific rules fire only when CPT matches; blank code = applies to all
+            if rule.code and rule.code not in cpt_codes:
+                continue
+            fired.append(rule.pk)
+            required_docs.extend(rule.condition_json.get("required_documents", []))
 
         if fired:
             result = PreAuthRequest.Result.REQUIRED

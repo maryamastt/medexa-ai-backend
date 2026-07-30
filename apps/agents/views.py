@@ -245,26 +245,40 @@ class DivergenceViewSet(NestedViewMixin, viewsets.ModelViewSet):
         ):
             from apps.rules.models import Rule
 
+            from apps.rules.services import normalize_workflow_step
+
             candidate = request.data.get("learned_rule_candidate") or {}
+            step = normalize_workflow_step(
+                candidate.get("workflow_step") or divergence.workflow_step
+            )
+            action = candidate.get("action", Rule.Action.FLAG)
+            if action not in Rule.Action.values:
+                action = Rule.Action.FLAG
+            severity = candidate.get("severity", Rule.Severity.MEDIUM)
+            if severity not in Rule.Severity.values:
+                severity = Rule.Severity.MEDIUM
             rule = Rule.objects.create(
                 organization=divergence.claim.organization,
                 rule_code=candidate.get(
                     "rule_code", f"LRN-{divergence.id}-{int(timezone.now().timestamp())}"
                 ),
                 name=candidate.get("name", f"Learned from divergence {divergence.id}"),
-                rule_type=Rule.RuleType.LEARNED,
+                rule_type=Rule.RuleType.MEDEXA,
+                workflow_step=step,
                 payer=divergence.claim.payer,
+                code_system=candidate.get("code_system", ""),
+                code=candidate.get("code"),
                 condition_json=candidate.get("condition_json", {}),
-                action=candidate.get("action", "needs_review"),
-                severity=candidate.get("severity", Rule.Severity.WARNING),
-                source=Rule.Source.LEARNED,
-                status=Rule.Status.DRAFT,
+                action=action,
+                severity=severity,
+                source=Rule.Source.DIVERGENCE,
+                is_active=False,
                 created_by=profile,
             )
             divergence.learned_rule = rule
             divergence.learned_rule_candidate = candidate
             divergence.status = Divergence.Status.LEARNED_RULE_CREATED
-            learned = rule.id
+            learned = rule.pk
 
         divergence.save()
         log_event(

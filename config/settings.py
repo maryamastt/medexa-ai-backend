@@ -168,8 +168,9 @@ SPECTACULAR_SETTINGS = {
         "- `/api/organization/{id}/facility/`\n"
         "- `/api/organization/{id}/facility/{id}/patient/`\n"
         "- `/api/patient/{id}/encounter/` (+ propose-codes / attest / generate-claim)\n"
-        "- `/api/claim/{id}/eligibility|preauth|human-review|divergence/`\n\n"
+        "- `/api/claim/{id}/eligibility|preauth|submission|reconciliation|denial/run/`\n\n"
         "Auth: optional locally (`AUTH_REQUIRED=False`). When enabled, use Bearer JWT from `/api/auth/signin/`.\n"
+        "Rules: layers × workflow steps — see RULES.md.\n"
         "Import OpenAPI into Postman: GET `/api/schema/`."
     ),
     "VERSION": "1.0.0",
@@ -200,9 +201,12 @@ SPECTACULAR_SETTINGS = {
         {"name": "claim", "description": "Claims and claim lines"},
         {"name": "eligibility", "description": "Eligibility agent"},
         {"name": "preauth", "description": "Pre-auth agent"},
+        {"name": "submission", "description": "Claim submission agent (rules stub)"},
+        {"name": "reconciliation", "description": "Reconciliation agent (rules stub)"},
+        {"name": "denial", "description": "Denial agent (rules stub)"},
         {"name": "agent", "description": "Agent catalog, runs, reviews, divergences"},
         {"name": "payer", "description": "Payer catalog"},
-        {"name": "rule", "description": "Rules engine"},
+        {"name": "rule", "description": "Rules engine (layers × steps)"},
         {"name": "rag", "description": "Knowledge documents"},
         {"name": "document", "description": "Attachments"},
         {"name": "audit", "description": "Audit log (read-only)"},

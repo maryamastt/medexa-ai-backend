@@ -10,9 +10,26 @@ class RuleCitationInline(admin.TabularInline):
 
 @admin.register(Rule)
 class RuleAdmin(admin.ModelAdmin):
-    list_display = ("id", "rule_code", "name", "rule_type", "status", "payer")
+    list_display = (
+        "rule_id",
+        "rule_code",
+        "name",
+        "rule_type",
+        "workflow_step",
+        "action",
+        "severity",
+        "is_active",
+        "payer",
+    )
     search_fields = ("rule_code", "name", "code")
-    list_filter = ("rule_type", "status", "source", "is_learned")
+    list_filter = (
+        "rule_type",
+        "workflow_step",
+        "is_active",
+        "source",
+        "action",
+        "severity",
+    )
     raw_id_fields = ("organization", "payer", "created_by")
     inlines = [RuleCitationInline]
 

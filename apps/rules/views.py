@@ -1,9 +1,6 @@
 from drf_spectacular.utils import extend_schema, extend_schema_view
-from rest_framework import serializers, status, viewsets
-from rest_framework.decorators import action
-from rest_framework.response import Response
+from rest_framework import serializers, viewsets
 
-from apps.rag.models import EmbeddingChunk, KnowledgeDocument
 from apps.rules.models import Rule, RuleCitation
 
 
@@ -19,11 +16,12 @@ class RuleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Rule
         fields = (
-            "id",
+            "rule_id",
             "organization",
             "rule_code",
             "name",
             "rule_type",
+            "workflow_step",
             "payer",
             "code_system",
             "code",
@@ -31,14 +29,15 @@ class RuleSerializer(serializers.ModelSerializer):
             "action",
             "severity",
             "source",
-            "status",
             "effective_from",
             "effective_to",
+            "is_active",
             "created_by",
             "citations",
             "created_at",
             "updated_at",
         )
+        read_only_fields = ("rule_id", "created_at", "updated_at")
 
 
 @extend_schema_view(
@@ -52,7 +51,16 @@ class RuleSerializer(serializers.ModelSerializer):
 class RuleViewSet(viewsets.ModelViewSet):
     queryset = Rule.objects.prefetch_related("citations").select_related("payer")
     serializer_class = RuleSerializer
-    filterset_fields = ("rule_type", "payer", "status", "source", "organization")
+    filterset_fields = (
+        "rule_type",
+        "workflow_step",
+        "payer",
+        "is_active",
+        "source",
+        "organization",
+        "action",
+        "severity",
+    )
     search_fields = ("rule_code", "name", "code")
 
 

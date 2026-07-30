@@ -15,3 +15,9 @@ build/
 .coverage
 htmlcov/
 .DS_Store
+sqlite_dump.json
+.env.example
+FRONTEND_INTEGRATION.md
+MEDEXA_CONTEXT.md
+SCHEMA.md
+RULES.md
