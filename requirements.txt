@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 Django>=5.0,<6
 djangorestframework>=3.15
 django-cors-headers>=4.4
@@ -9,3 +10,10 @@ PyJWT[crypto]>=2.9
 celery>=5.4
 redis>=5.0
 gunicorn>=22.0
+=======
+Django>=5.1,<6.0
+djangorestframework>=3.15,<4.0
+drf-spectacular>=0.28,<1.0
+django-cors-headers>=4.4,<5.0
+python-dotenv>=1.0,<2.0
+>>>>>>> 135a1eb (feat: integrate eligibility agent mock API)
