@@ -112,3 +112,27 @@ class PersistRuleCitationTests(TestCase):
         self.assertEqual(results[0]["result"], "PASS")
         self.assertEqual(results[0]["rule_code"], "CITE-API")
         self.assertEqual(results[0]["claim_id"], self.claim.pk)
+
+    def test_eligibility_run_ssot_no_triple_write(self):
+        """Outcome on check/decision; rule results only on RuleCitation; API derives ids."""
+        from apps.agents.models import AgentDecision
+        from apps.eligibility.models import EligibilityCheck
+        from apps.eligibility.views import EligibilityCheckSerializer
+
+        rule = self._rule(rule_code="CITE-SSOT")
+        url = reverse("eligibility-run", kwargs={"claim_id": self.claim.pk})
+        resp = self.client.post(url)
+        self.assertEqual(resp.status_code, 201)
+        body = resp.json()
+        self.assertEqual(body["cited_rule_ids"], [rule.rule_id])
+
+        check = EligibilityCheck.objects.get(pk=body["id"])
+        self.assertEqual(check.cited_rule_ids, [])
+        decision = AgentDecision.objects.get(agent_run=check.agent_run)
+        self.assertEqual(decision.cited_rules.count(), 0)
+        self.assertEqual(
+            RuleCitation.objects.filter(agent_run=check.agent_run).count(), 1
+        )
+        self.assertEqual(
+            EligibilityCheckSerializer(check).data["cited_rule_ids"], [rule.rule_id]
+        )

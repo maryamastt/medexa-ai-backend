@@ -39,6 +39,8 @@ class AgentRunSerializer(serializers.ModelSerializer):
 
 
 class AgentDecisionSerializer(serializers.ModelSerializer):
+    cited_rules = serializers.SerializerMethodField()
+
     class Meta:
         model = AgentDecision
         fields = (
@@ -55,6 +57,11 @@ class AgentDecisionSerializer(serializers.ModelSerializer):
             "cited_chunks",
             "created_at",
         )
+
+    def get_cited_rules(self, obj):
+        from apps.rules.citations import rule_ids_for_run
+
+        return rule_ids_for_run(obj.agent_run)
 
 
 class HumanReviewSerializer(serializers.ModelSerializer):
@@ -128,7 +135,9 @@ class AgentRunViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
     retrieve=extend_schema(tags=["agent"], summary="Get agent decision"),
 )
 class AgentDecisionViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = AgentDecision.objects.select_related("agent_run")
+    queryset = AgentDecision.objects.select_related("agent_run").prefetch_related(
+        "agent_run__rule_citations"
+    )
     serializer_class = AgentDecisionSerializer
     parent_lookups = {"claim_id": "agent_run__claim_id"}
     filterset_fields = ("agent_run", "decision")

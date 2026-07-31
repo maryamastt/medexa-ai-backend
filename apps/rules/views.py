@@ -11,6 +11,8 @@ from apps.rules.services import publish_or_replace_rule, retire_rule
 class RuleCitationSerializer(serializers.ModelSerializer):
     rule_code = serializers.CharField(source="rule.rule_code", read_only=True)
     rule_name = serializers.CharField(source="rule.name", read_only=True)
+    rule_type = serializers.CharField(source="rule.rule_type", read_only=True)
+    rule_source = serializers.CharField(source="rule.source", read_only=True)
     rule_action = serializers.CharField(source="rule.action", read_only=True)
     rule_severity = serializers.CharField(source="rule.severity", read_only=True)
     workflow_step = serializers.CharField(source="rule.workflow_step", read_only=True)
@@ -25,6 +27,8 @@ class RuleCitationSerializer(serializers.ModelSerializer):
             "rule",
             "rule_code",
             "rule_name",
+            "rule_type",
+            "rule_source",
             "rule_action",
             "rule_severity",
             "workflow_step",
