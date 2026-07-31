@@ -5,6 +5,19 @@ from apps.accounts.models import Facility, Organization, TimeStampedModel
 from apps.claims.models import Patient
 
 
+class DisplayCodeCounter(models.Model):
+    """Per-prefix counter for human-readable display codes (EN-1, AS-1, …)."""
+
+    prefix = models.CharField(max_length=8, primary_key=True)
+    value = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "display_code_counters"
+
+    def __str__(self):
+        return f"{self.prefix}={self.value}"
+
+
 class Encounter(TimeStampedModel):
     class Status(models.TextChoices):
         SCHEDULED = "scheduled", "Scheduled"
@@ -13,7 +26,16 @@ class Encounter(TimeStampedModel):
         CODES_PROPOSED = "codes_proposed", "Codes Proposed"
         ATTESTED = "attested", "Attested"
         CLAIM_GENERATED = "claim_generated", "Claim Generated"
+        COMPLETED = "completed", "Completed"  # ambient listening session complete
         CANCELLED = "cancelled", "Cancelled"
+
+    class Language(models.TextChoices):
+        AR = "ar", "Arabic"
+        EN = "en", "English"
+        MIXED = "mixed", "Mixed"
+        UNKNOWN = "unknown", "Unknown"
+
+    DISPLAY_CODE_PREFIX = "EN"
 
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="encounters"
@@ -36,6 +58,16 @@ class Encounter(TimeStampedModel):
     status = models.CharField(
         max_length=32, choices=Status.choices, default=Status.SCHEDULED
     )
+    primary_language_hint = models.CharField(
+        max_length=10,
+        choices=Language.choices,
+        default=Language.UNKNOWN,
+        blank=True,
+    )
+    sequence_id = models.PositiveIntegerField(unique=True, editable=False, null=True)
+    display_code = models.CharField(
+        max_length=32, unique=True, db_index=True, editable=False, null=True, blank=True
+    )
     transcript = models.TextField(blank=True, default="")
     transcript_segments = models.JSONField(default=list, blank=True)
     soap_note = models.TextField(blank=True, default="")
@@ -47,8 +79,19 @@ class Encounter(TimeStampedModel):
     class Meta:
         db_table = "encounters"
 
+    def save(self, *args, **kwargs):
+        if self.sequence_id is None:
+            from apps.ambient_listening.ambient_listening.display_codes import (
+                allocate_sequence_id,
+            )
+
+            self.sequence_id = allocate_sequence_id(self.DISPLAY_CODE_PREFIX)
+        if not self.display_code and self.sequence_id is not None:
+            self.display_code = f"{self.DISPLAY_CODE_PREFIX}-{self.sequence_id}"
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"ENC-{self.pk} {self.patient}"
+        return f"{self.display_code or f'ENC-{self.pk}'} {self.patient}"
 
 
 class EncounterSession(TimeStampedModel):

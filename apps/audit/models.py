@@ -21,6 +21,13 @@ class AuditEvent(models.Model):
         blank=True,
         related_name="audit_events",
     )
+    encounter = models.ForeignKey(
+        "encounters.Encounter",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="audit_events",
+    )
     actor_type = models.CharField(max_length=32, default="user")
     action = models.CharField(max_length=128)
     entity_type = models.CharField(max_length=64)

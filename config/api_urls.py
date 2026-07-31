@@ -30,4 +30,6 @@ urlpatterns = [
     path("document/", include("apps.documents.urls")),
     path("audit/", include("apps.audit.urls")),
     path("me/", include(me_urlpatterns)),
+    # Ambient Listening foundation APIs
+    path("ambient/", include("apps.ambient_listening.urls")),
 ]
