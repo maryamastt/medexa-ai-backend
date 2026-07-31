@@ -85,6 +85,8 @@ class DivergenceSerializer(serializers.ModelSerializer):
             "claim",
             "agent_decision",
             "human_review",
+            "workflow_step",
+            "scenario_key",
             "resolution",
             "status",
             "learned_rule_candidate",
@@ -93,7 +95,12 @@ class DivergenceSerializer(serializers.ModelSerializer):
             "resolved_at",
             "created_at",
         )
-        read_only_fields = ("claim", "resolved_by", "resolved_at")
+        read_only_fields = (
+            "claim",
+            "scenario_key",
+            "resolved_by",
+            "resolved_at",
+        )
 
 
 @extend_schema_view(
@@ -154,10 +161,17 @@ class HumanReviewViewSet(NestedViewMixin, viewsets.ModelViewSet):
             HumanReview.Decision.REJECT,
         }
         if disagrees:
+            from apps.rules.services import WORKFLOW_BY_AGENT
+
+            step = ""
+            agent = getattr(agent_decision.agent_run, "agent", None)
+            if agent:
+                step = WORKFLOW_BY_AGENT.get(agent.agent_type, "") or ""
             Divergence.objects.create(
                 claim=review.claim,
                 agent_decision=agent_decision,
                 human_review=review,
+                workflow_step=step,
                 status=Divergence.Status.OPEN,
             )
 
@@ -210,13 +224,22 @@ class DivergenceViewSet(NestedViewMixin, viewsets.ModelViewSet):
 
     @extend_schema(
         tags=["agent"],
-        summary="Resolve divergence; optionally create learned rule",
+        summary="Resolve divergence; count toward learned-rule threshold",
+        description=(
+            "On resolution=human_correct, counts same-scenario divergences. "
+            "At threshold (3) creates a pending MEDEXA learned rule "
+            "(source=divergence). Pass create_learned_rule=true to force-create "
+            "before threshold. Then use /api/rule/{id}/activate|decline|modify/."
+        ),
         request={
             "application/json": {
                 "type": "object",
                 "properties": {
                     "resolution": {"type": "string"},
-                    "create_learned_rule": {"type": "boolean"},
+                    "create_learned_rule": {
+                        "type": "boolean",
+                        "description": "Force create pending learned rule before threshold",
+                    },
                     "learned_rule_candidate": {"type": "object"},
                 },
                 "required": ["resolution"],
@@ -237,50 +260,34 @@ class DivergenceViewSet(NestedViewMixin, viewsets.ModelViewSet):
         divergence.status = Divergence.Status.RESOLVED
         divergence.resolved_by = profile
         divergence.resolved_at = timezone.now()
+        divergence.save(
+            update_fields=[
+                "resolution",
+                "status",
+                "resolved_by",
+                "resolved_at",
+                "updated_at",
+            ]
+        )
 
-        learned = None
-        if (
-            resolution == Divergence.Resolution.HUMAN_CORRECT
-            and request.data.get("create_learned_rule")
-        ):
-            from apps.rules.models import Rule
-
-            from apps.rules.services import normalize_workflow_step
+        learn_meta = None
+        if resolution == Divergence.Resolution.HUMAN_CORRECT:
+            from apps.rules.learned import process_human_correct_divergence
 
             candidate = request.data.get("learned_rule_candidate") or {}
-            step = normalize_workflow_step(
-                candidate.get("workflow_step") or divergence.workflow_step
+            if request.data.get("learned_rule_candidate") is not None:
+                divergence.learned_rule_candidate = candidate
+                divergence.save(
+                    update_fields=["learned_rule_candidate", "updated_at"]
+                )
+            learn_meta = process_human_correct_divergence(
+                divergence,
+                profile=profile,
+                candidate=candidate,
+                force_create=bool(request.data.get("create_learned_rule")),
             )
-            action = candidate.get("action", Rule.Action.FLAG)
-            if action not in Rule.Action.values:
-                action = Rule.Action.FLAG
-            severity = candidate.get("severity", Rule.Severity.MEDIUM)
-            if severity not in Rule.Severity.values:
-                severity = Rule.Severity.MEDIUM
-            rule = Rule.objects.create(
-                organization=divergence.claim.organization,
-                rule_code=candidate.get(
-                    "rule_code", f"LRN-{divergence.id}-{int(timezone.now().timestamp())}"
-                ),
-                name=candidate.get("name", f"Learned from divergence {divergence.id}"),
-                rule_type=Rule.RuleType.MEDEXA,
-                workflow_step=step,
-                payer=divergence.claim.payer,
-                code_system=candidate.get("code_system", ""),
-                code=candidate.get("code"),
-                condition_json=candidate.get("condition_json", {}),
-                action=action,
-                severity=severity,
-                source=Rule.Source.DIVERGENCE,
-                is_active=False,
-                created_by=profile,
-            )
-            divergence.learned_rule = rule
-            divergence.learned_rule_candidate = candidate
-            divergence.status = Divergence.Status.LEARNED_RULE_CREATED
-            learned = rule.pk
+            divergence.refresh_from_db()
 
-        divergence.save()
         log_event(
             action="divergence.resolved",
             entity_type="Divergence",
@@ -288,6 +295,12 @@ class DivergenceViewSet(NestedViewMixin, viewsets.ModelViewSet):
             organization=divergence.claim.organization,
             actor=profile,
             claim_id=divergence.claim.claim_number,
-            payload={"resolution": resolution, "learned_rule_id": learned},
+            payload={
+                "resolution": resolution,
+                "learned": learn_meta,
+            },
         )
-        return Response(DivergenceSerializer(divergence).data)
+        data = DivergenceSerializer(divergence).data
+        if learn_meta:
+            data["learned_meta"] = learn_meta
+        return Response(data)

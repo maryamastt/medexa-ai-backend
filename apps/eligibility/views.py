@@ -9,6 +9,10 @@ from apps.audit.services import log_event
 from apps.claims.models import Claim, ClaimStatusHistory
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.eligibility.models import EligibilityCheck
+from apps.rules.citations import persist_rule_citations
+from apps.rules.evaluation import evaluate_rules
+from apps.rules.models import Rule
+from apps.rules.services import rules_for_step
 
 
 class EligibilityCheckSerializer(serializers.ModelSerializer):
@@ -29,6 +33,93 @@ class EligibilityCheckSerializer(serializers.ModelSerializer):
         read_only_fields = ("claim",)
 
 
+def _map_eligibility_outcome(claim, evaluation) -> tuple:
+    """Return result, confidence, missing, explanation, cited from evaluation + coverage fallback."""
+    coverage = claim.coverage
+    missing: list = []
+    failed = evaluation.failed
+    cited = [i.rule_id for i in failed] or [i.rule_id for i in evaluation.evaluated]
+
+    coverage_block_fail = any(
+        (not i.passed)
+        and i.action == Rule.Action.BLOCK
+        and (
+            "coverage_status" in i.evidence
+            or "coverage_present" in i.evidence
+            or "coverage" in i.message.lower()
+        )
+        for i in failed
+    )
+
+    if evaluation.has_block_failure:
+        if coverage_block_fail or (
+            coverage is not None and coverage.status != coverage.Status.ACTIVE
+        ):
+            result = EligibilityCheck.Result.NOT_ELIGIBLE
+            confidence = 0.9
+        else:
+            result = EligibilityCheck.Result.NEEDS_REVIEW
+            confidence = 0.55
+        parts = [f.message for f in failed[:3]]
+        explanation = (
+            f"Rule evaluation failed (risk={evaluation.total_risk_score}). "
+            + " ".join(parts)
+        )
+        missing.extend(evaluation.missing_documents)
+        if coverage is None:
+            missing.append("coverage")
+        return result, confidence, missing, explanation, cited
+
+    if failed:
+        # FLAG/WARN only
+        explanation = (
+            f"Eligibility passed with warnings (risk={evaluation.total_risk_score}). "
+            + " ".join(f.message for f in failed[:3])
+        )
+        return (
+            EligibilityCheck.Result.ELIGIBLE,
+            max(0.6, 0.95 - 0.05 * len(failed)),
+            evaluation.missing_documents,
+            explanation,
+            cited,
+        )
+
+    # No rule failures — fallback coverage check if no rules evaluated
+    if not evaluation.evaluated:
+        if coverage is None:
+            return (
+                EligibilityCheck.Result.NEEDS_REVIEW,
+                0.4,
+                ["coverage"],
+                "No coverage linked to claim; no eligibility rules evaluated.",
+                [],
+            )
+        if coverage.status != coverage.Status.ACTIVE:
+            return (
+                EligibilityCheck.Result.NOT_ELIGIBLE,
+                0.95,
+                [],
+                f"Coverage status is {coverage.status}.",
+                [],
+            )
+        return (
+            EligibilityCheck.Result.ELIGIBLE,
+            0.9,
+            [],
+            "Coverage active; no eligibility rules failed.",
+            [],
+        )
+
+    return (
+        EligibilityCheck.Result.ELIGIBLE,
+        0.9,
+        [],
+        f"All {len(evaluation.evaluated)} eligibility rule(s) passed "
+        f"(risk={evaluation.total_risk_score}).",
+        [i.rule_id for i in evaluation.evaluated],
+    )
+
+
 @extend_schema_view(
     list=extend_schema(tags=["eligibility"], summary="List eligibility checks for claim"),
     retrieve=extend_schema(tags=["eligibility"], summary="Get eligibility check"),
@@ -41,7 +132,7 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
 
     @extend_schema(
         tags=["eligibility"],
-        summary="Run eligibility agent (stub)",
+        summary="Run eligibility agent (rule evaluation)",
         request=None,
         responses={201: EligibilityCheckSerializer},
     )
@@ -62,33 +153,18 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             started_at=now,
         )
 
-        coverage = claim.coverage
-        missing = []
-        if coverage is None:
-            result = EligibilityCheck.Result.NEEDS_REVIEW
-            missing.append("coverage")
-            confidence = 0.4
-            explanation = "No coverage linked to claim."
-        elif coverage.status != coverage.Status.ACTIVE:
-            result = EligibilityCheck.Result.NOT_ELIGIBLE
-            confidence = 0.95
-            explanation = f"Coverage status is {coverage.status}."
-        else:
-            result = EligibilityCheck.Result.ELIGIBLE
-            confidence = 0.9
-            explanation = "Coverage active; deterministic eligibility passed."
-
-        from apps.rules.models import Rule
-        from apps.rules.services import rules_for_step
-
         rules = list(
             rules_for_step(Rule.WorkflowStep.ELIGIBILITY, payer=claim.payer)
         )
-        fired = [r.pk for r in rules]
-        if any(r.action == Rule.Action.BLOCK for r in rules):
-            result = EligibilityCheck.Result.NEEDS_REVIEW
-            confidence = min(confidence, 0.55)
-            explanation = f"{explanation} BLOCK eligibility rule(s) cited."
+        evaluation = evaluate_rules(claim, rules)
+        result, confidence, missing, explanation, cited = _map_eligibility_outcome(
+            claim, evaluation
+        )
+        # Claim Room: persist PASS/FAIL for every evaluated rule
+        persist_rule_citations(run, evaluation)
+        # Prefer all evaluated ids for M2M when present
+        if evaluation.evaluated:
+            cited = [i.rule_id for i in evaluation.evaluated]
 
         decision_map = {
             EligibilityCheck.Result.ELIGIBLE: AgentDecision.Decision.ELIGIBLE,
@@ -101,14 +177,17 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             confidence_score=confidence,
             reasoning_text=explanation,
             missing_info=missing,
+            risk_flags=[f"risk:{evaluation.total_risk_score}"]
+            if evaluation.total_risk_score
+            else [],
             recommended_action=(
                 "Proceed to pre-auth"
                 if result == EligibilityCheck.Result.ELIGIBLE
                 else "Human review"
             ),
         )
-        if fired:
-            decision.cited_rules.set(fired)
+        if cited:
+            decision.cited_rules.set(cited)
 
         run.status = AgentRun.Status.COMPLETED
         run.completed_at = timezone.now()
@@ -116,12 +195,12 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
 
         check = EligibilityCheck.objects.create(
             claim=claim,
-            coverage=coverage,
+            coverage=claim.coverage,
             agent_run=run,
             result=result,
             confidence_score=confidence,
             missing_information=missing,
-            cited_rule_ids=fired,
+            cited_rule_ids=cited,
             explanation=explanation,
         )
 
@@ -144,8 +223,13 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             actor=profile,
             actor_type="agent",
             claim_id=claim.claim_number,
-            payload={"result": result, "confidence": confidence},
+            payload={
+                "result": result,
+                "confidence": confidence,
+                "risk_score": evaluation.total_risk_score,
+                "failed_rules": [i.rule_code for i in evaluation.failed],
+            },
         )
-        return Response(
-            EligibilityCheckSerializer(check).data, status=status.HTTP_201_CREATED
-        )
+        data = EligibilityCheckSerializer(check).data
+        data["evaluation"] = evaluation.to_dict()
+        return Response(data, status=status.HTTP_201_CREATED)

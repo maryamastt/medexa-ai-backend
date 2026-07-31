@@ -40,6 +40,13 @@ class Rule(TimeStampedModel):
         ECLAIMLINK = "eClaimLink", "eClaimLink"
         DIVERGENCE = "divergence", "Divergence"
 
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"  # learned: awaiting activate/decline/modify
+        ACTIVE = "active", "Active"
+        REPLACED = "replaced", "Replaced"
+        RETIRED = "retired", "Retired"
+        DECLINED = "declined", "Declined"  # learned: human declined
+
     rule_id = models.BigAutoField(primary_key=True)
     organization = models.ForeignKey(
         Organization,
@@ -48,7 +55,8 @@ class Rule(TimeStampedModel):
         blank=True,
         related_name="rules",
     )
-    rule_code = models.CharField(max_length=64, unique=True)
+    # Not globally unique: history rows share rule_code; one live row (effective_to null).
+    rule_code = models.CharField(max_length=64, db_index=True)
     name = models.CharField(max_length=255)
     rule_type = models.CharField(max_length=32, choices=RuleType.choices)
     workflow_step = models.CharField(
@@ -81,9 +89,30 @@ class Rule(TimeStampedModel):
     source = models.CharField(
         max_length=32, choices=Source.choices, default=Source.MANUAL
     )
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.ACTIVE
+    )
+    # null effective_to = currently live version
     effective_from = models.DateField(null=True, blank=True)
     effective_to = models.DateField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    # Learned-rule provenance + support
+    scenario_key = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    support_count = models.PositiveIntegerField(default=0)
+    source_divergence = models.ForeignKey(
+        "agents.Divergence",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="triggered_learned_rules",
+    )
+    superseded_by = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="supersedes",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -94,17 +123,49 @@ class Rule(TimeStampedModel):
 
     class Meta:
         db_table = "rules"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["rule_code"],
+                condition=models.Q(effective_to__isnull=True),
+                name="uniq_live_rule_code",
+            )
+        ]
 
     def __str__(self):
-        return f"{self.rule_code}: {self.name}"
+        return f"{self.rule_code}: {self.name} [{self.status}]"
 
 
 class RuleCitation(TimeStampedModel):
-    rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="citations")
-    title = models.CharField(max_length=255)
-    reference = models.CharField(max_length=255, blank=True, default="")
-    url = models.URLField(blank=True, default="")
-    excerpt = models.TextField(blank=True, default="")
+    """
+    Per agent-run evaluation record for Claim Room.
+    One row per rule evaluated on a run (PASS or FAIL + detail).
+    """
+
+    class Result(models.TextChoices):
+        PASS = "PASS", "Pass"
+        FAIL = "FAIL", "Fail"
+
+    citation_id = models.BigAutoField(primary_key=True)
+    agent_run = models.ForeignKey(
+        "agents.AgentRun",
+        on_delete=models.CASCADE,
+        related_name="rule_citations",
+    )
+    rule = models.ForeignKey(
+        Rule,
+        on_delete=models.CASCADE,
+        related_name="run_citations",
+    )
+    result = models.CharField(max_length=8, choices=Result.choices)
+    detail = models.TextField(blank=True, default="")
 
     class Meta:
         db_table = "rule_citations"
+        ordering = ["-created_at", "citation_id"]
+        indexes = [
+            models.Index(fields=["agent_run", "result"]),
+            models.Index(fields=["rule"]),
+        ]
+
+    def __str__(self):
+        return f"Citation {self.citation_id}: {self.rule_id} {self.result}"

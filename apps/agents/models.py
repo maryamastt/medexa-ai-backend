@@ -162,6 +162,8 @@ class Divergence(TimeStampedModel):
     )
     workflow_step = models.CharField(max_length=64, blank=True, default="")
     service_summary = models.CharField(max_length=512, blank=True, default="")
+    # Same-scenario fingerprint for learned-rule threshold counting
+    scenario_key = models.CharField(max_length=255, blank=True, default="", db_index=True)
     resolution = models.CharField(
         max_length=64, choices=Resolution.choices, blank=True, default=""
     )
@@ -174,7 +176,7 @@ class Divergence(TimeStampedModel):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="source_divergences",
+        related_name="supporting_divergences",
     )
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
