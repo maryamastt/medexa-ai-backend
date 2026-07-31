@@ -82,11 +82,13 @@ class AgentDecision(TimeStampedModel):
     risk_flags = models.JSONField(default=list, blank=True)
     approval_likelihood = models.FloatField(null=True, blank=True)
     governing_rule_code = models.CharField(max_length=64, blank=True, default="")
+    # Legacy M2M — writers leave empty; API derives rule ids from RuleCitation.
     cited_rules = models.ManyToManyField(
         "rules.Rule",
         blank=True,
         related_name="decisions",
         db_table="agent_decision_rules",
+        help_text="Deprecated storage; rule PASS/FAIL lives on RuleCitation for the agent_run.",
     )
     cited_chunks = models.ManyToManyField(
         "rag.EmbeddingChunk",

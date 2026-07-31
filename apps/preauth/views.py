@@ -9,13 +9,16 @@ from apps.audit.services import log_event
 from apps.claims.models import Claim, ClaimStatusHistory
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.preauth.models import PreAuthRequest
-from apps.rules.citations import persist_rule_citations
+from apps.rules.citations import persist_rule_citations, rule_ids_for_run
 from apps.rules.evaluation import evaluate_rules
 from apps.rules.models import Rule
+from apps.rules.scoring import compute_approval_likelihood
 from apps.rules.services import rules_for_step
 
 
 class PreAuthRequestSerializer(serializers.ModelSerializer):
+    cited_rule_ids = serializers.SerializerMethodField()
+
     class Meta:
         model = PreAuthRequest
         fields = (
@@ -33,6 +36,9 @@ class PreAuthRequestSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("claim",)
 
+    def get_cited_rule_ids(self, obj):
+        return rule_ids_for_run(obj.agent_run)
+
 
 def _map_preauth_outcome(claim, evaluation, cpt_codes):
     failed = evaluation.failed
@@ -43,7 +49,6 @@ def _map_preauth_outcome(claim, evaluation, cpt_codes):
         return (
             PreAuthRequest.Result.NEEDS_REVIEW,
             0.5,
-            None,
             [],
             [],
             "No CPT codes on claim lines.",
@@ -57,11 +62,9 @@ def _map_preauth_outcome(claim, evaluation, cpt_codes):
             i.evidence.get("missing_documents") or i.evidence.get("requires_cpt")
             for i in failed
         ):
-            # Non-doc block failures may need review
             if any("coverage" in i.message.lower() for i in failed):
                 result = PreAuthRequest.Result.NEEDS_REVIEW
         confidence = 0.88 if result == PreAuthRequest.Result.REQUIRED else 0.55
-        likelihood = 0.55 if result == PreAuthRequest.Result.REQUIRED else None
         explanation = (
             f"Pre-auth rule evaluation failed (risk={evaluation.total_risk_score}). "
             + " ".join(f.message for f in failed[:3])
@@ -75,7 +78,6 @@ def _map_preauth_outcome(claim, evaluation, cpt_codes):
         return (
             result,
             confidence,
-            likelihood,
             missing_docs,
             cited,
             explanation,
@@ -87,7 +89,6 @@ def _map_preauth_outcome(claim, evaluation, cpt_codes):
         return (
             PreAuthRequest.Result.NEEDS_REVIEW,
             0.5,
-            None,
             [],
             cited,
             "No CPT codes on claim lines.",
@@ -104,7 +105,6 @@ def _map_preauth_outcome(claim, evaluation, cpt_codes):
     return (
         PreAuthRequest.Result.NOT_REQUIRED,
         0.8,
-        0.85,
         [],
         cited if evaluation.evaluated else [],
         explanation,
@@ -118,7 +118,9 @@ def _map_preauth_outcome(claim, evaluation, cpt_codes):
     retrieve=extend_schema(tags=["preauth"], summary="Get pre-auth request"),
 )
 class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = PreAuthRequest.objects.select_related("claim", "agent_run")
+    queryset = PreAuthRequest.objects.select_related("claim", "agent_run").prefetch_related(
+        "agent_run__rule_citations"
+    )
     serializer_class = PreAuthRequestSerializer
     parent_lookups = {"claim_id": "claim_id"}
     filterset_fields = ("result",)
@@ -151,18 +153,21 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
         (
             result,
             confidence,
-            likelihood,
             required_docs,
-            cited,
+            _cited,
             explanation,
             decision,
             flags,
         ) = _map_preauth_outcome(claim, evaluation, cpt_codes)
-        persist_rule_citations(run, evaluation)
-        if evaluation.evaluated:
-            cited = [i.rule_id for i in evaluation.evaluated]
+        likelihood_info = compute_approval_likelihood(
+            claim, evaluation, cpt_codes=cpt_codes
+        )
+        likelihood = likelihood_info.score
 
-        agent_decision = AgentDecision.objects.create(
+        # Rule results SSOT: RuleCitation only
+        persist_rule_citations(run, evaluation)
+
+        AgentDecision.objects.create(
             agent_run=run,
             decision=decision,
             confidence_score=confidence,
@@ -172,8 +177,6 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             risk_flags=flags,
             missing_info=required_docs,
         )
-        if cited:
-            agent_decision.cited_rules.set(cited)
 
         run.status = AgentRun.Status.COMPLETED
         run.completed_at = timezone.now()
@@ -187,7 +190,6 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             approval_likelihood=likelihood,
             required_documents=required_docs,
             risk_flags=flags,
-            cited_rule_ids=cited,
             explanation=explanation,
         )
 
@@ -214,8 +216,10 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
                 "result": result,
                 "risk_score": evaluation.total_risk_score,
                 "failed_rules": [i.rule_code for i in evaluation.failed],
+                "approval_likelihood": likelihood_info.to_dict(),
             },
         )
         data = PreAuthRequestSerializer(preauth).data
         data["evaluation"] = evaluation.to_dict()
+        data["approval_likelihood_detail"] = likelihood_info.to_dict()
         return Response(data, status=status.HTTP_201_CREATED)
