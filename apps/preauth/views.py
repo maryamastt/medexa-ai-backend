@@ -9,6 +9,8 @@ from apps.audit.services import log_event
 from apps.claims.models import Claim, ClaimStatusHistory
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.preauth.models import PreAuthRequest
+from apps.rules.citations import persist_rule_citations
+from apps.rules.evaluation import evaluate_rules
 from apps.rules.models import Rule
 from apps.rules.services import rules_for_step
 
@@ -32,6 +34,85 @@ class PreAuthRequestSerializer(serializers.ModelSerializer):
         read_only_fields = ("claim",)
 
 
+def _map_preauth_outcome(claim, evaluation, cpt_codes):
+    failed = evaluation.failed
+    cited = [i.rule_id for i in failed] or [i.rule_id for i in evaluation.evaluated]
+    missing_docs = list(evaluation.missing_documents)
+
+    if not cpt_codes and not evaluation.evaluated:
+        return (
+            PreAuthRequest.Result.NEEDS_REVIEW,
+            0.5,
+            None,
+            [],
+            [],
+            "No CPT codes on claim lines.",
+            AgentDecision.Decision.NEEDS_REVIEW,
+            [],
+        )
+
+    if evaluation.has_block_failure or failed:
+        result = PreAuthRequest.Result.REQUIRED
+        if evaluation.has_block_failure and not any(
+            i.evidence.get("missing_documents") or i.evidence.get("requires_cpt")
+            for i in failed
+        ):
+            # Non-doc block failures may need review
+            if any("coverage" in i.message.lower() for i in failed):
+                result = PreAuthRequest.Result.NEEDS_REVIEW
+        confidence = 0.88 if result == PreAuthRequest.Result.REQUIRED else 0.55
+        likelihood = 0.55 if result == PreAuthRequest.Result.REQUIRED else None
+        explanation = (
+            f"Pre-auth rule evaluation failed (risk={evaluation.total_risk_score}). "
+            + " ".join(f.message for f in failed[:3])
+        )
+        decision = (
+            AgentDecision.Decision.PREAUTH_REQUIRED
+            if result == PreAuthRequest.Result.REQUIRED
+            else AgentDecision.Decision.NEEDS_REVIEW
+        )
+        flags = ["preauth_rule_fail", f"risk:{evaluation.total_risk_score}"]
+        return (
+            result,
+            confidence,
+            likelihood,
+            missing_docs,
+            cited,
+            explanation,
+            decision,
+            flags,
+        )
+
+    if not cpt_codes:
+        return (
+            PreAuthRequest.Result.NEEDS_REVIEW,
+            0.5,
+            None,
+            [],
+            cited,
+            "No CPT codes on claim lines.",
+            AgentDecision.Decision.NEEDS_REVIEW,
+            [],
+        )
+
+    explanation = (
+        f"No pre-auth rule failures (risk={evaluation.total_risk_score}); "
+        f"evaluated {len(evaluation.evaluated)} rule(s)."
+        if evaluation.evaluated
+        else "No active pre-auth rules matched claim; pre-auth not required."
+    )
+    return (
+        PreAuthRequest.Result.NOT_REQUIRED,
+        0.8,
+        0.85,
+        [],
+        cited if evaluation.evaluated else [],
+        explanation,
+        AgentDecision.Decision.PREAUTH_NOT_REQUIRED,
+        [],
+    )
+
+
 @extend_schema_view(
     list=extend_schema(tags=["preauth"], summary="List pre-auth requests for claim"),
     retrieve=extend_schema(tags=["preauth"], summary="Get pre-auth request"),
@@ -44,7 +125,7 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
 
     @extend_schema(
         tags=["preauth"],
-        summary="Run pre-auth agent (stub)",
+        summary="Run pre-auth agent (rule evaluation)",
         request=None,
         responses={201: PreAuthRequestSerializer},
     )
@@ -65,47 +146,34 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
         )
 
         cpt_codes = [ln.cpt_code for ln in claim.lines.all() if ln.cpt_code]
-        rules = rules_for_step(Rule.WorkflowStep.PREAUTH, payer=claim.payer)
-
-        fired = []
-        required_docs = []
-        for rule in rules:
-            # Code-specific rules fire only when CPT matches; blank code = applies to all
-            if rule.code and rule.code not in cpt_codes:
-                continue
-            fired.append(rule.pk)
-            required_docs.extend(rule.condition_json.get("required_documents", []))
-
-        if fired:
-            result = PreAuthRequest.Result.REQUIRED
-            confidence = 0.88
-            likelihood = 0.55
-            explanation = "Payer/CPT pre-auth rules matched claim lines."
-            decision = AgentDecision.Decision.PREAUTH_REQUIRED
-        elif not cpt_codes:
-            result = PreAuthRequest.Result.NEEDS_REVIEW
-            confidence = 0.5
-            likelihood = None
-            explanation = "No CPT codes on claim lines."
-            decision = AgentDecision.Decision.NEEDS_REVIEW
-        else:
-            result = PreAuthRequest.Result.NOT_REQUIRED
-            confidence = 0.8
-            likelihood = 0.85
-            explanation = "No active pre-auth rule matched."
-            decision = AgentDecision.Decision.PREAUTH_NOT_REQUIRED
+        rules = list(rules_for_step(Rule.WorkflowStep.PREAUTH, payer=claim.payer))
+        evaluation = evaluate_rules(claim, rules)
+        (
+            result,
+            confidence,
+            likelihood,
+            required_docs,
+            cited,
+            explanation,
+            decision,
+            flags,
+        ) = _map_preauth_outcome(claim, evaluation, cpt_codes)
+        persist_rule_citations(run, evaluation)
+        if evaluation.evaluated:
+            cited = [i.rule_id for i in evaluation.evaluated]
 
         agent_decision = AgentDecision.objects.create(
             agent_run=run,
             decision=decision,
             confidence_score=confidence,
             reasoning_text=explanation,
-            recommended_action="Attach required docs" if fired else "Proceed",
+            recommended_action="Attach required docs" if required_docs else "Proceed",
             approval_likelihood=likelihood,
-            risk_flags=["preauth_rule_hit"] if fired else [],
+            risk_flags=flags,
+            missing_info=required_docs,
         )
-        if fired:
-            agent_decision.cited_rules.set(fired)
+        if cited:
+            agent_decision.cited_rules.set(cited)
 
         run.status = AgentRun.Status.COMPLETED
         run.completed_at = timezone.now()
@@ -117,9 +185,9 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             result=result,
             confidence_score=confidence,
             approval_likelihood=likelihood,
-            required_documents=list(set(required_docs)),
-            risk_flags=["preauth_rule_hit"] if fired else [],
-            cited_rule_ids=fired,
+            required_documents=required_docs,
+            risk_flags=flags,
+            cited_rule_ids=cited,
             explanation=explanation,
         )
 
@@ -142,8 +210,12 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             actor=profile,
             actor_type="agent",
             claim_id=claim.claim_number,
-            payload={"result": result},
+            payload={
+                "result": result,
+                "risk_score": evaluation.total_risk_score,
+                "failed_rules": [i.rule_code for i in evaluation.failed],
+            },
         )
-        return Response(
-            PreAuthRequestSerializer(preauth).data, status=status.HTTP_201_CREATED
-        )
+        data = PreAuthRequestSerializer(preauth).data
+        data["evaluation"] = evaluation.to_dict()
+        return Response(data, status=status.HTTP_201_CREATED)

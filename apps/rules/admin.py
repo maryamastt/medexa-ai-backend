@@ -3,11 +3,6 @@ from django.contrib import admin
 from apps.rules.models import Rule, RuleCitation
 
 
-class RuleCitationInline(admin.TabularInline):
-    model = RuleCitation
-    extra = 0
-
-
 @admin.register(Rule)
 class RuleAdmin(admin.ModelAdmin):
     list_display = (
@@ -16,8 +11,11 @@ class RuleAdmin(admin.ModelAdmin):
         "name",
         "rule_type",
         "workflow_step",
+        "status",
         "action",
         "severity",
+        "effective_from",
+        "effective_to",
         "is_active",
         "payer",
     )
@@ -25,16 +23,24 @@ class RuleAdmin(admin.ModelAdmin):
     list_filter = (
         "rule_type",
         "workflow_step",
+        "status",
         "is_active",
         "source",
         "action",
         "severity",
     )
-    raw_id_fields = ("organization", "payer", "created_by")
-    inlines = [RuleCitationInline]
+    raw_id_fields = (
+        "organization",
+        "payer",
+        "created_by",
+        "superseded_by",
+        "source_divergence",
+    )
 
 
 @admin.register(RuleCitation)
 class RuleCitationAdmin(admin.ModelAdmin):
-    list_display = ("id", "rule", "title", "reference")
-    raw_id_fields = ("rule",)
+    list_display = ("citation_id", "agent_run", "rule", "result", "created_at")
+    list_filter = ("result",)
+    search_fields = ("detail", "rule__rule_code")
+    raw_id_fields = ("agent_run", "rule")
