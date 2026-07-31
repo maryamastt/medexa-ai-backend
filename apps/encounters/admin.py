@@ -3,10 +3,16 @@ from django.contrib import admin
 from apps.encounters.models import (
     AttestedCode,
     ClinicalFact,
+    DisplayCodeCounter,
     Encounter,
     EncounterSession,
     ProposedCode,
 )
+
+
+@admin.register(DisplayCodeCounter)
+class DisplayCodeCounterAdmin(admin.ModelAdmin):
+    list_display = ("prefix", "value")
 
 
 class ProposedCodeInline(admin.TabularInline):
@@ -23,15 +29,18 @@ class AttestedCodeInline(admin.TabularInline):
 class EncounterAdmin(admin.ModelAdmin):
     list_display = (
         "id",
+        "display_code",
         "patient",
         "clinician",
         "status",
+        "primary_language_hint",
         "care_setting",
         "encounter_date",
     )
-    list_filter = ("status", "care_setting")
-    search_fields = ("chief_complaint", "transcript")
+    list_filter = ("status", "care_setting", "primary_language_hint")
+    search_fields = ("display_code", "chief_complaint", "transcript")
     raw_id_fields = ("organization", "facility", "patient", "clinician")
+    readonly_fields = ("sequence_id", "display_code", "created_at", "updated_at")
     inlines = [ProposedCodeInline, AttestedCodeInline]
 
 

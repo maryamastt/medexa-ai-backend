@@ -42,6 +42,11 @@ INSTALLED_APPS = [
     "apps.reconciliation",
     "apps.denials",
     "apps.analytics",
+    # Ambient Listening (Encounter/AuditEvent live in Medexa apps.encounters / apps.audit)
+    "apps.ambient_listening.audio",
+    "apps.ambient_listening.transcripts",
+    "apps.ambient_listening.clinical_facts",
+    "apps.ambient_listening.coding",
 ]
 
 MIDDLEWARE = [
@@ -210,6 +215,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "rag", "description": "Knowledge documents"},
         {"name": "document", "description": "Attachments"},
         {"name": "audit", "description": "Audit log (read-only)"},
+        {"name": "ambient", "description": "Ambient listening (audio, transcripts, facts, coding)"},
     ],
 }
 
