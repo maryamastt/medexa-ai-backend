@@ -247,6 +247,19 @@ class Claim(TimeStampedModel):
         return self.claim_number
 
 
+# Historical query aliases not in Status.choices (ALP-69). Skip names already
+# on Status — TextChoices forbids reassignment.
+for _name, _value in (
+    ("DRAFT", "draft"),
+    ("CODES_ATTESTED", "codes_attested"),
+    ("REJECTED", "rejected"),
+    ("SETTLED", "settled"),
+    ("DENIED", "denied"),
+):
+    if not hasattr(Claim.Status, _name):
+        setattr(Claim.Status, _name, _value)
+
+
 class ClaimLine(TimeStampedModel):
     """ALP-70 — one procedure/coding row per claim."""
 

@@ -149,6 +149,8 @@ class RuleCitation(TimeStampedModel):
     agent_run = models.ForeignKey(
         "agents.AgentRun",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="rule_citations",
     )
     rule = models.ForeignKey(
@@ -156,8 +158,14 @@ class RuleCitation(TimeStampedModel):
         on_delete=models.CASCADE,
         related_name="run_citations",
     )
-    result = models.CharField(max_length=8, choices=Result.choices)
+    result = models.CharField(
+        max_length=8, choices=Result.choices, blank=True, default=""
+    )
     detail = models.TextField(blank=True, default="")
+    title = models.CharField(max_length=255, blank=True, default="")
+    reference = models.CharField(max_length=255, blank=True, default="")
+    url = models.URLField(blank=True, default="")
+    excerpt = models.TextField(blank=True, default="")
 
     class Meta:
         db_table = "rule_citations"
@@ -168,4 +176,4 @@ class RuleCitation(TimeStampedModel):
         ]
 
     def __str__(self):
-        return f"Citation {self.citation_id}: {self.rule_id} {self.result}"
+        return f"Citation {self.citation_id}: {self.rule_id} {self.result or self.title}"

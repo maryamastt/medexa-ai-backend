@@ -34,6 +34,10 @@ class RuleCitationSerializer(serializers.ModelSerializer):
             "workflow_step",
             "result",
             "detail",
+            "title",
+            "reference",
+            "url",
+            "excerpt",
             "created_at",
         )
         read_only_fields = fields

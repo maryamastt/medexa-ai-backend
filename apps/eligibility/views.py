@@ -9,6 +9,8 @@ from apps.eligibility.models import EligibilityCheck
 
 
 class EligibilityCheckSerializer(serializers.ModelSerializer):
+    cited_rule_ids = serializers.SerializerMethodField()
+
     class Meta:
         model = EligibilityCheck
         fields = (
@@ -25,6 +27,11 @@ class EligibilityCheckSerializer(serializers.ModelSerializer):
             "checked_at",
         )
         read_only_fields = ("claim",)
+
+    def get_cited_rule_ids(self, obj) -> list[int]:
+        from apps.rules.citations import rule_ids_for_run
+
+        return rule_ids_for_run(obj.agent_run)
 
 
 class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):

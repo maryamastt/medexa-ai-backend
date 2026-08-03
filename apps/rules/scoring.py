@@ -121,6 +121,8 @@ def historical_approval_rate(
                 status__in=(
                     Claim.Status.APPEAL_LOST,
                     Claim.Status.SUBMISSION_FAILED,
+                    Claim.Status.DENIED,
+                    Claim.Status.REJECTED,
                 )
             ),
         ),

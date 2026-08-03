@@ -31,7 +31,11 @@ class EligibilityCheck(TimeStampedModel):
     result = models.CharField(max_length=32, choices=Result.choices)
     confidence_score = models.FloatField(default=0.0)
     missing_information = models.JSONField(default=list, blank=True)
-    cited_rule_ids = models.JSONField(default=list, blank=True)
+    cited_rule_ids = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Deprecated storage; rule results live on RuleCitation for the agent_run.",
+    )
     explanation = models.TextField(blank=True)
     dhpo_reference = models.CharField(max_length=128, blank=True)
     checked_at = models.DateTimeField(auto_now_add=True)

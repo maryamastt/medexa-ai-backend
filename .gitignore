@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -15,7 +15,7 @@ htmlcov/
 venv/
 env/
 
-# Local secrets & DB
+# Local secrets & databases
 .env
 *.sqlite3
 db.sqlite3
@@ -27,6 +27,7 @@ staticfiles/
 # IDE / OS
 .idea/
 .vscode/
+*.code-workspace
 .DS_Store
 Thumbs.db
 
@@ -45,4 +46,8 @@ postman/
 # Generated / local junk
 openapi-schema.yml
 *.log
+*.tmp
+tmp/
 tmp_*.py
+sqlite_dump.json
+.env.example
