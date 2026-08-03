@@ -49,7 +49,7 @@ def live_rule_for_code(rule_code: str) -> Rule | None:
     """Current inplace rule: same code with effective_to null."""
     return (
         Rule.objects.filter(rule_code=rule_code, effective_to__isnull=True)
-        .order_by("-rule_id")
+        .order_by("-pk")
         .first()
     )
 

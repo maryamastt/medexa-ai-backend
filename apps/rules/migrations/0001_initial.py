@@ -36,6 +36,7 @@ class Migration(migrations.Migration):
                 ('source', models.CharField(choices=[('dha', 'DHA'), ('dhpo', 'DHPO'), ('payer', 'Payer'), ('hospital', 'Hospital'), ('learned', 'Learned'), ('manual', 'Manual'), ('hand_authored', 'Hand Authored')], default='manual', max_length=32)),
                 ('origin', models.CharField(blank=True, max_length=128)),
                 ('is_learned', models.BooleanField(default=False)),
+                ('is_active', models.BooleanField(default=True)),
                 ('status', models.CharField(choices=[('draft', 'Draft'), ('active', 'Active'), ('deprecated', 'Deprecated'), ('rejected', 'Rejected')], default='draft', max_length=32)),
                 ('effective_from', models.DateField(blank=True, null=True)),
                 ('effective_to', models.DateField(blank=True, null=True)),

@@ -243,6 +243,21 @@ class Claim(TimeStampedModel):
         return self.claim_number
 
 
+# The rules engine predates the ALP-69 lifecycle and still classifies historical
+# claims using these stored values.  Keep them available as read/query constants
+# without adding them to Status.choices (the Claims API/FSM must only accept the
+# current workflow states above).
+Claim.Status.DRAFT = "draft"
+Claim.Status.CODES_ATTESTED = "codes_attested"
+Claim.Status.ELIGIBILITY_DONE = "eligibility_done"
+Claim.Status.PREAUTH_PENDING = "preauth_pending"
+Claim.Status.PREAUTH_DONE = "preauth_done"
+Claim.Status.UNDER_REVIEW = "under_review"
+Claim.Status.REJECTED = "rejected"
+Claim.Status.SETTLED = "settled"
+Claim.Status.DENIED = "denied"
+
+
 class ClaimLine(TimeStampedModel):
     """ALP-70 — one procedure/coding row per claim."""
 

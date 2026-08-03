@@ -30,6 +30,7 @@ class Migration(migrations.Migration):
             ],
             options={
                 'db_table': 'integration_connections',
+                'managed': False,
             },
         ),
     ]

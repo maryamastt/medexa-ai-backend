@@ -33,7 +33,11 @@ class PreAuthRequest(TimeStampedModel):
     approval_likelihood = models.FloatField(null=True, blank=True)
     required_documents = models.JSONField(default=list, blank=True)
     risk_flags = models.JSONField(default=list, blank=True)
-    cited_rule_ids = models.JSONField(default=list, blank=True)
+    cited_rule_ids = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Deprecated storage; rule results live on RuleCitation for the agent_run.",
+    )
     explanation = models.TextField(blank=True)
     external_ref = models.CharField(max_length=64, blank=True)  # PA-2026-…
     dhpo_status = models.CharField(

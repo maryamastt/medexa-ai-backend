@@ -9,6 +9,8 @@ from rest_framework import serializers
 
 
 class EligibilityCheckSerializer(serializers.ModelSerializer):
+    cited_rule_ids = serializers.SerializerMethodField()
+
     class Meta:
         model = EligibilityCheck
         fields = (
@@ -25,6 +27,11 @@ class EligibilityCheckSerializer(serializers.ModelSerializer):
             "checked_at",
         )
 
+    def get_cited_rule_ids(self, obj) -> list[int]:
+        from apps.rules.citations import rule_ids_for_run
+
+        return rule_ids_for_run(obj.agent_run)
+
 
 class EligibilityCheckViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = EligibilityCheck.objects.select_related("claim", "coverage", "agent_run")
@@ -32,9 +39,9 @@ class EligibilityCheckViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ("claim", "result")
 
     @action(detail=False, methods=["post"], url_path="run")
-    def run_check(self, request):
+    def run_check(self, request, claim_id=None):
         """Re-run eligibility via shared kickoff service (status FSM aware)."""
-        claim_id = request.data.get("claim")
+        claim_id = claim_id or request.data.get("claim")
         try:
             claim = Claim.objects.select_related("coverage", "payer").get(pk=claim_id)
         except Claim.DoesNotExist:
