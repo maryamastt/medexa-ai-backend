@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 __pycache__/
 *.py[cod]
 *.sqlite3
@@ -54,4 +53,3 @@ Thumbs.db
 *.log
 *.tmp
 tmp/
->>>>>>> 135a1eb (feat: integrate eligibility agent mock API)
