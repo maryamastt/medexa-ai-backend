@@ -22,4 +22,5 @@ urlpatterns = [
     path("", include("apps.ambient_listening.transcripts.urls")),
     path("", include("apps.ambient_listening.clinical_facts.urls")),
     path("", include("apps.ambient_listening.coding.urls")),
+    path("", include("apps.ambient_listening.soap_notes.urls")),
 ]
