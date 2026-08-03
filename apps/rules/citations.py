@@ -41,3 +41,14 @@ def persist_rule_citations(agent_run, evaluation: RuleEvaluationResult) -> list[
     if created:
         RuleCitation.objects.bulk_create(created)
     return created
+
+
+def rule_ids_for_run(agent_run) -> list[int]:
+    """Rule PKs for a run from RuleCitation (API backward-compat; SSOT for rule results)."""
+    if agent_run is None:
+        return []
+    return list(
+        RuleCitation.objects.filter(agent_run=agent_run)
+        .order_by("citation_id")
+        .values_list("rule_id", flat=True)
+    )

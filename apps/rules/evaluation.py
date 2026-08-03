@@ -49,6 +49,8 @@ class ClaimContext:
 class RuleEvalItem:
     rule_id: int
     rule_code: str
+    rule_type: str
+    source: str
     action: str
     severity: str
     passed: bool
@@ -58,6 +60,10 @@ class RuleEvalItem:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @property
+    def result_label(self) -> str:
+        return "PASS" if self.passed else "FAIL"
 
 
 @dataclass
@@ -76,6 +82,7 @@ class RuleEvaluationResult:
             "total_risk_score": self.total_risk_score,
             "has_block_failure": self.has_block_failure,
             "missing_documents": self.missing_documents,
+            "by_layer": evaluation_by_layer(self),
             "context": self.context,
         }
 
@@ -287,6 +294,8 @@ def evaluate_rules(claim, rules: Iterable[Rule]) -> RuleEvaluationResult:
             RuleEvalItem(
                 rule_id=rule.pk,
                 rule_code=rule.rule_code,
+                rule_type=rule.rule_type,
+                source=rule.source,
                 action=rule.action,
                 severity=rule.severity,
                 passed=passed,
@@ -312,3 +321,30 @@ def evaluate_rules(claim, rules: Iterable[Rule]) -> RuleEvaluationResult:
         missing_documents=missing_docs,
         context=ctx.to_dict(),
     )
+
+
+def evaluation_by_layer(evaluation: RuleEvaluationResult) -> dict[str, list[dict]]:
+    """
+    Group rule PASS/FAIL by product layers.
+    MEDEXA includes learned rules (source=divergence); REGULATORY is separate.
+    """
+    layers = {
+        Rule.RuleType.MEDEXA: [],
+        Rule.RuleType.REGULATORY: [],
+    }
+    for item in evaluation.evaluated:
+        bucket = layers.get(item.rule_type)
+        if bucket is None:
+            bucket = layers.setdefault(item.rule_type, [])
+        bucket.append(
+            {
+                "rule_id": item.rule_id,
+                "rule_code": item.rule_code,
+                "source": item.source,
+                "result": item.result_label,
+                "action": item.action,
+                "severity": item.severity,
+                "message": item.message,
+            }
+        )
+    return layers

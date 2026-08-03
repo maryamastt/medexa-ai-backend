@@ -9,13 +9,15 @@ from apps.audit.services import log_event
 from apps.claims.models import Claim, ClaimStatusHistory
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.eligibility.models import EligibilityCheck
-from apps.rules.citations import persist_rule_citations
+from apps.rules.citations import persist_rule_citations, rule_ids_for_run
 from apps.rules.evaluation import evaluate_rules
 from apps.rules.models import Rule
 from apps.rules.services import rules_for_step
 
 
 class EligibilityCheckSerializer(serializers.ModelSerializer):
+    cited_rule_ids = serializers.SerializerMethodField()
+
     class Meta:
         model = EligibilityCheck
         fields = (
@@ -31,6 +33,9 @@ class EligibilityCheckSerializer(serializers.ModelSerializer):
             "checked_at",
         )
         read_only_fields = ("claim",)
+
+    def get_cited_rule_ids(self, obj):
+        return rule_ids_for_run(obj.agent_run)
 
 
 def _map_eligibility_outcome(claim, evaluation) -> tuple:
@@ -125,7 +130,9 @@ def _map_eligibility_outcome(claim, evaluation) -> tuple:
     retrieve=extend_schema(tags=["eligibility"], summary="Get eligibility check"),
 )
 class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = EligibilityCheck.objects.select_related("claim", "coverage", "agent_run")
+    queryset = EligibilityCheck.objects.select_related(
+        "claim", "coverage", "agent_run"
+    ).prefetch_related("agent_run__rule_citations")
     serializer_class = EligibilityCheckSerializer
     parent_lookups = {"claim_id": "claim_id"}
     filterset_fields = ("result",)
@@ -157,21 +164,18 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             rules_for_step(Rule.WorkflowStep.ELIGIBILITY, payer=claim.payer)
         )
         evaluation = evaluate_rules(claim, rules)
-        result, confidence, missing, explanation, cited = _map_eligibility_outcome(
+        result, confidence, missing, explanation, _cited = _map_eligibility_outcome(
             claim, evaluation
         )
-        # Claim Room: persist PASS/FAIL for every evaluated rule
+        # Rule results SSOT: RuleCitation only (not AgentDecision M2M / cited_rule_ids JSON)
         persist_rule_citations(run, evaluation)
-        # Prefer all evaluated ids for M2M when present
-        if evaluation.evaluated:
-            cited = [i.rule_id for i in evaluation.evaluated]
 
         decision_map = {
             EligibilityCheck.Result.ELIGIBLE: AgentDecision.Decision.ELIGIBLE,
             EligibilityCheck.Result.NOT_ELIGIBLE: AgentDecision.Decision.NOT_ELIGIBLE,
             EligibilityCheck.Result.NEEDS_REVIEW: AgentDecision.Decision.NEEDS_REVIEW,
         }
-        decision = AgentDecision.objects.create(
+        AgentDecision.objects.create(
             agent_run=run,
             decision=decision_map[result],
             confidence_score=confidence,
@@ -186,8 +190,6 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
                 else "Human review"
             ),
         )
-        if cited:
-            decision.cited_rules.set(cited)
 
         run.status = AgentRun.Status.COMPLETED
         run.completed_at = timezone.now()
@@ -200,7 +202,6 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             result=result,
             confidence_score=confidence,
             missing_information=missing,
-            cited_rule_ids=cited,
             explanation=explanation,
         )
 

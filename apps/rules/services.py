@@ -194,20 +194,24 @@ def run_agent_stub_with_rules(
         missing_info=[],
         risk_flags=["block_rule"] if any(r.action == Rule.Action.BLOCK for r in rules) else [],
     )
-    if rule_ids:
-        decision.cited_rules.set(rule_ids)
+    # Do not write AgentDecision.cited_rules — rule PASS/FAIL SSOT is RuleCitation.
+    # Stubs do not run evaluate_rules yet, so no citations until those agents are wired.
 
     run.status = AgentRun.Status.COMPLETED
     run.completed_at = timezone.now()
     run.save(update_fields=["status", "completed_at"])
 
+    from apps.rules.citations import rule_ids_for_run
+
+    cited_from_run = rule_ids_for_run(run)
     return {
         "agent_run_id": run.id,
         "agent_decision_id": decision.id,
         "decision": decision.decision,
         "workflow_step": step,
-        "cited_rule_ids": rule_ids,
-        "rule_count": len(rule_ids),
+        "cited_rule_ids": cited_from_run,
+        "rule_count": len(cited_from_run),
+        "loaded_rule_count": len(rule_ids),
         "reasoning": text,
         "rules": [
             {
