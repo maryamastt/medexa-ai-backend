@@ -5,7 +5,7 @@ from apps.accounts.models import Organization
 
 
 class AuditEvent(models.Model):
-    """Append-only. Do not update or delete rows in application code."""
+    """Append-only. Powers `/admin/audit` filters."""
 
     organization = models.ForeignKey(
         Organization,
@@ -21,18 +21,11 @@ class AuditEvent(models.Model):
         blank=True,
         related_name="audit_events",
     )
-    encounter = models.ForeignKey(
-        "encounters.Encounter",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="audit_events",
-    )
-    actor_type = models.CharField(max_length=32, default="user")
+    actor_type = models.CharField(max_length=32, default="user")  # user|agent|system
     action = models.CharField(max_length=128)
     entity_type = models.CharField(max_length=64)
-    entity_id = models.CharField(max_length=64, blank=True, default="")
-    claim_id = models.CharField(max_length=64, blank=True, default="")
+    entity_id = models.CharField(max_length=64, blank=True)
+    claim_id = models.CharField(max_length=64, blank=True)
     payload = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

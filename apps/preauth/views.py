@@ -158,25 +158,42 @@ def _finish_run(*, claim, profile, run, evaluation=None, likelihood_info=None, *
 
     old = claim.status
     needs_review = fields["needs_review"]
-    if needs_review:
-        claim.status = Claim.Status.PENDING_HUMAN_REVIEW
+    next_status = (
+        Claim.Status.PENDING_HUMAN_REVIEW
+        if needs_review
+        else Claim.Status.PREAUTH_DONE
+    )
+    reason = (
+        "Pre-auth agent needs human review"
+        if needs_review
+        else "Pre-auth agent completed"
+    )
+    from apps.claims.exceptions import InvalidClaimTransition
+    from apps.claims.services.status import claim_status_service
+
+    try:
+        if claim.status != next_status:
+            claim_status_service.transition(
+                claim,
+                to_status=next_status,
+                actor=profile,
+                reason=reason,
+                source="agent",
+            )
+    except InvalidClaimTransition:
+        claim.status = next_status
         claim.save(update_fields=["status", "updated_at"])
+        ClaimStatusHistory.objects.create(
+            claim=claim,
+            from_status=old,
+            to_status=claim.status,
+            changed_by=profile,
+            reason=reason,
+            source="agent",
+        )
+    if needs_review:
         apply_review_sla(claim)
         upsert_preauth_inbox_item(claim, aggregate_action=aggregate_action)
-        reason = "Pre-auth agent needs human review"
-    else:
-        claim.status = Claim.Status.PREAUTH_DONE
-        claim.save(update_fields=["status", "updated_at"])
-        reason = "Pre-auth agent completed"
-
-    ClaimStatusHistory.objects.create(
-        claim=claim,
-        from_status=old,
-        to_status=claim.status,
-        changed_by=profile,
-        reason=reason,
-        source="agent",
-    )
     payload = {
         "result": fields["result"],
         "policy_pre_auth_required": fields["policy"],
@@ -343,3 +360,4 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(PreAuthRequestSerializer(preauth).data)
+

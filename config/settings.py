@@ -42,11 +42,12 @@ INSTALLED_APPS = [
     "apps.reconciliation",
     "apps.denials",
     "apps.analytics",
-    # Ambient Listening (Encounter/AuditEvent live in Medexa apps.encounters / apps.audit)
+    # Ambient Listening (kept from master; Encounter/AuditEvent live in Medexa apps)
     "apps.ambient_listening.audio",
     "apps.ambient_listening.transcripts",
     "apps.ambient_listening.clinical_facts",
     "apps.ambient_listening.coding",
+    "apps.ambient_listening.soap_notes",
 ]
 
 MIDDLEWARE = [
@@ -122,7 +123,6 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "accounts.User"
 
-
 CORS_ALLOWED_ORIGINS = [
     o.strip()
     for o in os.getenv(
@@ -133,23 +133,25 @@ CORS_ALLOWED_ORIGINS = [
 ]
 CORS_ALLOW_CREDENTIALS = True
 
-# Cognito reserved for future federation (not default auth)
+# Cognito (ijaza-fe login)
 COGNITO_REGION = os.getenv("COGNITO_REGION", "me-central-1")
 COGNITO_USER_POOL_ID = os.getenv("COGNITO_USER_POOL_ID", "")
 COGNITO_APP_CLIENT_ID = os.getenv("COGNITO_APP_CLIENT_ID", "")
-JWT_SIGNING_SECRET = os.getenv(
-    "JWT_SIGNING_SECRET", "dev-medexa-jwt-secret-change-me-32b"
-)
-JWT_ACCESS_TTL_HOURS = int(os.getenv("JWT_ACCESS_TTL_HOURS", "24"))
+JWT_SIGNING_SECRET = os.getenv("JWT_SIGNING_SECRET", "")
 
-AUTH_REQUIRED = os.getenv("AUTH_REQUIRED", "False").lower() in ("1", "true", "yes")
+# Require JWT when Cognito or JWT_SIGNING_SECRET is configured
+_AUTH_CONFIGURED = bool(COGNITO_USER_POOL_ID and COGNITO_APP_CLIENT_ID) or bool(
+    JWT_SIGNING_SECRET
+)
+AUTH_REQUIRED = os.getenv(
+    "AUTH_REQUIRED",
+    "True" if _AUTH_CONFIGURED else "False",
+).lower() in ("1", "true", "yes")
 
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": (
-        ["apps.accounts.authentication.MedexaJWTAuthentication"]
-        if AUTH_REQUIRED
-        else []
-    ),
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "apps.accounts.authentication.CognitoJWTAuthentication",
+    ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated"
         if AUTH_REQUIRED
@@ -166,17 +168,18 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Medexa API — Phase 1 (nested)",
+    "TITLE": "Medexa API — ijaza-fe",
     "DESCRIPTION": (
-        "Phase 1 outpatient encounter→claim API for https://ijaza-fe.vercel.app.\n\n"
-        "Nested paths (trailing slash required):\n"
-        "- `/api/organization/{id}/facility/`\n"
-        "- `/api/organization/{id}/facility/{id}/patient/`\n"
-        "- `/api/patient/{id}/encounter/` (+ propose-codes / attest / generate-claim)\n"
-        "- `/api/claim/{id}/eligibility|preauth|submission|reconciliation|denial/run/`\n\n"
-        "Auth: optional locally (`AUTH_REQUIRED=False`). When enabled, use Bearer JWT from `/api/auth/signin/`.\n"
-        "Rules: layers × workflow steps — see RULES.md.\n"
-        "Import OpenAPI into Postman: GET `/api/schema/`."
+        "API for https://ijaza-fe.vercel.app\n\n"
+        "Auth:\n"
+        "- POST /api/auth/signup/ — Create workspace (full name, org, email, password)\n"
+        "- GET /api/auth/me/ — Current user\n"
+        "- Bearer Cognito/JWT on other routes\n\n"
+        "Phase 1 resources:\n"
+        "1. Organizations (incl. emirate)\n"
+        "2. Facilities\n"
+        "3. Patients\n"
+        "4. Encounters (transcript + ICD10/CPT)\n"
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -196,7 +199,7 @@ SPECTACULAR_SETTINGS = {
             },
         }
         if AUTH_REQUIRED
-        else {}
+        else {"SECURITY": [{"BearerAuth": []}]}
     ),
     "TAGS": [
         {"name": "auth", "description": "Signup / signin / me"},

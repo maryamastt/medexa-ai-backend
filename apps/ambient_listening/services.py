@@ -50,7 +50,7 @@ def create_encounter(
     patient,
     clinician,
     encounter_date=None,
-    primary_language_hint=Encounter.Language.UNKNOWN,
+    primary_language_hint=None,
     care_setting="outpatient",
 ):
     encounter = Encounter.objects.create(
@@ -59,8 +59,7 @@ def create_encounter(
         patient=patient,
         clinician=clinician,
         encounter_date=encounter_date or timezone.now(),
-        primary_language_hint=primary_language_hint or Encounter.Language.UNKNOWN,
-        care_setting=care_setting or "outpatient",
+        care_setting=care_setting or Encounter.CareSetting.OUTPATIENT,
     )
     log(
         "encounter_created",

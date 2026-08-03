@@ -1,8 +1,10 @@
 from datetime import date
+from decimal import Decimal
 
 from rest_framework import serializers
 
 from apps.accounts.models import Facility
+from apps.claims.exceptions import EmiratesIdValidationError
 from apps.claims.models import (
     Claim,
     ClaimLine,
@@ -11,12 +13,34 @@ from apps.claims.models import (
     Patient,
     Payer,
 )
+from apps.claims.validators import validate_emirates_id
 
 
 class FacilityBriefSerializer(serializers.ModelSerializer):
     class Meta:
         model = Facility
-        fields = ("id", "name", "code", "city")
+        fields = ("id", "name", "code", "city", "emirate")
+
+
+class PayerSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Payer
+        fields = (
+            "id",
+            "code",
+            "name",
+            "country",
+            "logo_url",
+            "default_sla_minutes",
+            "contact_email",
+            "claims_last_7d",
+            "approval_rate",
+            "denial_rate",
+            "inpatient_share",
+            "is_active",
+            "created_at",
+        )
+        read_only_fields = ("created_at",)
 
 
 class PayerBriefSerializer(serializers.ModelSerializer):
@@ -25,17 +49,8 @@ class PayerBriefSerializer(serializers.ModelSerializer):
         fields = ("id", "code", "name")
 
 
-class PayerSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Payer
-        fields = ("id", "code", "name", "country", "is_active", "created_at")
-
-
 class PatientSerializer(serializers.ModelSerializer):
-    """
-    Shape aligned with ijaza-fe /new-medexa patient strip:
-    name, age/sex, MRN, facility, payer.
-    """
+    """Ijaza /new-medexa patient strip + ALP-67 fields."""
 
     full_name = serializers.SerializerMethodField()
     age = serializers.SerializerMethodField()
@@ -47,8 +62,6 @@ class PatientSerializer(serializers.ModelSerializer):
     payer_code = serializers.CharField(write_only=True, required=False, allow_blank=True)
     member_id = serializers.CharField(write_only=True, required=False, allow_blank=True)
     payer_detail = serializers.SerializerMethodField()
-    organization = serializers.PrimaryKeyRelatedField(read_only=True)
-    facility = serializers.PrimaryKeyRelatedField(read_only=True)
 
     class Meta:
         model = Patient
@@ -66,16 +79,21 @@ class PatientSerializer(serializers.ModelSerializer):
             "gender",
             "age_sex",
             "emirates_id",
+            "phone",
+            "email",
+            "nationality",
+            "preferred_language",
+            "is_active",
             "payer",
             "payer_code",
             "member_id",
             "payer_detail",
             "created_at",
         )
-        read_only_fields = ("created_at", "organization", "facility")
+        read_only_fields = ("created_at",)
 
     def get_full_name(self, obj):
-        return f"{obj.first_name} {obj.last_name}".strip()
+        return obj.full_name
 
     def get_age(self, obj):
         if not obj.date_of_birth:
@@ -109,6 +127,27 @@ class PatientSerializer(serializers.ModelSerializer):
             "status": coverage.status,
         }
 
+    def validate_emirates_id(self, value):
+        try:
+            return validate_emirates_id(value or "", required=False)
+        except EmiratesIdValidationError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate(self, attrs):
+        facility = attrs.get("facility") or getattr(self.instance, "facility", None)
+        organization = attrs.get("organization") or getattr(
+            self.instance, "organization", None
+        )
+        if self.instance is None and facility is None:
+            raise serializers.ValidationError(
+                {"facility": "Facility is required (patient belongs to a facility)."}
+            )
+        if facility and organization and facility.organization_id != organization.id:
+            raise serializers.ValidationError(
+                {"facility": "Facility must belong to the same organization."}
+            )
+        return attrs
+
     def create(self, validated_data):
         payer = validated_data.pop("payer", None)
         payer_code = (validated_data.pop("payer_code", "") or "").strip().upper()
@@ -136,17 +175,23 @@ class ClaimLineSerializer(serializers.ModelSerializer):
         model = ClaimLine
         fields = (
             "id",
-            "claim",
             "line_number",
             "cpt_code",
+            "modifier",
+            "icd10_code",
             "icd_codes",
             "description",
-            "quantity",
+            "units",
             "unit_price",
+            "billed_amount",
+            "paid_amount",
+            "variance",
+            "line_status",
+            "denial_code",
             "attested_code",
             "created_at",
         )
-        read_only_fields = ("claim",)
+        read_only_fields = ("id", "variance", "created_at")
 
 
 class ClaimStatusHistorySerializer(serializers.ModelSerializer):
@@ -154,9 +199,10 @@ class ClaimStatusHistorySerializer(serializers.ModelSerializer):
         model = ClaimStatusHistory
         fields = (
             "id",
-            "claim",
             "from_status",
             "to_status",
+            "from_stage",
+            "to_stage",
             "changed_by",
             "reason",
             "source",
@@ -165,40 +211,93 @@ class ClaimStatusHistorySerializer(serializers.ModelSerializer):
 
 
 class ClaimSerializer(serializers.ModelSerializer):
+    """Ijaza claims queue + claim detail card shape."""
+
     lines = ClaimLineSerializer(many=True, read_only=True)
+    status_history = ClaimStatusHistorySerializer(many=True, read_only=True)
+    patient_detail = serializers.SerializerMethodField()
     payer_detail = PayerBriefSerializer(source="payer", read_only=True)
+    facility_detail = FacilityBriefSerializer(source="facility", read_only=True)
+    allowed_transitions = serializers.SerializerMethodField()
 
     class Meta:
         model = Claim
         fields = (
             "id",
+            "claim_number",
             "organization",
             "facility",
+            "facility_detail",
             "patient",
+            "patient_detail",
             "payer",
             "payer_detail",
             "coverage",
             "encounter",
-            "claim_number",
             "claim_type",
             "status",
+            "agent_stage",
+            "pipeline_stage",
+            "journey_percent",
             "service_date",
+            "procedure_summary",
+            "sla_due_at",
+            "assigned_to",
+            "agent_recommendation",
+            "recommendation_score",
+            "governing_rule_code",
+            "data_completeness_score",
+            "payment_likelihood",
+            "denial_likelihood",
+            "avg_payer_response_minutes",
+            "risk_flags",
+            "improvement_levers",
             "total_amount",
             "currency",
             "created_by",
             "lines",
+            "status_history",
+            "allowed_transitions",
             "created_at",
             "updated_at",
         )
-        read_only_fields = (
-            "organization",
-            "facility",
-            "patient",
-            "payer",
-            "coverage",
-            "encounter",
-            "claim_number",
-            "created_by",
-            "created_at",
-            "updated_at",
-        )
+        read_only_fields = fields
+
+    def get_patient_detail(self, obj):
+        p = obj.patient
+        return {
+            "id": p.id,
+            "full_name": p.full_name,
+            "mrn": p.mrn,
+            "emirates_id": p.emirates_id,
+            "gender": p.gender,
+        }
+
+    def get_allowed_transitions(self, obj):
+        from apps.claims.services.status import claim_status_service
+
+        return sorted(claim_status_service.allowed_targets(obj.status))
+
+
+class ClaimTransitionSerializer(serializers.Serializer):
+    to_status = serializers.ChoiceField(choices=Claim.Status.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class GenerateClaimSerializer(serializers.Serializer):
+    encounter = serializers.IntegerField()
+    fire_eligibility = serializers.BooleanField(default=True)
+    unit_price_default = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, default=Decimal("150.00")
+    )
+
+
+class AttestEncounterSerializer(serializers.Serializer):
+    """Accept all proposed codes (or explicit list) → attested → ready for claim gen."""
+
+    accept_all = serializers.BooleanField(default=True)
+    code_ids = serializers.ListField(
+        child=serializers.IntegerField(), required=False, allow_empty=True
+    )
+    generate_claim = serializers.BooleanField(default=True)
+    fire_eligibility = serializers.BooleanField(default=True)

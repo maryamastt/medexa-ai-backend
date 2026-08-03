@@ -72,6 +72,13 @@ class PreAuthRequest(TimeStampedModel):
         STUB = "stub", "Stub"
         MANUAL = "manual", "Manual"
 
+    class ExternalStatus(models.TextChoices):
+        NOT_STARTED = "not_started", "Not Started"
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        DENIED = "denied", "Denied"
+        PARTIAL = "partial", "Partial"
+
     claim = models.ForeignKey(
         Claim, on_delete=models.CASCADE, related_name="preauth_requests"
     )

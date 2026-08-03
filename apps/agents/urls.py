@@ -1,4 +1,5 @@
-from django.urls import path
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
 
 from apps.agents.views import (
     AgentDecisionViewSet,
@@ -6,18 +7,20 @@ from apps.agents.views import (
     AgentViewSet,
     DivergenceViewSet,
     HumanReviewViewSet,
+    TrustGraduationViewSet,
 )
 
-# Catalog (mounted at /api/agent/)
-agent_list = AgentViewSet.as_view({"get": "list"})
-agent_detail = AgentViewSet.as_view({"get": "retrieve"})
+router = DefaultRouter()
+router.register("agents", AgentViewSet)
+router.register("agent-runs", AgentRunViewSet)
+router.register("agent-decisions", AgentDecisionViewSet)
+router.register("human-reviews", HumanReviewViewSet)
+router.register("divergences", DivergenceViewSet)
+router.register("trust-graduation", TrustGraduationViewSet)
 
-catalog_urlpatterns = [
-    path("", agent_list, name="agent-catalog-list"),
-    path("<int:pk>/", agent_detail, name="agent-catalog-detail"),
-]
+urlpatterns = [path("", include(router.urls))]
 
-# Claim-scoped (mounted at /api/claim/<claim_id>/)
+# Claim-scoped (mounted at /api/claim/<claim_id>/) — aarib nested surface
 agent_run_list = AgentRunViewSet.as_view({"get": "list"})
 agent_run_detail = AgentRunViewSet.as_view({"get": "retrieve"})
 agent_decision_list = AgentDecisionViewSet.as_view({"get": "list"})
@@ -49,6 +52,3 @@ claim_scoped_urlpatterns = [
         name="divergence-resolve",
     ),
 ]
-
-# Back-compat name used by older includes
-urlpatterns = catalog_urlpatterns

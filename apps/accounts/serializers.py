@@ -1,10 +1,13 @@
-from django.contrib.auth import authenticate
-from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
 
-from apps.accounts.authentication import issue_access_token
-from apps.accounts.models import Facility, Organization, OrganizationSettings, User
+from apps.accounts.models import (
+    Emirate,
+    Facility,
+    Organization,
+    OrganizationSettings,
+    User,
+)
 
 
 class OrganizationSerializer(serializers.ModelSerializer):
@@ -25,17 +28,20 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "website",
             "is_active",
             "created_at",
+            "updated_at",
         )
+        read_only_fields = ("created_at", "updated_at")
 
 
 class FacilitySerializer(serializers.ModelSerializer):
-    organization = serializers.PrimaryKeyRelatedField(read_only=True)
+    organization_detail = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = Facility
         fields = (
             "id",
             "organization",
+            "organization_detail",
             "name",
             "code",
             "emirate",
@@ -45,7 +51,18 @@ class FacilitySerializer(serializers.ModelSerializer):
             "his_facility_id",
             "is_active",
             "created_at",
+            "updated_at",
         )
+        read_only_fields = ("created_at", "updated_at", "organization_detail")
+
+    def get_organization_detail(self, obj):
+        o = obj.organization
+        return {
+            "id": o.id,
+            "name": o.name,
+            "emirate": o.emirate,
+            "city": o.city,
+        }
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -58,79 +75,63 @@ class UserSerializer(serializers.ModelSerializer):
             "role",
             "organization",
             "facility",
-            "phone",
-            "avatar_url",
-            "is_active",
             "auth_provider",
+            "phone",
+            "is_active",
             "created_at",
         )
         read_only_fields = ("auth_provider",)
 
 
-# Back-compat name
-UserProfileSerializer = UserSerializer
+class WorkspaceSignupSerializer(serializers.Serializer):
+    """Maps ijaza `/signup`: Full name, Organization, Work email, Password."""
 
-
-class SignupSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=255)
     organization = serializers.CharField(max_length=255)
     email = serializers.EmailField()
-    password = serializers.CharField(write_only=True, min_length=8)
-    role = serializers.ChoiceField(choices=[User.Role.ADMIN, User.Role.CLINICIAN])
+    password = serializers.CharField(min_length=8, write_only=True)
+    emirate = serializers.ChoiceField(
+        choices=Emirate.choices, required=False, default=Emirate.DUBAI
+    )
+    facility_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
 
     def validate_email(self, value):
-        email = value.strip().lower()
+        email = value.lower().strip()
         if User.objects.filter(email__iexact=email).exists():
             raise serializers.ValidationError("An account with this email already exists.")
         return email
 
-    def validate_password(self, value):
-        validate_password(value)
-        return value
-
     @transaction.atomic
     def create(self, validated_data):
-        org = Organization.objects.create(name=validated_data["organization"].strip())
+        org = Organization.objects.create(
+            name=validated_data["organization"],
+            legal_name=validated_data["organization"],
+            emirate=validated_data.get("emirate") or Emirate.DUBAI,
+            email=validated_data["email"],
+        )
         OrganizationSettings.objects.create(organization=org)
+
+        facility_name = validated_data.get("facility_name") or f"{org.name} Main"
+        facility = Facility.objects.create(
+            organization=org,
+            name=facility_name,
+            emirate=org.emirate,
+            city=org.city,
+            code="MAIN",
+        )
+
         user = User.objects.create_user(
             email=validated_data["email"],
+            full_name=validated_data["full_name"],
             password=validated_data["password"],
-            full_name=validated_data["full_name"].strip(),
-            role=validated_data["role"],
             organization=org,
-            auth_provider=User.AuthProvider.LOCAL,
+            facility=facility,
+            role=User.Role.ADMIN,
+            auth_provider=User.AuthProvider.EMAIL,
+            is_staff=True,
         )
-        return user
-
-
-class SigninSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    password = serializers.CharField(write_only=True)
-
-    def validate(self, attrs):
-        email = attrs["email"].strip().lower()
-        user = authenticate(
-            request=self.context.get("request"),
-            username=email,
-            password=attrs["password"],
-        )
-        if user is None:
-            # authenticate() uses USERNAME_FIELD; also try explicit lookup
-            try:
-                candidate = User.objects.get(email__iexact=email)
-            except User.DoesNotExist:
-                raise serializers.ValidationError("Invalid email or password.")
-            if not candidate.check_password(attrs["password"]):
-                raise serializers.ValidationError("Invalid email or password.")
-            if not candidate.is_active:
-                raise serializers.ValidationError("Account is inactive.")
-            user = candidate
-        attrs["user"] = user
-        return attrs
-
-
-def token_response(user: User) -> dict:
-    return {
-        "access": issue_access_token(user),
-        "user": UserSerializer(user).data,
-    }
+        return {
+            "user": user,
+            "organization": org,
+            "facility": facility,
+        }

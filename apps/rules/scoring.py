@@ -93,10 +93,11 @@ def historical_approval_rate(
     )
     qs = Claim.objects.filter(id__in=peer_ids).exclude(
         status__in=(
-            Claim.Status.DRAFT,
-            Claim.Status.CODES_ATTESTED,
+            Claim.Status.READY_FOR_ELIGIBILITY,
             Claim.Status.ELIGIBILITY_PENDING,
             Claim.Status.ELIGIBILITY_DONE,
+            Claim.Status.ELIGIBILITY_FAILED,
+            Claim.Status.READY_FOR_PREAUTH,
             Claim.Status.PREAUTH_PENDING,
             Claim.Status.PREAUTH_DONE,
             Claim.Status.PENDING_HUMAN_REVIEW,
@@ -110,7 +111,8 @@ def historical_approval_rate(
             filter=Q(
                 status__in=(
                     Claim.Status.APPROVED,
-                    Claim.Status.SETTLED,
+                    Claim.Status.RECONCILED,
+                    Claim.Status.APPEAL_WON,
                 )
             ),
         ),
@@ -118,8 +120,8 @@ def historical_approval_rate(
             "id",
             filter=Q(
                 status__in=(
-                    Claim.Status.DENIED,
-                    Claim.Status.REJECTED,
+                    Claim.Status.APPEAL_LOST,
+                    Claim.Status.SUBMISSION_FAILED,
                 )
             ),
         ),
