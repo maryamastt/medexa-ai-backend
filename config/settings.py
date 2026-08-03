@@ -189,7 +189,42 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
     "COMPONENT_SPLIT_REQUEST": True,
-    "SECURITY": [{"BearerAuth": []}],
+    **(
+        {
+            "SECURITY": [{"BearerAuth": []}],
+            "APPEND_COMPONENTS": {
+                "securitySchemes": {
+                    "BearerAuth": {
+                        "type": "http",
+                        "scheme": "bearer",
+                        "bearerFormat": "JWT",
+                    }
+                }
+            },
+        }
+        if AUTH_REQUIRED
+        else {"SECURITY": [{"BearerAuth": []}]}
+    ),
+    "TAGS": [
+        {"name": "auth", "description": "Signup / signin / me"},
+        {"name": "organization", "description": "Tenancy: organization → facility"},
+        {"name": "patient", "description": "Patients under facility"},
+        {"name": "encounter", "description": "Encounters, codes, attestation"},
+        {"name": "claim", "description": "Claims and claim lines"},
+        {"name": "eligibility", "description": "Eligibility agent"},
+        {"name": "preauth", "description": "Pre-auth agent"},
+        {"name": "inbox", "description": "Work queue inbox items"},
+        {"name": "submission", "description": "Claim submission agent (rules stub)"},
+        {"name": "reconciliation", "description": "Reconciliation agent (rules stub)"},
+        {"name": "denial", "description": "Denial agent (rules stub)"},
+        {"name": "agent", "description": "Agent catalog, runs, reviews, divergences"},
+        {"name": "payer", "description": "Payer catalog"},
+        {"name": "rule", "description": "Rules engine (layers × steps)"},
+        {"name": "rag", "description": "Knowledge documents"},
+        {"name": "document", "description": "Attachments"},
+        {"name": "audit", "description": "Audit log (read-only)"},
+        {"name": "ambient", "description": "Ambient listening (audio, transcripts, facts, coding)"},
+    ],
 }
 
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")

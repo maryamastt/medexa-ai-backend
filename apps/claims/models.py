@@ -138,8 +138,12 @@ class Claim(TimeStampedModel):
         READY_FOR_ELIGIBILITY = "ready_for_eligibility", "Ready for Eligibility"
         ELIGIBILITY_FAILED = "eligibility_failed", "Eligibility Failed"
         ELIGIBILITY_PENDING = "eligibility_pending", "Eligibility Pending"
+        ELIGIBILITY_DONE = "eligibility_done", "Eligibility Done"
         READY_FOR_PREAUTH = "ready_for_preauth", "Ready for Pre-Auth"
+        PREAUTH_PENDING = "preauth_pending", "Pre-Auth Pending"
+        PREAUTH_DONE = "preauth_done", "Pre-Auth Done"
         PENDING_HUMAN_REVIEW = "pending_human_review", "Pending Human Review"
+        UNDER_REVIEW = "under_review", "Under Review"
         APPROVED = "approved", "Approved"
         OVERRIDDEN = "overridden", "Overridden"
         ESCALATED = "escalated", "Escalated"
@@ -243,19 +247,17 @@ class Claim(TimeStampedModel):
         return self.claim_number
 
 
-# The rules engine predates the ALP-69 lifecycle and still classifies historical
-# claims using these stored values.  Keep them available as read/query constants
-# without adding them to Status.choices (the Claims API/FSM must only accept the
-# current workflow states above).
-Claim.Status.DRAFT = "draft"
-Claim.Status.CODES_ATTESTED = "codes_attested"
-Claim.Status.ELIGIBILITY_DONE = "eligibility_done"
-Claim.Status.PREAUTH_PENDING = "preauth_pending"
-Claim.Status.PREAUTH_DONE = "preauth_done"
-Claim.Status.UNDER_REVIEW = "under_review"
-Claim.Status.REJECTED = "rejected"
-Claim.Status.SETTLED = "settled"
-Claim.Status.DENIED = "denied"
+# Historical query aliases not in Status.choices (ALP-69). Skip names already
+# on Status — TextChoices forbids reassignment.
+for _name, _value in (
+    ("DRAFT", "draft"),
+    ("CODES_ATTESTED", "codes_attested"),
+    ("REJECTED", "rejected"),
+    ("SETTLED", "settled"),
+    ("DENIED", "denied"),
+):
+    if not hasattr(Claim.Status, _name):
+        setattr(Claim.Status, _name, _value)
 
 
 class ClaimLine(TimeStampedModel):
@@ -376,10 +378,13 @@ class InboxItem(TimeStampedModel):
         STAY = "stay", "Stay"
         DENIAL = "denial", "Denial"
         DIVERGENCE = "divergence", "Divergence"
+        PREAUTH_REVIEW = "preauth_review", "Pre-Auth Review"
+        ELIGIBILITY_REVIEW = "eligibility_review", "Eligibility Review"
 
     class Priority(models.TextChoices):
         LOW = "low", "Low"
         NORMAL = "normal", "Normal"
+        HIGH = "high", "High"
         URGENT = "urgent", "Urgent"
         CRITICAL = "critical", "Critical"
 
@@ -387,6 +392,7 @@ class InboxItem(TimeStampedModel):
         OPEN = "open", "Open"
         IN_PROGRESS = "in_progress", "In Progress"
         DONE = "done", "Done"
+        CLOSED = "closed", "Closed"
         DISMISSED = "dismissed", "Dismissed"
 
     organization = models.ForeignKey(

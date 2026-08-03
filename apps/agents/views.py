@@ -74,6 +74,7 @@ class HumanReviewSerializer(serializers.ModelSerializer):
             "payer_denial_code",
         )
         read_only_fields = ("reviewer", "reviewed_at")
+        extra_kwargs = {"claim": {"required": False}}
 
 
 class DivergenceSerializer(serializers.ModelSerializer):
@@ -134,13 +135,32 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
     filterset_fields = ("claim", "decision", "reviewer")
     http_method_names = ["get", "post", "head", "options"]
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        claim_id = self.kwargs.get("claim_id")
+        if claim_id is not None:
+            qs = qs.filter(claim_id=claim_id)
+        return qs
+
     def perform_create(self, serializer):
-        profile = (
+        from apps.claims.exceptions import InvalidClaimTransition
+        from apps.claims.services.status import claim_status_service
+        from apps.common.nesting import get_profile, require_parent
+        from apps.preauth.services import close_open_inbox_items
+
+        profile = get_profile(self.request) or (
             self.request.user
             if getattr(self.request.user, "is_authenticated", False)
             else None
         )
-        review = serializer.save(reviewer=profile)
+        claim_id = self.kwargs.get("claim_id")
+        if claim_id is not None:
+            claim = require_parent(Claim, claim_id)
+            review = serializer.save(reviewer=profile, claim=claim)
+        else:
+            review = serializer.save(reviewer=profile)
+            claim = review.claim
+
         agent_decision = review.agent_decision
         agent_value = agent_decision.decision
         human_accepted = review.decision == HumanReview.Decision.ACCEPT
@@ -152,19 +172,21 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
         }
         if disagrees:
             Divergence.objects.create(
-                claim=review.claim,
+                claim=claim,
                 agent_decision=agent_decision,
                 human_review=review,
                 status=Divergence.Status.OPEN,
             )
 
-        claim = review.claim
-        from apps.claims.exceptions import InvalidClaimTransition
-        from apps.claims.services.status import claim_status_service
+        agent = getattr(getattr(agent_decision, "agent_run", None), "agent", None)
+        agent_type = getattr(agent, "agent_type", "") if agent else ""
 
         target = None
         if review.decision == HumanReview.Decision.ACCEPT:
-            target = Claim.Status.APPROVED
+            if agent_type == Agent.AgentType.PREAUTH:
+                target = Claim.Status.PREAUTH_DONE
+            else:
+                target = Claim.Status.APPROVED
         elif review.decision == HumanReview.Decision.ESCALATE:
             target = Claim.Status.ESCALATED
         elif review.decision == HumanReview.Decision.OVERRIDE:
@@ -173,31 +195,9 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
             target = Claim.Status.ESCALATED
 
         if target and claim.status != target:
-            # Move via human_review path when possible; otherwise force history note
+            reason = review.override_reason or review.comments
             try:
-                if claim.status == Claim.Status.READY_FOR_PREAUTH and target in {
-                    Claim.Status.APPROVED,
-                    Claim.Status.ESCALATED,
-                    Claim.Status.PENDING_HUMAN_REVIEW,
-                }:
-                    claim_status_service.transition(
-                        claim,
-                        to_status=target
-                        if target != Claim.Status.PENDING_HUMAN_REVIEW
-                        else Claim.Status.PENDING_HUMAN_REVIEW,
-                        actor=profile,
-                        reason=review.override_reason or review.comments,
-                        source="human",
-                    )
-                elif claim.status == Claim.Status.PENDING_HUMAN_REVIEW:
-                    claim_status_service.transition(
-                        claim,
-                        to_status=target,
-                        actor=profile,
-                        reason=review.override_reason or review.comments,
-                        source="human",
-                    )
-                elif claim.status == Claim.Status.READY_FOR_PREAUTH:
+                if target not in claim_status_service.allowed_targets(claim.status):
                     claim_status_service.transition(
                         claim,
                         to_status=Claim.Status.PENDING_HUMAN_REVIEW,
@@ -206,17 +206,22 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
                         source="human",
                     )
                     claim.refresh_from_db()
-                    if target in claim_status_service.allowed_targets(claim.status):
-                        claim_status_service.transition(
-                            claim,
-                            to_status=target,
-                            actor=profile,
-                            reason=review.override_reason or review.comments,
-                            source="human",
-                        )
+                if target in claim_status_service.allowed_targets(claim.status):
+                    claim_status_service.transition(
+                        claim,
+                        to_status=target,
+                        actor=profile,
+                        reason=reason,
+                        source="human",
+                    )
             except InvalidClaimTransition:
                 # Still record review; status may already be aligned
                 pass
+
+        if agent_type == Agent.AgentType.PREAUTH:
+            close_open_inbox_items(claim, item_type="preauth_review")
+        elif agent_type == Agent.AgentType.ELIGIBILITY:
+            close_open_inbox_items(claim, item_type="eligibility_review")
 
         AuditEvent.objects.create(
             organization=claim.organization,

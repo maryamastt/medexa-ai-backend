@@ -23,7 +23,6 @@ class EncounterSerializer(serializers.ModelSerializer):
             "care_setting",
             "encounter_date",
             "status",
-            "primary_language_hint",
             "started_at",
             "ended_at",
             "created_at",

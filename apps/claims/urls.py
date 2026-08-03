@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from apps.claims.inbox_views import InboxItemViewSet
 from apps.claims.views import (
     AttestEncounterView,
     ClaimViewSet,
@@ -26,4 +27,12 @@ urlpatterns = [
         name="encounter-attest",
     ),
     path("", include(router.urls)),
+]
+
+inbox_list = InboxItemViewSet.as_view({"get": "list"})
+inbox_detail = InboxItemViewSet.as_view({"get": "retrieve"})
+
+inbox_urlpatterns = [
+    path("", inbox_list, name="inbox-list"),
+    path("<int:pk>/", inbox_detail, name="inbox-detail"),
 ]

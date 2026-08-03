@@ -12,13 +12,12 @@ def log_event(
     actor_type: str = "user",
     claim_id: str = "",
     payload: dict | None = None,
-    encounter=None,
+    encounter=None,  # ignored: AuditEvent has no encounter FK
 ) -> AuditEvent:
     """Append-only audit helper used by mutating endpoints."""
     return AuditEvent.objects.create(
         organization=organization,
         actor=actor,
-        encounter=encounter,
         actor_type=actor_type,
         action=action,
         entity_type=entity_type,

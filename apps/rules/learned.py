@@ -88,7 +88,7 @@ def pending_rule_for_scenario(scenario_key: str) -> Rule | None:
             status=Rule.Status.PENDING,
             effective_to__isnull=True,
         )
-        .order_by("-pk")
+        .order_by("-rule_id")
         .first()
     )
 
@@ -157,7 +157,7 @@ def process_human_correct_divergence(
             is_active=True,
             effective_to__isnull=True,
         )
-        .order_by("-pk")
+        .order_by("-rule_id")
         .first()
     )
 

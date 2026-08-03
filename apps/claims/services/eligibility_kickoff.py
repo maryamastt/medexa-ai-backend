@@ -194,6 +194,11 @@ def kickoff_eligibility_agent(claim: Claim, *, actor=None) -> EligibilityCheck:
             source="agent",
         )
 
+    if result == EligibilityCheck.Result.NEEDS_REVIEW:
+        from apps.preauth.services import upsert_eligibility_inbox_item
+
+        upsert_eligibility_inbox_item(claim)
+
     claim.refresh_from_db()
     claim.agent_recommendation = decision.decision
     claim.recommendation_score = confidence
