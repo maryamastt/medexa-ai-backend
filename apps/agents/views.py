@@ -1,5 +1,4 @@
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -10,10 +9,10 @@ from apps.agents.models import (
     AgentRun,
     Divergence,
     HumanReview,
+    TrustGraduation,
 )
-from apps.audit.services import log_event
-from apps.claims.models import Claim, ClaimStatusHistory
-from apps.common.nesting import NestedViewMixin, get_profile, require_parent
+from apps.audit.models import AuditEvent
+from apps.claims.models import Claim
 
 
 class AgentSerializer(serializers.ModelSerializer):
@@ -39,8 +38,6 @@ class AgentRunSerializer(serializers.ModelSerializer):
 
 
 class AgentDecisionSerializer(serializers.ModelSerializer):
-    cited_rules = serializers.SerializerMethodField()
-
     class Meta:
         model = AgentDecision
         fields = (
@@ -57,11 +54,6 @@ class AgentDecisionSerializer(serializers.ModelSerializer):
             "cited_chunks",
             "created_at",
         )
-
-    def get_cited_rules(self, obj):
-        from apps.rules.citations import rule_ids_for_run
-
-        return rule_ids_for_run(obj.agent_run)
 
 
 class HumanReviewSerializer(serializers.ModelSerializer):
@@ -81,7 +73,7 @@ class HumanReviewSerializer(serializers.ModelSerializer):
             "payer_outcome",
             "payer_denial_code",
         )
-        read_only_fields = ("reviewer", "reviewed_at", "claim")
+        read_only_fields = ("reviewer", "reviewed_at")
 
 
 class DivergenceSerializer(serializers.ModelSerializer):
@@ -92,8 +84,6 @@ class DivergenceSerializer(serializers.ModelSerializer):
             "claim",
             "agent_decision",
             "human_review",
-            "workflow_step",
-            "scenario_key",
             "resolution",
             "status",
             "learned_rule_candidate",
@@ -102,112 +92,138 @@ class DivergenceSerializer(serializers.ModelSerializer):
             "resolved_at",
             "created_at",
         )
-        read_only_fields = (
-            "claim",
-            "scenario_key",
-            "resolved_by",
-            "resolved_at",
+
+
+class TrustGraduationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TrustGraduation
+        fields = (
+            "id",
+            "agent",
+            "payer",
+            "mode",
+            "accuracy_rate",
+            "case_count",
+            "graduated_at",
+            "revoked_at",
         )
 
 
-@extend_schema_view(
-    list=extend_schema(tags=["agent"], summary="List agents"),
-    retrieve=extend_schema(tags=["agent"], summary="Get agent"),
-)
 class AgentViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Agent.objects.all()
     serializer_class = AgentSerializer
 
 
-@extend_schema_view(
-    list=extend_schema(tags=["agent"], summary="List agent runs for claim"),
-    retrieve=extend_schema(tags=["agent"], summary="Get agent run"),
-)
-class AgentRunViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
+class AgentRunViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = AgentRun.objects.select_related("claim", "agent")
     serializer_class = AgentRunSerializer
-    parent_lookups = {"claim_id": "claim_id"}
-    filterset_fields = ("agent", "status", "mode")
+    filterset_fields = ("claim", "agent", "status", "mode")
 
 
-@extend_schema_view(
-    list=extend_schema(tags=["agent"], summary="List agent decisions for claim"),
-    retrieve=extend_schema(tags=["agent"], summary="Get agent decision"),
-)
-class AgentDecisionViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = AgentDecision.objects.select_related("agent_run").prefetch_related(
-        "agent_run__rule_citations"
-    )
+class AgentDecisionViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = AgentDecision.objects.select_related("agent_run")
     serializer_class = AgentDecisionSerializer
-    parent_lookups = {"claim_id": "agent_run__claim_id"}
     filterset_fields = ("agent_run", "decision")
 
 
-@extend_schema_view(
-    list=extend_schema(tags=["agent"], summary="List human reviews for claim"),
-    retrieve=extend_schema(tags=["agent"], summary="Get human review"),
-    create=extend_schema(tags=["agent"], summary="Submit human review"),
-)
-class HumanReviewViewSet(NestedViewMixin, viewsets.ModelViewSet):
+class HumanReviewViewSet(viewsets.ModelViewSet):
     queryset = HumanReview.objects.select_related(
         "claim", "agent_decision", "reviewer"
     )
     serializer_class = HumanReviewSerializer
-    parent_lookups = {"claim_id": "claim_id"}
-    filterset_fields = ("decision", "reviewer")
+    filterset_fields = ("claim", "decision", "reviewer")
     http_method_names = ["get", "post", "head", "options"]
 
     def perform_create(self, serializer):
-        claim = require_parent(Claim, self.kwargs["claim_id"])
-        profile = get_profile(self.request)
-        review = serializer.save(reviewer=profile, claim=claim)
+        profile = (
+            self.request.user
+            if getattr(self.request.user, "is_authenticated", False)
+            else None
+        )
+        review = serializer.save(reviewer=profile)
         agent_decision = review.agent_decision
         agent_value = agent_decision.decision
         human_accepted = review.decision == HumanReview.Decision.ACCEPT
 
+        # Map accept vs override into divergence when they disagree
         disagrees = review.decision in {
             HumanReview.Decision.OVERRIDE,
             HumanReview.Decision.REJECT,
         }
         if disagrees:
-            from apps.rules.services import WORKFLOW_BY_AGENT
-
-            step = ""
-            agent = getattr(agent_decision.agent_run, "agent", None)
-            if agent:
-                step = WORKFLOW_BY_AGENT.get(agent.agent_type, "") or ""
             Divergence.objects.create(
                 claim=review.claim,
                 agent_decision=agent_decision,
                 human_review=review,
-                workflow_step=step,
                 status=Divergence.Status.OPEN,
             )
 
-        old = claim.status
+        claim = review.claim
+        from apps.claims.exceptions import InvalidClaimTransition
+        from apps.claims.services.status import claim_status_service
+
+        target = None
         if review.decision == HumanReview.Decision.ACCEPT:
-            claim.status = Claim.Status.APPROVED
+            target = Claim.Status.APPROVED
         elif review.decision == HumanReview.Decision.ESCALATE:
-            claim.status = Claim.Status.ESCALATED
+            target = Claim.Status.ESCALATED
         elif review.decision == HumanReview.Decision.OVERRIDE:
-            claim.status = Claim.Status.UNDER_REVIEW
+            target = Claim.Status.OVERRIDDEN
         elif review.decision == HumanReview.Decision.REJECT:
-            claim.status = Claim.Status.REJECTED
-        claim.save(update_fields=["status", "updated_at"])
-        ClaimStatusHistory.objects.create(
-            claim=claim,
-            from_status=old,
-            to_status=claim.status,
-            changed_by=profile,
-            reason=review.override_reason or review.comments,
-            source="human",
-        )
-        log_event(
+            target = Claim.Status.ESCALATED
+
+        if target and claim.status != target:
+            # Move via human_review path when possible; otherwise force history note
+            try:
+                if claim.status == Claim.Status.READY_FOR_PREAUTH and target in {
+                    Claim.Status.APPROVED,
+                    Claim.Status.ESCALATED,
+                    Claim.Status.PENDING_HUMAN_REVIEW,
+                }:
+                    claim_status_service.transition(
+                        claim,
+                        to_status=target
+                        if target != Claim.Status.PENDING_HUMAN_REVIEW
+                        else Claim.Status.PENDING_HUMAN_REVIEW,
+                        actor=profile,
+                        reason=review.override_reason or review.comments,
+                        source="human",
+                    )
+                elif claim.status == Claim.Status.PENDING_HUMAN_REVIEW:
+                    claim_status_service.transition(
+                        claim,
+                        to_status=target,
+                        actor=profile,
+                        reason=review.override_reason or review.comments,
+                        source="human",
+                    )
+                elif claim.status == Claim.Status.READY_FOR_PREAUTH:
+                    claim_status_service.transition(
+                        claim,
+                        to_status=Claim.Status.PENDING_HUMAN_REVIEW,
+                        actor=profile,
+                        reason="Routed to human review",
+                        source="human",
+                    )
+                    claim.refresh_from_db()
+                    if target in claim_status_service.allowed_targets(claim.status):
+                        claim_status_service.transition(
+                            claim,
+                            to_status=target,
+                            actor=profile,
+                            reason=review.override_reason or review.comments,
+                            source="human",
+                        )
+            except InvalidClaimTransition:
+                # Still record review; status may already be aligned
+                pass
+
+        AuditEvent.objects.create(
+            organization=claim.organization,
+            actor=profile,
             action="human_review.created",
             entity_type="HumanReview",
             entity_id=str(review.id),
-            organization=claim.organization,
-            actor=profile,
             claim_id=claim.claim_number,
             payload={
                 "decision": review.decision,
@@ -217,99 +233,73 @@ class HumanReviewViewSet(NestedViewMixin, viewsets.ModelViewSet):
         )
 
 
-@extend_schema_view(
-    list=extend_schema(tags=["agent"], summary="List divergences for claim"),
-    retrieve=extend_schema(tags=["agent"], summary="Get divergence"),
-    partial_update=extend_schema(tags=["agent"], summary="Update divergence"),
-)
-class DivergenceViewSet(NestedViewMixin, viewsets.ModelViewSet):
+class DivergenceViewSet(viewsets.ModelViewSet):
     queryset = Divergence.objects.select_related(
         "claim", "agent_decision", "human_review", "learned_rule"
     )
     serializer_class = DivergenceSerializer
-    parent_lookups = {"claim_id": "claim_id"}
-    filterset_fields = ("status", "resolution")
+    filterset_fields = ("claim", "status", "resolution")
     http_method_names = ["get", "patch", "post", "head", "options"]
 
-    @extend_schema(
-        tags=["agent"],
-        summary="Resolve divergence; count toward learned-rule threshold",
-        description=(
-            "On resolution=human_correct, counts same-scenario divergences. "
-            "At threshold (3) creates a pending MEDEXA learned rule "
-            "(source=divergence). Pass create_learned_rule=true to force-create "
-            "before threshold. Then use /api/rule/{id}/activate|decline|modify/."
-        ),
-        request={
-            "application/json": {
-                "type": "object",
-                "properties": {
-                    "resolution": {"type": "string"},
-                    "create_learned_rule": {
-                        "type": "boolean",
-                        "description": "Force create pending learned rule before threshold",
-                    },
-                    "learned_rule_candidate": {"type": "object"},
-                },
-                "required": ["resolution"],
-            }
-        },
-        responses={200: DivergenceSerializer},
-    )
     @action(detail=True, methods=["post"])
-    def resolve(self, request, claim_id=None, pk=None):
+    def resolve(self, request, pk=None):
+        """Resolve divergence; optionally create draft learned rule."""
         divergence = self.get_object()
         resolution = request.data.get("resolution")
         if resolution not in Divergence.Resolution.values:
             return Response(
                 {"detail": "Invalid resolution."}, status=status.HTTP_400_BAD_REQUEST
             )
-        profile = get_profile(request)
+        profile = (
+            request.user if getattr(request.user, "is_authenticated", False) else None
+        )
         divergence.resolution = resolution
         divergence.status = Divergence.Status.RESOLVED
         divergence.resolved_by = profile
         divergence.resolved_at = timezone.now()
-        divergence.save(
-            update_fields=[
-                "resolution",
-                "status",
-                "resolved_by",
-                "resolved_at",
-                "updated_at",
-            ]
-        )
 
-        learn_meta = None
-        if resolution == Divergence.Resolution.HUMAN_CORRECT:
-            from apps.rules.learned import process_human_correct_divergence
+        learned = None
+        if (
+            resolution == Divergence.Resolution.HUMAN_CORRECT
+            and request.data.get("create_learned_rule")
+        ):
+            from apps.rules.models import Rule
 
             candidate = request.data.get("learned_rule_candidate") or {}
-            if request.data.get("learned_rule_candidate") is not None:
-                divergence.learned_rule_candidate = candidate
-                divergence.save(
-                    update_fields=["learned_rule_candidate", "updated_at"]
-                )
-            learn_meta = process_human_correct_divergence(
-                divergence,
-                profile=profile,
-                candidate=candidate,
-                force_create=bool(request.data.get("create_learned_rule")),
+            rule = Rule.objects.create(
+                organization=divergence.claim.organization,
+                rule_code=candidate.get(
+                    "rule_code", f"LRN-{divergence.id}-{int(timezone.now().timestamp())}"
+                ),
+                name=candidate.get("name", f"Learned from divergence {divergence.id}"),
+                rule_type=Rule.RuleType.LEARNED,
+                payer=divergence.claim.payer,
+                condition_json=candidate.get("condition_json", {}),
+                action=candidate.get("action", "needs_review"),
+                severity=candidate.get("severity", Rule.Severity.WARNING),
+                source=Rule.Source.LEARNED,
+                status=Rule.Status.DRAFT,
+                created_by=profile,
             )
-            divergence.refresh_from_db()
+            divergence.learned_rule = rule
+            divergence.learned_rule_candidate = candidate
+            divergence.status = Divergence.Status.LEARNED_RULE_CREATED
+            learned = rule.id
 
-        log_event(
+        divergence.save()
+        AuditEvent.objects.create(
+            organization=divergence.claim.organization,
+            actor=profile,
             action="divergence.resolved",
             entity_type="Divergence",
             entity_id=str(divergence.id),
-            organization=divergence.claim.organization,
-            actor=profile,
             claim_id=divergence.claim.claim_number,
-            payload={
-                "resolution": resolution,
-                "learned": learn_meta,
-            },
+            payload={"resolution": resolution, "learned_rule_id": learned},
         )
-        data = DivergenceSerializer(divergence).data
-        if learn_meta:
-            data["learned_meta"] = learn_meta
-        return Response(data)
+        return Response(DivergenceSerializer(divergence).data)
+
+
+class TrustGraduationViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = TrustGraduation.objects.select_related("agent", "payer")
+    serializer_class = TrustGraduationSerializer
+    filterset_fields = ("agent", "payer", "mode")

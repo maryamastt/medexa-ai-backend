@@ -5,19 +5,6 @@ from apps.accounts.models import Facility, Organization, TimeStampedModel
 from apps.claims.models import Patient
 
 
-class DisplayCodeCounter(models.Model):
-    """Per-prefix counter for human-readable display codes (EN-1, AS-1, …)."""
-
-    prefix = models.CharField(max_length=8, primary_key=True)
-    value = models.PositiveIntegerField(default=0)
-
-    class Meta:
-        db_table = "display_code_counters"
-
-    def __str__(self):
-        return f"{self.prefix}={self.value}"
-
-
 class Encounter(TimeStampedModel):
     class Status(models.TextChoices):
         SCHEDULED = "scheduled", "Scheduled"
@@ -26,16 +13,11 @@ class Encounter(TimeStampedModel):
         CODES_PROPOSED = "codes_proposed", "Codes Proposed"
         ATTESTED = "attested", "Attested"
         CLAIM_GENERATED = "claim_generated", "Claim Generated"
-        COMPLETED = "completed", "Completed"  # ambient listening session complete
         CANCELLED = "cancelled", "Cancelled"
 
-    class Language(models.TextChoices):
-        AR = "ar", "Arabic"
-        EN = "en", "English"
-        MIXED = "mixed", "Mixed"
-        UNKNOWN = "unknown", "Unknown"
-
-    DISPLAY_CODE_PREFIX = "EN"
+    class CareSetting(models.TextChoices):
+        OUTPATIENT = "outpatient", "Outpatient"
+        INPATIENT = "inpatient", "Inpatient"
 
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="encounters"
@@ -51,51 +33,37 @@ class Encounter(TimeStampedModel):
         on_delete=models.PROTECT,
         related_name="encounters",
     )
-    care_setting = models.CharField(max_length=128, blank=True, default="outpatient")
+    care_setting = models.CharField(
+        max_length=32, choices=CareSetting.choices, default=CareSetting.OUTPATIENT
+    )
     encounter_date = models.DateTimeField()
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=32, choices=Status.choices, default=Status.SCHEDULED
     )
-    primary_language_hint = models.CharField(
-        max_length=10,
-        choices=Language.choices,
-        default=Language.UNKNOWN,
-        blank=True,
-    )
-    sequence_id = models.PositiveIntegerField(unique=True, editable=False, null=True)
-    display_code = models.CharField(
-        max_length=32, unique=True, db_index=True, editable=False, null=True, blank=True
-    )
-    transcript = models.TextField(blank=True, default="")
+    transcript = models.TextField(blank=True)
+    # Speaker-labeled segments for recording UI: [{speaker, text, start, end}]
     transcript_segments = models.JSONField(default=list, blank=True)
-    soap_note = models.TextField(blank=True, default="")
-    chief_complaint = models.CharField(max_length=512, blank=True, default="")
-    preauth_ref = models.CharField(max_length=128, blank=True, default="")
-    nphies_status = models.CharField(max_length=64, blank=True, default="")
-    operational_notes = models.TextField(blank=True, default="")
+    soap_note = models.TextField(blank=True)
+    chief_complaint = models.CharField(max_length=512, blank=True)
+    # Upcoming-session strip on /new-medexa
+    preauth_ref = models.CharField(max_length=64, blank=True)  # PA-2026-…
+    nphies_status = models.CharField(max_length=64, blank=True)
+    operational_notes = models.TextField(blank=True)
 
     class Meta:
         db_table = "encounters"
 
-    def save(self, *args, **kwargs):
-        if self.sequence_id is None:
-            from apps.ambient_listening.ambient_listening.display_codes import (
-                allocate_sequence_id,
-            )
-
-            self.sequence_id = allocate_sequence_id(self.DISPLAY_CODE_PREFIX)
-        if not self.display_code and self.sequence_id is not None:
-            self.display_code = f"{self.DISPLAY_CODE_PREFIX}-{self.sequence_id}"
-        super().save(*args, **kwargs)
-
     def __str__(self):
-        return f"{self.display_code or f'ENC-{self.pk}'} {self.patient}"
+        return f"ENC-{self.pk} {self.patient}"
 
 
 class EncounterSession(TimeStampedModel):
+    """Ambient recording session (`/new-medexa/recording/session-*`)."""
+
     class Status(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
         RECORDING = "recording", "Recording"
         PROCESSING = "processing", "Processing"
         COMPLETED = "completed", "Completed"
@@ -104,13 +72,13 @@ class EncounterSession(TimeStampedModel):
     encounter = models.ForeignKey(
         Encounter, on_delete=models.CASCADE, related_name="sessions"
     )
-    session_key = models.CharField(max_length=128, blank=True, default="")
-    title = models.CharField(max_length=255, blank=True, default="")
-    audio_url = models.URLField(blank=True, default="")
+    session_key = models.CharField(max_length=64, blank=True)  # session-1 style key
+    title = models.CharField(max_length=255, blank=True)
+    audio_url = models.URLField(blank=True)
     duration_seconds = models.PositiveIntegerField(default=0)
-    transcript_text = models.TextField(blank=True, default="")
+    transcript_text = models.TextField(blank=True)
     status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.RECORDING
+        max_length=32, choices=Status.choices, default=Status.SCHEDULED
     )
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
@@ -133,8 +101,8 @@ class ClinicalFact(TimeStampedModel):
     )
     fact_type = models.CharField(max_length=64, choices=FactType.choices)
     text = models.TextField()
-    evidence_span = models.TextField(blank=True, default="")
-    speaker = models.CharField(max_length=64, blank=True, default="")
+    evidence_span = models.TextField(blank=True)
+    speaker = models.CharField(max_length=64, blank=True)
     confidence = models.FloatField(default=0.0)
     source = models.CharField(max_length=64, default="nlp")
 
@@ -161,10 +129,10 @@ class ProposedCode(TimeStampedModel):
     )
     code_system = models.CharField(max_length=16, choices=CodeSystem.choices)
     code = models.CharField(max_length=32)
-    description = models.CharField(max_length=512, blank=True, default="")
-    evidence_text = models.TextField(blank=True, default="")
-    start_time = models.CharField(max_length=32, blank=True, default="")
-    end_time = models.CharField(max_length=32, blank=True, default="")
+    description = models.CharField(max_length=512, blank=True)
+    evidence_text = models.TextField(blank=True)
+    start_time = models.CharField(max_length=32, blank=True)
+    end_time = models.CharField(max_length=32, blank=True)
     confidence = models.FloatField(default=0.0)
     proposed_by = models.CharField(max_length=64, default="system")
 
@@ -189,13 +157,11 @@ class AttestedCode(TimeStampedModel):
         related_name="attestations",
     )
     clinician = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="attested_codes",
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="attested_codes"
     )
     code_system = models.CharField(max_length=16, choices=ProposedCode.CodeSystem.choices)
     code = models.CharField(max_length=32)
-    description = models.CharField(max_length=512, blank=True, default="")
+    description = models.CharField(max_length=512, blank=True)
     status = models.CharField(
         max_length=32, choices=Status.choices, default=Status.ACCEPTED
     )

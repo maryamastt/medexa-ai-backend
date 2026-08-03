@@ -6,65 +6,58 @@ from apps.claims.models import Payer
 
 
 class Rule(TimeStampedModel):
-    """Knowledge rule: layer (rule_type) × workflow step (which agent)."""
-
     class RuleType(models.TextChoices):
-        MEDEXA = "MEDEXA", "Medexa"
-        REGULATORY = "REGULATORY", "Regulatory"
-
-    class WorkflowStep(models.TextChoices):
         ELIGIBILITY = "eligibility", "Eligibility"
         PREAUTH = "preauth", "Pre-Authorization"
-        SUBMISSION = "submission", "Claim Submission"
-        RECONCILIATION = "reconciliation", "Reconciliation"
-        DENIAL = "denial", "Denial"
+        MEDICAL_NECESSITY = "medical_necessity", "Medical Necessity"
+        DOCUMENTATION = "documentation", "Documentation"
+        CODING = "coding", "Coding"
+        REGULATORY = "regulatory", "Regulatory"
+        LEARNED = "learned", "Learned"
+        SUBMISSION = "submission", "Submission Scrub"
 
-    class CodeSystem(models.TextChoices):
-        ICD10 = "ICD10", "ICD-10"
-        CPT = "CPT", "CPT"
-        HCPCS = "HCPCS", "HCPCS"
-
-    class Action(models.TextChoices):
-        BLOCK = "BLOCK", "Block"
-        FLAG = "FLAG", "Flag"
-        WARN = "WARN", "Warn"
+    class Layer(models.TextChoices):
+        MEDEXA = "medexa", "Medexa"
+        BRVR = "brvr", "BRVR"
+        REGULATORY = "regulatory", "Regulatory"
+        LEARNED = "learned", "Learned"
+        PAYER = "payer", "Payer"
 
     class Severity(models.TextChoices):
-        CRITICAL = "CRITICAL", "Critical"
-        HIGH = "HIGH", "High"
-        MEDIUM = "MEDIUM", "Medium"
-        LOW = "LOW", "Low"
+        INFO = "info", "Info"
+        WARNING = "warning", "Warning"
+        ERROR = "error", "Error"
+        BLOCK = "block", "Block"
+        BLOCKING = "blocking", "Blocking"
 
     class Source(models.TextChoices):
+        DHA = "dha", "DHA"
+        DHPO = "dhpo", "DHPO"
+        PAYER = "payer", "Payer"
+        HOSPITAL = "hospital", "Hospital"
+        LEARNED = "learned", "Learned"
         MANUAL = "manual", "Manual"
-        ECLAIMLINK = "eClaimLink", "eClaimLink"
-        DIVERGENCE = "divergence", "Divergence"
+        HAND_AUTHORED = "hand_authored", "Hand Authored"
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Pending"  # learned: awaiting activate/decline/modify
+        DRAFT = "draft", "Draft"
         ACTIVE = "active", "Active"
-        REPLACED = "replaced", "Replaced"
-        RETIRED = "retired", "Retired"
-        DECLINED = "declined", "Declined"  # learned: human declined
+        DEPRECATED = "deprecated", "Deprecated"
+        REJECTED = "rejected", "Rejected"
 
-    rule_id = models.BigAutoField(primary_key=True)
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
         related_name="rules",
+        help_text="Null = global/system rule",
     )
-    # Not globally unique: history rows share rule_code; one live row (effective_to null).
-    rule_code = models.CharField(max_length=64, db_index=True)
+    rule_code = models.CharField(max_length=64, unique=True)
     name = models.CharField(max_length=255)
-    rule_type = models.CharField(max_length=32, choices=RuleType.choices)
-    workflow_step = models.CharField(
-        max_length=32,
-        choices=WorkflowStep.choices,
-        null=True,
-        blank=True,
-    )
+    rule_type = models.CharField(max_length=64, choices=RuleType.choices)
+    layer = models.CharField(max_length=32, choices=Layer.choices, default=Layer.MEDEXA)
+    workflow_step = models.CharField(max_length=64, blank=True)
     payer = models.ForeignKey(
         Payer,
         on_delete=models.CASCADE,
@@ -72,47 +65,25 @@ class Rule(TimeStampedModel):
         blank=True,
         related_name="rules",
     )
-    code_system = models.CharField(
-        max_length=16,
-        choices=CodeSystem.choices,
-        blank=True,
-        default="",
+    code_system = models.CharField(max_length=16, blank=True)
+    code = models.CharField(max_length=32, blank=True)
+    condition_json = models.JSONField(
+        default=dict,
+        help_text='{"operator":"AND","conditions":[{"field":"...","op":"eq","value":...}]}',
     )
-    code = models.CharField(max_length=32, null=True, blank=True)
-    condition_json = models.JSONField(default=dict)
-    action = models.CharField(
-        max_length=16, choices=Action.choices, default=Action.FLAG
-    )
+    action = models.CharField(max_length=128)
+    outcome = models.CharField(max_length=64, blank=True)  # deny|partial|approve|ambiguous
     severity = models.CharField(
-        max_length=16, choices=Severity.choices, default=Severity.MEDIUM
+        max_length=16, choices=Severity.choices, default=Severity.WARNING
     )
-    source = models.CharField(
-        max_length=32, choices=Source.choices, default=Source.MANUAL
-    )
+    source = models.CharField(max_length=32, choices=Source.choices, default=Source.MANUAL)
+    origin = models.CharField(max_length=128, blank=True)  # hand_authored|divergence_CLM-…
+    is_learned = models.BooleanField(default=False)
     status = models.CharField(
-        max_length=16, choices=Status.choices, default=Status.ACTIVE
+        max_length=32, choices=Status.choices, default=Status.DRAFT
     )
-    # null effective_to = currently live version
     effective_from = models.DateField(null=True, blank=True)
     effective_to = models.DateField(null=True, blank=True)
-    is_active = models.BooleanField(default=True)
-    # Learned-rule provenance + support
-    scenario_key = models.CharField(max_length=255, blank=True, default="", db_index=True)
-    support_count = models.PositiveIntegerField(default=0)
-    source_divergence = models.ForeignKey(
-        "agents.Divergence",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="triggered_learned_rules",
-    )
-    superseded_by = models.ForeignKey(
-        "self",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="supersedes",
-    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -121,51 +92,19 @@ class Rule(TimeStampedModel):
         related_name="created_rules",
     )
 
+    def __str__(self):
+        return f"{self.rule_code}: {self.name}"
+
     class Meta:
         db_table = "rules"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["rule_code"],
-                condition=models.Q(effective_to__isnull=True),
-                name="uniq_live_rule_code",
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.rule_code}: {self.name} [{self.status}]"
 
 
 class RuleCitation(TimeStampedModel):
-    """
-    Per agent-run evaluation record for Claim Room.
-    One row per rule evaluated on a run (PASS or FAIL + detail).
-    """
-
-    class Result(models.TextChoices):
-        PASS = "PASS", "Pass"
-        FAIL = "FAIL", "Fail"
-
-    citation_id = models.BigAutoField(primary_key=True)
-    agent_run = models.ForeignKey(
-        "agents.AgentRun",
-        on_delete=models.CASCADE,
-        related_name="rule_citations",
-    )
-    rule = models.ForeignKey(
-        Rule,
-        on_delete=models.CASCADE,
-        related_name="run_citations",
-    )
-    result = models.CharField(max_length=8, choices=Result.choices)
-    detail = models.TextField(blank=True, default="")
+    rule = models.ForeignKey(Rule, on_delete=models.CASCADE, related_name="citations")
+    title = models.CharField(max_length=255)
+    reference = models.CharField(max_length=255, blank=True)
+    url = models.URLField(blank=True)
+    excerpt = models.TextField(blank=True)
 
     class Meta:
         db_table = "rule_citations"
-        ordering = ["-created_at", "citation_id"]
-        indexes = [
-            models.Index(fields=["agent_run", "result"]),
-            models.Index(fields=["rule"]),
-        ]
-
-    def __str__(self):
-        return f"Citation {self.citation_id}: {self.rule_id} {self.result}"

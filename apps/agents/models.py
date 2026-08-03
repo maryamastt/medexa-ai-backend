@@ -16,14 +16,15 @@ class Agent(TimeStampedModel):
     agent_type = models.CharField(max_length=32, choices=AgentType.choices, unique=True)
     name = models.CharField(max_length=128)
     version = models.CharField(max_length=32, default="1.0.0")
-    region = models.CharField(max_length=64, blank=True, default="UAE")
+    region = models.CharField(max_length=64, default="me-central-1")
     is_active = models.BooleanField(default=True)
-    requests_per_min = models.FloatField(null=True, blank=True)
-    error_rate = models.FloatField(null=True, blank=True)
-    latency_ms = models.FloatField(null=True, blank=True)
-    uptime_percent = models.FloatField(null=True, blank=True)
-    human_agreement_rate = models.FloatField(null=True, blank=True)
-    escalation_rate = models.FloatField(null=True, blank=True)
+    # /agents monitor cards (cached telemetry)
+    requests_per_min = models.FloatField(default=0.0)
+    error_rate = models.FloatField(default=0.0)
+    latency_ms = models.PositiveIntegerField(default=0)
+    uptime_percent = models.FloatField(default=100.0)
+    human_agreement_rate = models.FloatField(default=0.0)
+    escalation_rate = models.FloatField(default=0.0)
     decisions_count = models.PositiveIntegerField(default=0)
 
     class Meta:
@@ -53,9 +54,9 @@ class AgentRun(TimeStampedModel):
     )
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
-    llm_prompt_used = models.TextField(blank=True, default="")
-    llm_response_raw = models.TextField(blank=True, default="")
-    error_message = models.TextField(blank=True, default="")
+    llm_prompt_used = models.TextField(blank=True)
+    llm_response_raw = models.TextField(blank=True)
+    error_message = models.TextField(blank=True)
 
     class Meta:
         db_table = "agent_runs"
@@ -70,25 +71,25 @@ class AgentDecision(TimeStampedModel):
         NEEDS_REVIEW = "needs_review", "Needs Review"
         APPROVE = "approve", "Approve"
         DENY = "deny", "Deny"
+        SUBMIT = "submit", "Submit"
+        HOLD = "hold", "Hold"
 
     agent_run = models.OneToOneField(
         AgentRun, on_delete=models.CASCADE, related_name="decision"
     )
     decision = models.CharField(max_length=64, choices=Decision.choices)
     confidence_score = models.FloatField(default=0.0)
-    reasoning_text = models.TextField(blank=True, default="")
+    reasoning_text = models.TextField(blank=True)
     missing_info = models.JSONField(default=list, blank=True)
-    recommended_action = models.TextField(blank=True, default="")
+    recommended_action = models.TextField(blank=True)
     risk_flags = models.JSONField(default=list, blank=True)
     approval_likelihood = models.FloatField(null=True, blank=True)
-    governing_rule_code = models.CharField(max_length=64, blank=True, default="")
-    # Legacy M2M — writers leave empty; API derives rule ids from RuleCitation.
+    governing_rule_code = models.CharField(max_length=64, blank=True)
     cited_rules = models.ManyToManyField(
         "rules.Rule",
         blank=True,
         related_name="decisions",
         db_table="agent_decision_rules",
-        help_text="Deprecated storage; rule PASS/FAIL lives on RuleCitation for the agent_run.",
     )
     cited_chunks = models.ManyToManyField(
         "rag.EmbeddingChunk",
@@ -125,15 +126,15 @@ class HumanReview(TimeStampedModel):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="reviews"
     )
     decision = models.CharField(max_length=32, choices=Decision.choices)
-    override_reason = models.TextField(blank=True, default="")
+    override_reason = models.TextField(blank=True)
     correction_category = models.CharField(
-        max_length=64, choices=CorrectionCategory.choices, blank=True, default=""
+        max_length=64, choices=CorrectionCategory.choices, blank=True
     )
-    comments = models.TextField(blank=True, default="")
+    comments = models.TextField(blank=True)
     time_spent_seconds = models.PositiveIntegerField(null=True, blank=True)
     reviewed_at = models.DateTimeField(auto_now_add=True)
-    payer_outcome = models.CharField(max_length=64, blank=True, default="")
-    payer_denial_code = models.CharField(max_length=64, blank=True, default="")
+    payer_outcome = models.CharField(max_length=64, blank=True)
+    payer_denial_code = models.CharField(max_length=64, blank=True)
     payer_response_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -162,12 +163,10 @@ class Divergence(TimeStampedModel):
     human_review = models.ForeignKey(
         HumanReview, on_delete=models.CASCADE, related_name="divergences"
     )
-    workflow_step = models.CharField(max_length=64, blank=True, default="")
-    service_summary = models.CharField(max_length=512, blank=True, default="")
-    # Same-scenario fingerprint for learned-rule threshold counting
-    scenario_key = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    workflow_step = models.CharField(max_length=64, blank=True)
+    service_summary = models.CharField(max_length=255, blank=True)
     resolution = models.CharField(
-        max_length=64, choices=Resolution.choices, blank=True, default=""
+        max_length=64, choices=Resolution.choices, blank=True
     )
     status = models.CharField(
         max_length=64, choices=Status.choices, default=Status.OPEN
@@ -178,7 +177,7 @@ class Divergence(TimeStampedModel):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="supporting_divergences",
+        related_name="source_divergences",
     )
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -188,7 +187,7 @@ class Divergence(TimeStampedModel):
         related_name="resolved_divergences",
     )
     resolved_at = models.DateTimeField(null=True, blank=True)
-    notes = models.TextField(blank=True, default="")
+    notes = models.TextField(blank=True)
 
     class Meta:
         db_table = "divergences"
