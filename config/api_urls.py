@@ -2,6 +2,7 @@ from django.urls import include, path
 
 from apps.accounts.urls import auth_urlpatterns, me_urlpatterns
 from apps.agents.urls import catalog_urlpatterns, claim_scoped_urlpatterns
+from apps.claims.urls import inbox_urlpatterns
 from apps.rag.urls import chunk_urlpatterns
 from apps.rules.urls import citation_urlpatterns, claim_citation_urlpatterns
 
@@ -22,6 +23,7 @@ urlpatterns = [
     path("claim/<int:claim_id>/", include(claim_citation_urlpatterns)),
     # Catalog / cross-cutting
     path("payer/", include("apps.claims.urls")),
+    path("inbox/", include(inbox_urlpatterns)),
     path("agent/", include(catalog_urlpatterns)),
     path("rule/", include("apps.rules.urls")),
     path("rule-citation/", include(citation_urlpatterns)),

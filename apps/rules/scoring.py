@@ -22,9 +22,29 @@ class ApprovalLikelihoodResult:
     history_sample_size: int
     history_used: bool
     breakdown: dict
+    top_factors: list[str]
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def _top_factors(
+    evaluation: RuleEvaluationResult,
+    *,
+    hist_rate: float | None,
+) -> list[str]:
+    factors: list[str] = []
+    for doc in evaluation.missing_documents[:3]:
+        factors.append(f"missing_document:{doc}")
+    for item in evaluation.failed:
+        if len(factors) >= 3:
+            break
+        factors.append(f"failed_rule:{item.rule_code}:{item.action}")
+    if len(factors) < 3 and evaluation.has_block_failure:
+        factors.append("block_rule_failure")
+    if len(factors) < 3 and hist_rate is not None and hist_rate < 0.5:
+        factors.append(f"low_historical_approval:{hist_rate:.2f}")
+    return factors[:3]
 
 
 def _clamp(value: float, lo: float = 0.05, hi: float = 0.95) -> float:
@@ -79,6 +99,7 @@ def historical_approval_rate(
             Claim.Status.ELIGIBILITY_DONE,
             Claim.Status.PREAUTH_PENDING,
             Claim.Status.PREAUTH_DONE,
+            Claim.Status.PENDING_HUMAN_REVIEW,
             Claim.Status.UNDER_REVIEW,
         )
     )
@@ -148,6 +169,7 @@ def compute_approval_likelihood(
         history_used = False
 
     score = _clamp(score)
+    factors = _top_factors(evaluation, hist_rate=hist_rate)
     return ApprovalLikelihoodResult(
         score=round(score, 4),
         rules_component=round(rules_c, 4),
@@ -166,4 +188,5 @@ def compute_approval_likelihood(
             "has_block_failure": evaluation.has_block_failure,
             "failed_rule_ids": [i.rule_id for i in evaluation.failed],
         },
+        top_factors=factors,
     )

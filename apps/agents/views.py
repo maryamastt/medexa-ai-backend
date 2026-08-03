@@ -185,8 +185,14 @@ class HumanReviewViewSet(NestedViewMixin, viewsets.ModelViewSet):
             )
 
         old = claim.status
+        agent = getattr(getattr(agent_decision, "agent_run", None), "agent", None)
+        agent_type = getattr(agent, "agent_type", "") if agent else ""
+
         if review.decision == HumanReview.Decision.ACCEPT:
-            claim.status = Claim.Status.APPROVED
+            if agent_type == Agent.AgentType.PREAUTH:
+                claim.status = Claim.Status.PREAUTH_DONE
+            else:
+                claim.status = Claim.Status.APPROVED
         elif review.decision == HumanReview.Decision.ESCALATE:
             claim.status = Claim.Status.ESCALATED
         elif review.decision == HumanReview.Decision.OVERRIDE:
@@ -194,6 +200,14 @@ class HumanReviewViewSet(NestedViewMixin, viewsets.ModelViewSet):
         elif review.decision == HumanReview.Decision.REJECT:
             claim.status = Claim.Status.REJECTED
         claim.save(update_fields=["status", "updated_at"])
+
+        from apps.preauth.services import close_open_inbox_items
+
+        if agent_type == Agent.AgentType.PREAUTH:
+            close_open_inbox_items(claim, item_type="preauth_review")
+        elif agent_type == Agent.AgentType.ELIGIBILITY:
+            close_open_inbox_items(claim, item_type="eligibility_review")
+
         ClaimStatusHistory.objects.create(
             claim=claim,
             from_status=old,

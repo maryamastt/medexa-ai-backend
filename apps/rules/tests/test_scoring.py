@@ -99,6 +99,8 @@ class ScoringAndLayerTests(TestCase):
         self.assertLess(low.score, high.score)
         self.assertEqual(low.docs_component < high.docs_component, True)
         self.assertFalse(low.history_used)
+        self.assertTrue(any(f.startswith("missing_document:") for f in low.top_factors))
+        self.assertLessEqual(len(low.top_factors), 3)
 
     def test_likelihood_uses_history_when_enough_peers(self):
         # Seed peer claims: approved vs denied with same CPT

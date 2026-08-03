@@ -116,6 +116,7 @@ class Claim(TimeStampedModel):
         ELIGIBILITY_DONE = "eligibility_done", "Eligibility Done"
         PREAUTH_PENDING = "preauth_pending", "Pre-Auth Pending"
         PREAUTH_DONE = "preauth_done", "Pre-Auth Done"
+        PENDING_HUMAN_REVIEW = "pending_human_review", "Pending Human Review"
         UNDER_REVIEW = "under_review", "Under Review"
         APPROVED = "approved", "Approved"
         REJECTED = "rejected", "Rejected"

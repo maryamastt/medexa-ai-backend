@@ -9,6 +9,7 @@ from apps.audit.services import log_event
 from apps.claims.models import Claim, ClaimStatusHistory
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.eligibility.models import EligibilityCheck
+from apps.preauth.services import upsert_eligibility_inbox_item
 from apps.rules.citations import persist_rule_citations, rule_ids_for_run
 from apps.rules.evaluation import evaluate_rules
 from apps.rules.models import Rule
@@ -216,6 +217,8 @@ class EligibilityCheckViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             reason="Eligibility agent completed",
             source="agent",
         )
+        if result == EligibilityCheck.Result.NEEDS_REVIEW:
+            upsert_eligibility_inbox_item(claim)
         log_event(
             action="eligibility.run",
             entity_type="EligibilityCheck",

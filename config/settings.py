@@ -206,6 +206,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "claim", "description": "Claims and claim lines"},
         {"name": "eligibility", "description": "Eligibility agent"},
         {"name": "preauth", "description": "Pre-auth agent"},
+        {"name": "inbox", "description": "Work queue inbox items"},
         {"name": "submission", "description": "Claim submission agent (rules stub)"},
         {"name": "reconciliation", "description": "Reconciliation agent (rules stub)"},
         {"name": "denial", "description": "Denial agent (rules stub)"},
