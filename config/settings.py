@@ -27,13 +27,13 @@ INSTALLED_APPS = [
     "rest_framework",
     "drf_spectacular",
     # Domain apps (models retained; only 4 resources exposed via API)
-    "apps.accounts",
+    "apps.accounts.apps.AccountsConfig",
     "apps.encounters",
     "apps.claims",
     "apps.agents",
     "apps.eligibility",
     "apps.preauth",
-    "apps.rules",
+    "apps.rules.apps.RulesConfig",
     "apps.rag",
     "apps.audit",
     "apps.documents",
@@ -47,6 +47,9 @@ INSTALLED_APPS = [
     "apps.ambient_listening.transcripts",
     "apps.ambient_listening.clinical_facts",
     "apps.ambient_listening.coding",
+    # Standalone deterministic Eligibility Agent mock API. Its AppConfig uses a
+    # distinct label so it can coexist with the main apps.eligibility domain app.
+    "eligibility.apps.EligibilityConfig",
 ]
 
 MIDDLEWARE = [
@@ -145,6 +148,7 @@ JWT_ACCESS_TTL_HOURS = int(os.getenv("JWT_ACCESS_TTL_HOURS", "24"))
 AUTH_REQUIRED = os.getenv("AUTH_REQUIRED", "False").lower() in ("1", "true", "yes")
 
 REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
     "DEFAULT_AUTHENTICATION_CLASSES": (
         ["apps.accounts.authentication.MedexaJWTAuthentication"]
         if AUTH_REQUIRED

@@ -212,7 +212,7 @@ compares it exactly with the payer result.
 ## Architecture
 
 ```text
-medexa_backend/
+config/
   settings.py             Django and DRF configuration
   urls.py                 Root API, schema, and Swagger routes
 eligibility/

@@ -1,55 +1,31 @@
 __pycache__/
 *.py[cod]
+*$py.class
+.pytest_cache/
 *.sqlite3
 db.sqlite3
 .env
 .venv/
 venv/
+env/
 media/
 staticfiles/
 .idea/
 .vscode/
+*.code-workspace
 *.egg-info/
 dist/
 build/
 .coverage
 htmlcov/
 .DS_Store
+Thumbs.db
+*.log
+*.tmp
+tmp/
 sqlite_dump.json
 .env.example
 FRONTEND_INTEGRATION.md
 MEDEXA_CONTEXT.md
 SCHEMA.md
 RULES.md
-=======
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-.coverage
-htmlcov/
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Django/local data
-.env
-*.sqlite3
-db.sqlite3
-staticfiles/
-media/
-
-# IDE and operating system files
-.idea/
-.vscode/
-*.code-workspace
-.DS_Store
-Thumbs.db
-
-# Generated and temporary files
-*.log
-*.tmp
-tmp/

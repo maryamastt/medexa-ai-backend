@@ -1,1 +1,0 @@
-"""Medexa Django backend project."""

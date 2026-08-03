@@ -1,3 +1,4 @@
+from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 
 from .adapters.mock_payer import MOCK_SCENARIOS
@@ -118,6 +119,7 @@ class AgentDecisionSerializer(serializers.ModelSerializer):
         fields = "__all__"
 
 
+@extend_schema_serializer(component_name="EligibilityAgentAuditEvent")
 class AuditEventSerializer(serializers.ModelSerializer):
     class Meta:
         model = AuditEvent
