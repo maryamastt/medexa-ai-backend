@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "apps.ambient_listening.transcripts",
     "apps.ambient_listening.clinical_facts",
     "apps.ambient_listening.coding",
+    "apps.ambient_listening.soap_notes",
 ]
 
 MIDDLEWARE = [
