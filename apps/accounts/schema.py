@@ -1,8 +1,8 @@
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 
 
-class MedexaJWTAuthenticationScheme(OpenApiAuthenticationExtension):
-    target_class = "apps.accounts.authentication.MedexaJWTAuthentication"
+class CognitoJWTAuthenticationScheme(OpenApiAuthenticationExtension):
+    target_class = "apps.accounts.authentication.CognitoJWTAuthentication"
     name = "BearerAuth"
 
     def get_security_definition(self, auto_schema):
@@ -11,7 +11,7 @@ class MedexaJWTAuthenticationScheme(OpenApiAuthenticationExtension):
             "scheme": "bearer",
             "bearerFormat": "JWT",
             "description": (
-                "Medexa access JWT from POST /api/auth/signin/ or /api/auth/signup/. "
+                "Cognito access/id token from ijaza-fe login. "
                 "Header: Authorization: Bearer <token>"
             ),
         }

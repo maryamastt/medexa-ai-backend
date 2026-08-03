@@ -1,17 +1,13 @@
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from apps.accounts.models import Facility, Organization, User
-from apps.audit.services import log_event
-from apps.common.nesting import get_current_user
-from apps.encounters.models import (
-    AttestedCode,
-    ClinicalFact,
-    Encounter,
-    EncounterSession,
-    ProposedCode,
-)
+from apps.accounts.models import Facility, Organization
+from apps.audit.models import AuditEvent
+from apps.encounters.models import Encounter, EncounterSession, ProposedCode
+
+User = get_user_model()
 
 
 class ProposedCodeSerializer(serializers.ModelSerializer):
@@ -19,7 +15,6 @@ class ProposedCodeSerializer(serializers.ModelSerializer):
         model = ProposedCode
         fields = (
             "id",
-            "encounter",
             "code_system",
             "code",
             "description",
@@ -28,9 +23,7 @@ class ProposedCodeSerializer(serializers.ModelSerializer):
             "end_time",
             "confidence",
             "proposed_by",
-            "created_at",
         )
-        read_only_fields = ("encounter",)
 
 
 class ProposedCodeWriteSerializer(serializers.Serializer):
@@ -41,72 +34,6 @@ class ProposedCodeWriteSerializer(serializers.Serializer):
     start_time = serializers.CharField(required=False, allow_blank=True, default="")
     end_time = serializers.CharField(required=False, allow_blank=True, default="")
     confidence = serializers.FloatField(required=False, default=0.0)
-    proposed_by = serializers.CharField(required=False, default="system")
-
-
-class ClinicalFactSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ClinicalFact
-        fields = (
-            "id",
-            "encounter",
-            "fact_type",
-            "text",
-            "evidence_span",
-            "confidence",
-            "source",
-            "created_at",
-        )
-        read_only_fields = ("encounter",)
-
-
-class ClinicalFactWriteSerializer(serializers.Serializer):
-    fact_type = serializers.ChoiceField(choices=ClinicalFact.FactType.choices)
-    text = serializers.CharField()
-    evidence_span = serializers.CharField(required=False, allow_blank=True, default="")
-    confidence = serializers.FloatField(required=False, default=0.0)
-    source = serializers.CharField(required=False, default="nlp")
-
-
-class AttestedCodeSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = AttestedCode
-        fields = (
-            "id",
-            "encounter",
-            "proposed_code",
-            "clinician",
-            "code_system",
-            "code",
-            "description",
-            "status",
-            "attested_at",
-            "created_at",
-        )
-        read_only_fields = ("encounter", "clinician", "attested_at")
-
-
-class AttestItemSerializer(serializers.Serializer):
-    proposed_code_id = serializers.IntegerField(required=False)
-    proposed_code = serializers.IntegerField(required=False)
-    code_system = serializers.ChoiceField(
-        choices=ProposedCode.CodeSystem.choices, required=False
-    )
-    code = serializers.CharField(required=False, max_length=32)
-    description = serializers.CharField(required=False, allow_blank=True)
-    status = serializers.ChoiceField(
-        choices=AttestedCode.Status.choices, default=AttestedCode.Status.ACCEPTED
-    )
-
-
-class ProposeCodesSerializer(serializers.Serializer):
-    codes = ProposedCodeWriteSerializer(many=True)
-    facts = ClinicalFactWriteSerializer(many=True, required=False)
-    replace = serializers.BooleanField(default=False)
-
-
-class AttestCodesSerializer(serializers.Serializer):
-    items = AttestItemSerializer(many=True)
 
 
 class EncounterSerializer(serializers.ModelSerializer):
@@ -117,7 +44,6 @@ class EncounterSerializer(serializers.ModelSerializer):
 
     codes = ProposedCodeWriteSerializer(many=True, write_only=True, required=False)
     proposed_codes = ProposedCodeSerializer(many=True, read_only=True)
-    attested_codes = AttestedCodeSerializer(many=True, read_only=True)
     patient_detail = serializers.SerializerMethodField()
     facility_detail = serializers.SerializerMethodField()
     clinician = serializers.PrimaryKeyRelatedField(
@@ -129,7 +55,6 @@ class EncounterSerializer(serializers.ModelSerializer):
     facility = serializers.PrimaryKeyRelatedField(
         queryset=Facility.objects.all(), required=False, allow_null=True
     )
-    patient = serializers.PrimaryKeyRelatedField(read_only=True)
     encounter_date = serializers.DateTimeField(required=False)
 
     class Meta:
@@ -142,20 +67,23 @@ class EncounterSerializer(serializers.ModelSerializer):
             "patient",
             "patient_detail",
             "clinician",
+            "care_setting",
             "encounter_date",
             "started_at",
             "ended_at",
             "status",
             "transcript",
+            "transcript_segments",
             "soap_note",
             "chief_complaint",
+            "preauth_ref",
+            "nphies_status",
             "codes",
             "proposed_codes",
-            "attested_codes",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("status", "patient", "created_at", "updated_at")
+        read_only_fields = ("status", "created_at", "updated_at")
 
     def get_patient_detail(self, obj):
         from apps.claims.serializers import PatientSerializer
@@ -178,15 +106,16 @@ class EncounterSerializer(serializers.ModelSerializer):
             "id": obj.facility_id,
             "name": obj.facility.name,
             "code": obj.facility.code,
+            "emirate": obj.facility.emirate,
         }
 
     def validate(self, attrs):
         if self.instance is not None:
             return attrs
 
-        patient = self.context.get("patient")
+        patient = attrs.get("patient")
         if patient is None:
-            raise serializers.ValidationError({"patient": "Patient context required."})
+            raise serializers.ValidationError({"patient": "This field is required."})
 
         facility = attrs.get("facility") or patient.facility
         if facility is None:
@@ -200,7 +129,6 @@ class EncounterSerializer(serializers.ModelSerializer):
         attrs["facility"] = facility
         organization = attrs.get("organization") or patient.organization
         attrs["organization"] = organization
-        attrs["patient"] = patient
 
         if facility.organization_id != organization.id:
             raise serializers.ValidationError(
@@ -216,25 +144,20 @@ class EncounterSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         codes_data = validated_data.pop("codes", [])
         request = self.context.get("request")
-        profile = get_current_user(request)
-
-        if not validated_data.get("clinician"):
-            if profile is None:
-                from django.contrib.auth import get_user_model
-
-                UserModel = get_user_model()
-                profile, _ = UserModel.objects.get_or_create(
+        clinician = validated_data.get("clinician")
+        if not clinician:
+            if request and getattr(request, "user", None) and request.user.is_authenticated:
+                clinician = request.user
+            else:
+                clinician, _ = User.objects.get_or_create(
                     email="system.clinician@medexa.local",
                     defaults={
                         "full_name": "System Clinician",
                         "role": User.Role.CLINICIAN,
-                        "auth_provider": User.AuthProvider.LOCAL,
+                        "cognito_sub": "system-clinician",
                     },
                 )
-                if not profile.has_usable_password():
-                    profile.set_unusable_password()
-                    profile.save(update_fields=["password"])
-            validated_data["clinician"] = profile
+            validated_data["clinician"] = clinician
 
         started_at = validated_data.get("started_at")
         if not validated_data.get("encounter_date"):
@@ -270,6 +193,7 @@ class EncounterSerializer(serializers.ModelSerializer):
                 )
             EncounterSession.objects.create(
                 encounter=encounter,
+                session_key="session-1",
                 transcript_text=encounter.transcript,
                 status=EncounterSession.Status.COMPLETED,
                 started_at=encounter.started_at,
@@ -277,12 +201,12 @@ class EncounterSerializer(serializers.ModelSerializer):
                 duration_seconds=duration,
             )
 
-        log_event(
+        AuditEvent.objects.create(
+            organization=encounter.organization,
+            actor=clinician if isinstance(clinician, User) else None,
             action="encounter.created",
             entity_type="Encounter",
             entity_id=str(encounter.id),
-            organization=encounter.organization,
-            actor=profile,
             payload={
                 "patient_id": encounter.patient_id,
                 "facility_id": encounter.facility_id,

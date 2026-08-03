@@ -1,18 +1,9 @@
-from django.urls import path
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
 
 from apps.documents.views import DocumentViewSet
 
-document_list = DocumentViewSet.as_view({"get": "list", "post": "create"})
-document_detail = DocumentViewSet.as_view(
-    {
-        "get": "retrieve",
-        "put": "update",
-        "patch": "partial_update",
-        "delete": "destroy",
-    }
-)
+router = DefaultRouter()
+router.register("documents", DocumentViewSet)
 
-urlpatterns = [
-    path("", document_list, name="document-list"),
-    path("<int:pk>/", document_detail, name="document-detail"),
-]
+urlpatterns = [path("", include(router.urls))]

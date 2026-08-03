@@ -11,6 +11,13 @@ class PreAuthRequest(TimeStampedModel):
         NOT_REQUIRED = "pre_auth_not_required", "Pre-Auth Not Required"
         NEEDS_REVIEW = "needs_review", "Needs Review"
 
+    class ExternalStatus(models.TextChoices):
+        NOT_STARTED = "not_started", "Not Started"
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        DENIED = "denied", "Denied"
+        PARTIAL = "partial", "Partial"
+
     claim = models.ForeignKey(
         Claim, on_delete=models.CASCADE, related_name="preauth_requests"
     )
@@ -26,16 +33,13 @@ class PreAuthRequest(TimeStampedModel):
     approval_likelihood = models.FloatField(null=True, blank=True)
     required_documents = models.JSONField(default=list, blank=True)
     risk_flags = models.JSONField(default=list, blank=True)
-    # Legacy denormalized IDs — writers leave empty; API derives from RuleCitation.
-    cited_rule_ids = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="Deprecated storage; rule results live on RuleCitation for the agent_run.",
+    cited_rule_ids = models.JSONField(default=list, blank=True)
+    explanation = models.TextField(blank=True)
+    external_ref = models.CharField(max_length=64, blank=True)  # PA-2026-…
+    dhpo_status = models.CharField(
+        max_length=32, choices=ExternalStatus.choices, default=ExternalStatus.NOT_STARTED
     )
-    explanation = models.TextField(blank=True, default="")
-    external_ref = models.CharField(max_length=128, blank=True, default="")
-    dhpo_status = models.CharField(max_length=64, blank=True, default="")
-    nphies_status = models.CharField(max_length=64, blank=True, default="")
+    nphies_status = models.CharField(max_length=64, blank=True)
     checked_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

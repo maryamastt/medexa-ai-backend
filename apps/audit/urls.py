@@ -1,11 +1,9 @@
-from django.urls import path
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
 
 from apps.audit.views import AuditEventViewSet
 
-audit_list = AuditEventViewSet.as_view({"get": "list"})
-audit_detail = AuditEventViewSet.as_view({"get": "retrieve"})
+router = DefaultRouter()
+router.register("audit-events", AuditEventViewSet)
 
-urlpatterns = [
-    path("", audit_list, name="audit-list"),
-    path("<int:pk>/", audit_detail, name="audit-detail"),
-]
+urlpatterns = [path("", include(router.urls))]

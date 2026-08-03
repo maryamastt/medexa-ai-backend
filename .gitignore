@@ -1,23 +1,48 @@
+﻿# Python
 __pycache__/
 *.py[cod]
-*.sqlite3
-db.sqlite3
-.env
-.venv/
-venv/
-media/
-staticfiles/
-.idea/
-.vscode/
+*$py.class
 *.egg-info/
 dist/
 build/
 .coverage
 htmlcov/
+.pytest_cache/
+.mypy_cache/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Local secrets & DB
+.env
+*.sqlite3
+db.sqlite3
+
+# Django
+media/
+staticfiles/
+
+# IDE / OS
+.idea/
+.vscode/
 .DS_Store
-sqlite_dump.json
-.env.example
-FRONTEND_INTEGRATION.md
-MEDEXA_CONTEXT.md
-SCHEMA.md
-RULES.md
+Thumbs.db
+
+# Unnecessary docs / notes
+*.md
+!README.md
+
+# Unnecessary text dumps (keep requirements)
+*.txt
+!requirements.txt
+
+# Postman & scratch
+postman/
+.tmp-conversations/
+
+# Generated / local junk
+openapi-schema.yml
+*.log
+tmp_*.py

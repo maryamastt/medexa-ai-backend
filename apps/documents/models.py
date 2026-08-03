@@ -3,7 +3,6 @@ from django.db import models
 
 from apps.accounts.models import Organization, TimeStampedModel
 from apps.claims.models import Claim
-from apps.encounters.models import Encounter
 
 
 class Document(TimeStampedModel):
@@ -13,6 +12,7 @@ class Document(TimeStampedModel):
         IMAGING = "imaging", "Imaging"
         REFERRAL = "referral", "Referral"
         PAYER_DOC = "payer_doc", "Payer Document"
+        PREAUTH_SUPPORT = "preauth_support", "Pre-Auth Support"
         OTHER = "other", "Other"
 
     organization = models.ForeignKey(
@@ -26,7 +26,7 @@ class Document(TimeStampedModel):
         related_name="documents",
     )
     encounter = models.ForeignKey(
-        Encounter,
+        "encounters.Encounter",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

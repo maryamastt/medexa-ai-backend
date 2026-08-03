@@ -1,41 +1,54 @@
+from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiExample, extend_schema, extend_schema_view
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from apps.accounts.models import Facility, User
-from apps.accounts.permissions import IsAdmin, IsAuthenticatedIfAuthEnabled, IsClinicianOrAdmin
-from apps.claims.models import Claim, ClaimLine, ClaimStatusHistory, Patient, Payer
+from apps.claims.exceptions import ClaimAssemblyError, InvalidClaimTransition
+from apps.claims.models import Claim, Patient, Payer
 from apps.claims.serializers import (
-    ClaimLineSerializer,
+    AttestEncounterSerializer,
     ClaimSerializer,
-    ClaimStatusHistorySerializer,
+    ClaimTransitionSerializer,
+    GenerateClaimSerializer,
     PatientSerializer,
     PayerSerializer,
 )
-from apps.claims.services import generate_claim_from_encounter
-from apps.common.nesting import NestedViewMixin, require_parent
-from apps.encounters.models import Encounter
+from apps.claims.services.assembly import claim_assembly_service
+from apps.claims.services.status import claim_status_service
+from apps.encounters.models import AttestedCode, Encounter, ProposedCode
+
+
+def _actor(request):
+    user = getattr(request, "user", None)
+    if user is not None and getattr(user, "is_authenticated", False):
+        return user
+    return None
 
 
 @extend_schema_view(
     create=extend_schema(
-        tags=["patient"],
         summary="Create patient in a facility",
         description=(
-            "Nested under `/organization/{org_id}/facility/{facility_id}/patient/`. "
-            "Optional payer + member_id creates coverage."
+            "ALP-67 / ijaza Add Patient. Requires organization + facility. "
+            "Optional payer + member_id creates Coverage."
         ),
         examples=[
             OpenApiExample(
                 "Ijaza patient",
                 value={
+                    "organization": 1,
+                    "facility": 1,
                     "mrn": "MRN-220486",
                     "first_name": "Fatima",
                     "last_name": "Al Mansouri",
                     "date_of_birth": "1988-04-12",
                     "gender": "F",
                     "emirates_id": "784-1988-1234567-1",
+                    "nationality": "AE",
+                    "phone": "+971500000000",
                     "payer_code": "DAMAN",
                     "member_id": "DAM-998877",
                 },
@@ -43,130 +56,214 @@ from apps.encounters.models import Encounter
             )
         ],
     ),
-    list=extend_schema(tags=["patient"], summary="List patients in facility"),
-    retrieve=extend_schema(tags=["patient"], summary="Get patient"),
-    partial_update=extend_schema(tags=["patient"], summary="Update patient"),
+    list=extend_schema(summary="List patients"),
+    retrieve=extend_schema(summary="Get patient"),
+    partial_update=extend_schema(summary="Patch patient"),
+    update=extend_schema(summary="Replace patient (PUT)"),
 )
-class PatientViewSet(NestedViewMixin, viewsets.ModelViewSet):
+class PatientViewSet(viewsets.ModelViewSet):
     queryset = Patient.objects.select_related("organization", "facility").prefetch_related(
         "coverages__payer"
     )
     serializer_class = PatientSerializer
-    http_method_names = ["get", "post", "patch", "head", "options"]
-    parent_lookups = {
-        "org_id": "organization_id",
-        "facility_id": "facility_id",
-    }
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
+    filterset_fields = ("organization", "facility", "is_active")
     search_fields = ("mrn", "first_name", "last_name", "emirates_id")
-
-    def get_permissions(self):
-        if self.action == "partial_update":
-            return [IsAdmin()]
-        if self.action in ("create", "list", "retrieve"):
-            return [IsClinicianOrAdmin()]
-        return [IsAuthenticatedIfAuthEnabled()]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if user.is_authenticated and user.role != User.Role.ADMIN and not user.is_superuser:
-            return qs.filter(organization_id=user.organization_id)
-        if user.is_authenticated and user.role == User.Role.ADMIN and not user.is_superuser:
-            return qs.filter(organization_id=user.organization_id)
-        return qs
-
-    def perform_create(self, serializer):
-        org_id = self.kwargs["org_id"]
-        facility_id = self.kwargs["facility_id"]
-        facility = require_parent(Facility, facility_id, organization_id=org_id)
-        serializer.save(organization_id=org_id, facility=facility)
 
 
 @extend_schema_view(
-    create=extend_schema(tags=["payer"], summary="Create payer"),
-    list=extend_schema(tags=["payer"], summary="List payers"),
-    retrieve=extend_schema(tags=["payer"], summary="Get payer"),
-    partial_update=extend_schema(tags=["payer"], summary="Update payer"),
+    list=extend_schema(summary="List payers"),
+    retrieve=extend_schema(summary="Get payer"),
+    create=extend_schema(summary="Create payer (ALP-68)"),
+    partial_update=extend_schema(summary="Patch payer"),
+    update=extend_schema(summary="Replace payer (PUT)"),
 )
 class PayerViewSet(viewsets.ModelViewSet):
     queryset = Payer.objects.all()
     serializer_class = PayerSerializer
-    http_method_names = ["get", "post", "patch", "head", "options"]
-    search_fields = ("code", "name")
+    http_method_names = ["get", "post", "put", "patch", "head", "options"]
     filterset_fields = ("is_active", "country")
-
-    def get_permissions(self):
-        if self.action in ("list", "retrieve"):
-            return [IsAuthenticatedIfAuthEnabled()]
-        return [IsAdmin()]
+    search_fields = ("code", "name")
 
 
 @extend_schema_view(
-    list=extend_schema(tags=["claim"], summary="List claims for encounter"),
-    retrieve=extend_schema(tags=["claim"], summary="Get claim"),
-    partial_update=extend_schema(tags=["claim"], summary="Update claim status/fields"),
-    create=extend_schema(
-        tags=["claim"],
-        summary="Generate claim for encounter",
-        description="Creates claim from attested codes (same as generate-claim action).",
-    ),
+    list=extend_schema(summary="List claims (ijaza /claims queue)"),
+    retrieve=extend_schema(summary="Claim detail with lines + journey history"),
 )
-class EncounterClaimViewSet(NestedViewMixin, viewsets.ModelViewSet):
-    """Claim nested under `/patient/{id}/encounter/{id}/claim/`."""
-
-    queryset = Claim.objects.select_related(
-        "payer", "patient", "facility", "organization", "coverage", "encounter"
-    ).prefetch_related("lines")
+class ClaimViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = (
+        Claim.objects.select_related(
+            "organization", "facility", "patient", "payer", "coverage", "encounter"
+        )
+        .prefetch_related("lines", "status_history")
+        .order_by("-created_at")
+    )
     serializer_class = ClaimSerializer
-    http_method_names = ["get", "post", "patch", "head", "options"]
-    parent_lookups = {
-        "patient_id": "patient_id",
-        "encounter_id": "encounter_id",
-    }
-    permission_classes = [IsAdmin]
+    filterset_fields = ("organization", "facility", "patient", "payer", "status", "claim_type")
+    search_fields = ("claim_number", "procedure_summary", "patient__first_name", "patient__last_name")
+    lookup_field = "pk"
 
-    def create(self, request, *args, **kwargs):
-        encounter = require_parent(
-            Encounter,
-            self.kwargs["encounter_id"],
-            patient_id=self.kwargs["patient_id"],
-        )
+    def get_object(self):
+        """Allow lookup by pk or claim_number (CLM-1001)."""
+        lookup = self.kwargs.get(self.lookup_url_kwarg or self.lookup_field)
+        qs = self.filter_queryset(self.get_queryset())
+        if str(lookup).upper().startswith("CLM-"):
+            return qs.get(claim_number__iexact=lookup)
+        return super().get_object()
+
+    @extend_schema(
+        summary="Transition claim status (ALP-71 FSM)",
+        request=ClaimTransitionSerializer,
+        responses={200: ClaimSerializer},
+    )
+    @action(detail=True, methods=["post"], url_path="transition")
+    def transition(self, request, pk=None):
+        claim = self.get_object()
+        ser = ClaimTransitionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
         try:
-            claim = generate_claim_from_encounter(encounter, request=request)
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            claim_status_service.transition(
+                claim,
+                to_status=ser.validated_data["to_status"],
+                actor=_actor(request),
+                reason=ser.validated_data.get("reason") or "",
+                source="api",
+            )
+        except InvalidClaimTransition as exc:
+            return Response(
+                {"detail": exc.message, "code": exc.code, "allowed": sorted(
+                    claim_status_service.allowed_targets(claim.status)
+                )},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        claim.refresh_from_db()
+        return Response(ClaimSerializer(claim).data)
+
+
+class GenerateClaimFromEncounterView(APIView):
+    """ALP-72 — POST /api/claims/generate-from-encounter/"""
+
+    @extend_schema(
+        summary="Generate claim from attested encounter",
+        request=GenerateClaimSerializer,
+        responses={201: ClaimSerializer, 200: ClaimSerializer},
+    )
+    def post(self, request):
+        ser = GenerateClaimSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            encounter = Encounter.objects.select_related(
+                "patient", "facility", "organization"
+            ).get(pk=ser.validated_data["encounter"])
+        except Encounter.DoesNotExist:
+            return Response({"detail": "Encounter not found."}, status=404)
+
+        try:
+            claim, created = claim_assembly_service.create_from_attested_encounter(
+                encounter,
+                actor=_actor(request),
+                fire_eligibility=ser.validated_data.get("fire_eligibility", True),
+                unit_price_default=ser.validated_data.get("unit_price_default"),
+            )
+        except ClaimAssemblyError as exc:
+            return Response(
+                {"detail": exc.message, "code": exc.code},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        claim = (
+            Claim.objects.select_related("patient", "payer", "facility")
+            .prefetch_related("lines", "status_history")
+            .get(pk=claim.pk)
+        )
         return Response(
-            ClaimSerializer(claim).data, status=status.HTTP_201_CREATED
+            ClaimSerializer(claim).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
 
-@extend_schema_view(
-    list=extend_schema(tags=["claim"], summary="List claim lines"),
-    retrieve=extend_schema(tags=["claim"], summary="Get claim line"),
-    create=extend_schema(tags=["claim"], summary="Add claim line"),
-    partial_update=extend_schema(tags=["claim"], summary="Update claim line"),
-)
-class ClaimLineViewSet(NestedViewMixin, viewsets.ModelViewSet):
-    queryset = ClaimLine.objects.select_related("claim")
-    serializer_class = ClaimLineSerializer
-    http_method_names = ["get", "post", "patch", "head", "options"]
-    parent_lookups = {"claim_id": "claim_id"}
+class AttestEncounterView(APIView):
+    """
+    POST /api/encounters/{id}/attest/
+    Accept proposed codes → AttestedCode → optionally generate claim (ALP-72).
+    """
 
-    def perform_create(self, serializer):
-        filters = {}
-        if "patient_id" in self.kwargs:
-            filters["patient_id"] = self.kwargs["patient_id"]
-        if "encounter_id" in self.kwargs:
-            filters["encounter_id"] = self.kwargs["encounter_id"]
-        claim = require_parent(Claim, self.kwargs["claim_id"], **filters)
-        serializer.save(claim=claim)
+    @extend_schema(
+        summary="Attest encounter codes and optionally generate claim",
+        request=AttestEncounterSerializer,
+        responses={200: ClaimSerializer},
+    )
+    def post(self, request, pk: int):
+        try:
+            encounter = Encounter.objects.select_related(
+                "patient", "facility", "organization", "clinician"
+            ).prefetch_related("proposed_codes").get(pk=pk)
+        except Encounter.DoesNotExist:
+            return Response({"detail": "Encounter not found."}, status=404)
 
+        ser = AttestEncounterSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        actor = _actor(request)
+        clinician = actor or encounter.clinician
 
-@extend_schema_view(
-    list=extend_schema(tags=["claim"], summary="List claim status history"),
-    retrieve=extend_schema(tags=["claim"], summary="Get status history entry"),
-)
-class ClaimStatusHistoryViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = ClaimStatusHistory.objects.select_related("claim", "changed_by")
-    serializer_class = ClaimStatusHistorySerializer
-    parent_lookups = {"claim_id": "claim_id"}
+        with transaction.atomic():
+            proposed_qs = encounter.proposed_codes.all()
+            if not data.get("accept_all", True):
+                proposed_qs = proposed_qs.filter(id__in=data.get("code_ids") or [])
+            proposed = list(proposed_qs)
+            if not proposed:
+                return Response(
+                    {"detail": "No proposed codes to attest."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            for p in proposed:
+                AttestedCode.objects.create(
+                    encounter=encounter,
+                    proposed_code=p,
+                    clinician=clinician,
+                    code_system=p.code_system,
+                    code=p.code,
+                    description=p.description,
+                    status=AttestedCode.Status.ACCEPTED,
+                )
+
+            encounter.status = Encounter.Status.ATTESTED
+            encounter.save(update_fields=["status", "updated_at"])
+
+        claim_data = None
+        if data.get("generate_claim", True):
+            try:
+                claim, created = claim_assembly_service.create_from_attested_encounter(
+                    encounter,
+                    actor=actor,
+                    fire_eligibility=data.get("fire_eligibility", True),
+                )
+                claim = (
+                    Claim.objects.select_related("patient", "payer", "facility")
+                    .prefetch_related("lines", "status_history")
+                    .get(pk=claim.pk)
+                )
+                claim_data = ClaimSerializer(claim).data
+                claim_data["_created"] = created
+            except ClaimAssemblyError as exc:
+                return Response(
+                    {
+                        "detail": exc.message,
+                        "code": exc.code,
+                        "encounter_status": Encounter.Status.ATTESTED,
+                        "hint": "Fix patient Emirates ID / active coverage, then call generate-from-encounter.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        return Response(
+            {
+                "encounter_id": encounter.id,
+                "encounter_status": encounter.status,
+                "attested_count": len(proposed),
+                "claim": claim_data,
+            },
+            status=status.HTTP_200_OK,
+        )

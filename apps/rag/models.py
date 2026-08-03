@@ -22,17 +22,17 @@ class KnowledgeDocument(TimeStampedModel):
     )
     title = models.CharField(max_length=255)
     doc_type = models.CharField(max_length=32, choices=DocType.choices)
-    source_name = models.CharField(max_length=255, blank=True, default="")
+    source_name = models.CharField(max_length=255, blank=True)
     file = models.FileField(upload_to="knowledge/", blank=True)
-    raw_text = models.TextField(blank=True, default="")
+    raw_text = models.TextField(blank=True)
     metadata = models.JSONField(default=dict, blank=True)
     is_active = models.BooleanField(default=True)
 
-    class Meta:
-        db_table = "knowledge_documents"
-
     def __str__(self):
         return self.title
+
+    class Meta:
+        db_table = "knowledge_documents"
 
 
 class EmbeddingChunk(TimeStampedModel):
@@ -42,7 +42,7 @@ class EmbeddingChunk(TimeStampedModel):
     chunk_index = models.PositiveIntegerField()
     chunk_text = models.TextField()
     embedding = models.JSONField(default=list, blank=True)
-    embedding_model = models.CharField(max_length=128, blank=True, default="")
+    embedding_model = models.CharField(max_length=128, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
 
     class Meta:
