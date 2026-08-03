@@ -12,22 +12,16 @@ def log_event(
     actor_type: str = "user",
     claim_id: str = "",
     payload: dict | None = None,
-    encounter=None,
+    encounter=None,  # ignored: AuditEvent has no encounter FK
 ) -> AuditEvent:
     """Append-only audit helper used by mutating endpoints."""
-    kwargs = {
-        "organization": organization,
-        "actor": actor,
-        "actor_type": actor_type,
-        "action": action,
-        "entity_type": entity_type,
-        "entity_id": str(entity_id) if entity_id else "",
-        "claim_id": claim_id or "",
-        "payload": payload or {},
-    }
-    # Master AuditEvent dropped encounter FK; ignore if absent.
-    if encounter is not None and any(
-        f.name == "encounter" for f in AuditEvent._meta.get_fields()
-    ):
-        kwargs["encounter"] = encounter
-    return AuditEvent.objects.create(**kwargs)
+    return AuditEvent.objects.create(
+        organization=organization,
+        actor=actor,
+        actor_type=actor_type,
+        action=action,
+        entity_type=entity_type,
+        entity_id=str(entity_id) if entity_id else "",
+        claim_id=claim_id or "",
+        payload=payload or {},
+    )

@@ -21,7 +21,6 @@ class ApprovalLikelihoodResult:
     history_component: float | None
     history_sample_size: int
     history_used: bool
-    breakdown: dict
     top_factors: list[str]
 
     def to_dict(self) -> dict:
@@ -179,16 +178,5 @@ def compute_approval_likelihood(
         history_component=round(hist_rate, 4) if hist_rate is not None else None,
         history_sample_size=hist_n,
         history_used=history_used,
-        breakdown={
-            "weights": (
-                {"rules": 0.35, "docs": 0.35, "history": 0.30}
-                if history_used
-                else {"rules": 0.55, "docs": 0.45, "history": 0.0}
-            ),
-            "missing_documents": list(evaluation.missing_documents),
-            "total_risk_score": evaluation.total_risk_score,
-            "has_block_failure": evaluation.has_block_failure,
-            "failed_rule_ids": [i.rule_id for i in evaluation.failed],
-        },
         top_factors=factors,
     )

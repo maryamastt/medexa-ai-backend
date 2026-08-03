@@ -195,41 +195,25 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
             target = Claim.Status.ESCALATED
 
         if target and claim.status != target:
+            reason = review.override_reason or review.comments
             try:
-                if claim.status == Claim.Status.PENDING_HUMAN_REVIEW:
+                if target not in claim_status_service.allowed_targets(claim.status):
+                    claim_status_service.transition(
+                        claim,
+                        to_status=Claim.Status.PENDING_HUMAN_REVIEW,
+                        actor=profile,
+                        reason="Routed to human review",
+                        source="human",
+                    )
+                    claim.refresh_from_db()
+                if target in claim_status_service.allowed_targets(claim.status):
                     claim_status_service.transition(
                         claim,
                         to_status=target,
                         actor=profile,
-                        reason=review.override_reason or review.comments,
+                        reason=reason,
                         source="human",
                     )
-                elif claim.status == Claim.Status.READY_FOR_PREAUTH:
-                    if target in claim_status_service.allowed_targets(claim.status):
-                        claim_status_service.transition(
-                            claim,
-                            to_status=target,
-                            actor=profile,
-                            reason=review.override_reason or review.comments,
-                            source="human",
-                        )
-                    else:
-                        claim_status_service.transition(
-                            claim,
-                            to_status=Claim.Status.PENDING_HUMAN_REVIEW,
-                            actor=profile,
-                            reason="Routed to human review",
-                            source="human",
-                        )
-                        claim.refresh_from_db()
-                        if target in claim_status_service.allowed_targets(claim.status):
-                            claim_status_service.transition(
-                                claim,
-                                to_status=target,
-                                actor=profile,
-                                reason=review.override_reason or review.comments,
-                                source="human",
-                            )
             except InvalidClaimTransition:
                 # Still record review; status may already be aligned
                 pass

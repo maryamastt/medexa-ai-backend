@@ -236,7 +236,7 @@ class PreAuthRunPathTests(TestCase):
         resp = self._run()
         self.assertEqual(resp.status_code, 201)
         self.claim.refresh_from_db()
-        self.assertEqual(self.claim.status, Claim.Status.PREAUTH_DONE)
+        self.assertEqual(self.claim.status, Claim.Status.APPROVED)
         self.assertFalse(
             InboxItem.objects.filter(claim=self.claim, item_type="preauth_review").exists()
         )
@@ -247,6 +247,11 @@ class PreAuthRunPathTests(TestCase):
             PriorAuthPolicy.PreAuthRequired.NOT_REQUIRED,
         )
         self.assertEqual(pre.result, PreAuthRequest.Result.NOT_REQUIRED)
+        from apps.claim_submission.models import ClaimSubmission
+
+        sub = ClaimSubmission.objects.get(claim=self.claim)
+        self.assertEqual(sub.status, ClaimSubmission.Status.READY)
+        self.assertEqual(resp.data.get("submission_id"), sub.id)
 
     def test_enable_to_determine_review_path(self):
         PriorAuthPolicy.objects.create(

@@ -9,6 +9,7 @@ from apps.audit.services import log_event
 from apps.claims.models import Claim, ClaimStatusHistory
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.preauth.models import PreAuthRequest, PriorAuthPolicy
+from apps.claim_submission.services import handoff_to_submission
 from apps.preauth.services import (
     apply_auth_status_update,
     apply_review_sla,
@@ -67,62 +68,29 @@ class AuthStatusUpdateSerializer(serializers.Serializer):
     )
 
 
-def _map_preauth_outcome(evaluation, cpt_codes):
-    failed = evaluation.failed
-    missing_docs = list(evaluation.missing_documents)
-
+def _map_preauth_signals(evaluation, cpt_codes):
+    """Confidence / docs / flags / explanation. Result+decision owned by aggregate."""
     if not cpt_codes:
-        return (
-            PreAuthRequest.Result.NEEDS_REVIEW,
-            0.5,
-            [],
-            "No CPT codes on claim lines.",
-            AgentDecision.Decision.NEEDS_REVIEW,
-            [],
-        )
-
+        return 0.5, [], "No CPT codes on claim lines.", ["missing_cpt"]
+    failed = evaluation.failed
     if evaluation.has_block_failure or failed:
-        result = PreAuthRequest.Result.REQUIRED
-        if evaluation.has_block_failure and not any(
-            i.evidence.get("missing_documents") or i.evidence.get("requires_cpt")
-            for i in failed
-        ):
-            if any("coverage" in i.message.lower() for i in failed):
-                result = PreAuthRequest.Result.NEEDS_REVIEW
-        confidence = 0.88 if result == PreAuthRequest.Result.REQUIRED else 0.55
         explanation = (
             f"Pre-auth rule evaluation failed (risk={evaluation.total_risk_score}). "
             + " ".join(f.message for f in failed[:3])
         )
-        decision = (
-            AgentDecision.Decision.PREAUTH_REQUIRED
-            if result == PreAuthRequest.Result.REQUIRED
-            else AgentDecision.Decision.NEEDS_REVIEW
-        )
-        flags = ["preauth_rule_fail", f"risk:{evaluation.total_risk_score}"]
         return (
-            result,
-            confidence,
-            missing_docs,
+            0.88,
+            list(evaluation.missing_documents),
             explanation,
-            decision,
-            flags,
+            ["preauth_rule_fail", f"risk:{evaluation.total_risk_score}"],
         )
-
     explanation = (
         f"No pre-auth rule failures (risk={evaluation.total_risk_score}); "
         f"evaluated {len(evaluation.evaluated)} rule(s)."
         if evaluation.evaluated
         else "No active pre-auth rules matched claim; pre-auth not required."
     )
-    return (
-        PreAuthRequest.Result.NOT_REQUIRED,
-        0.8,
-        [],
-        explanation,
-        AgentDecision.Decision.PREAUTH_NOT_REQUIRED,
-        [],
-    )
+    return 0.8, [], explanation, []
 
 
 def _finish_run(*, claim, profile, run, evaluation=None, likelihood_info=None, **fields):
@@ -216,11 +184,28 @@ def _finish_run(*, claim, profile, run, evaluation=None, likelihood_info=None, *
         payload=payload,
     )
 
+    if (
+        fields["policy"] == PriorAuthPolicy.PreAuthRequired.NOT_REQUIRED
+        and not needs_review
+    ):
+        submission = handoff_to_submission(
+            claim,
+            actor=profile,
+            reason="PriorAuthPolicy not_required; skip to claim submission",
+        )
+        claim.refresh_from_db()
+    else:
+        submission = None
+
     data = PreAuthRequestSerializer(preauth).data
     if evaluation is not None:
         data["evaluation"] = evaluation.to_dict()
     if likelihood_info is not None:
         data["approval_likelihood_detail"] = likelihood_info.to_dict()
+    if submission is not None:
+        data["submission_id"] = submission.id
+        data["submission_status"] = submission.status
+        data["claim_status"] = claim.status
     return Response(data, status=status.HTTP_201_CREATED)
 
 
@@ -287,14 +272,21 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
 
         rules = list(rules_for_step(Rule.WorkflowStep.PREAUTH, payer=claim.payer))
         evaluation = evaluate_rules(claim, rules)
-        result, confidence, required_docs, explanation, decision, flags = (
-            _map_preauth_outcome(evaluation, cpt_codes)
+        confidence, required_docs, explanation, flags = _map_preauth_signals(
+            evaluation, cpt_codes
         )
         aggregate = derive_aggregate_action(evaluation, policy=policy)
         needs_review = aggregate != PreAuthRequest.AggregateAction.APPROVE
         if needs_review:
-            result = PreAuthRequest.Result.NEEDS_REVIEW
-            decision = AgentDecision.Decision.NEEDS_REVIEW
+            result, decision = (
+                PreAuthRequest.Result.NEEDS_REVIEW,
+                AgentDecision.Decision.NEEDS_REVIEW,
+            )
+        else:
+            result, decision = (
+                PreAuthRequest.Result.NOT_REQUIRED,
+                AgentDecision.Decision.PREAUTH_NOT_REQUIRED,
+            )
 
         likelihood_info = compute_approval_likelihood(
             claim, evaluation, cpt_codes=cpt_codes

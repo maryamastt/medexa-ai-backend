@@ -6,11 +6,6 @@ from apps.preauth.models import PreAuthRequest
 from apps.preauth.services import apply_auth_status_update
 
 
-@shared_task(name="preauth.run_async")
-def run_preauth_async(claim_id: int):
-    return {"claim_id": claim_id, "status": "stub"}
-
-
 @shared_task(name="preauth.poll_auth_status")
 def poll_auth_status(preauth_id: int):
     """Stub poller: pending → acknowledged once. Real EDI/portal replaces this."""
