@@ -250,7 +250,8 @@ class EncounterSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         if codes_data is not None:
-            instance.proposed_codes.all().delete()
+            # Align with propose-codes replace: keep confirmed/rejected; replace open proposals.
+            instance.proposed_codes.filter(status=ProposedCode.Status.PROPOSED).delete()
             for item in codes_data:
                 ProposedCode.objects.create(
                     encounter=instance,

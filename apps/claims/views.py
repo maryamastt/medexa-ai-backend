@@ -18,7 +18,7 @@ from apps.claims.serializers import (
 from apps.claims.services.assembly import claim_assembly_service
 from apps.claims.services.status import claim_status_service
 from apps.encounters import services as encounter_services
-from apps.encounters.models import AttestedCode, Encounter
+from apps.encounters.models import AttestedCode, Encounter, ProposedCode
 
 
 def _actor(request):
@@ -206,7 +206,10 @@ class AttestEncounterView(APIView):
         data = ser.validated_data
         actor = _actor(request)
 
-        proposed_qs = encounter.proposed_codes.all()
+        # Only attest still-open proposals (Maryam status lifecycle).
+        proposed_qs = encounter.proposed_codes.filter(
+            status=ProposedCode.Status.PROPOSED
+        )
         if not data.get("accept_all", True):
             proposed_qs = proposed_qs.filter(id__in=data.get("code_ids") or [])
         proposed = list(proposed_qs)
