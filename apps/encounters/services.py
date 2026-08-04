@@ -6,9 +6,28 @@ from apps.encounters.models import AttestedCode, ClinicalFact, Encounter, Propos
 
 
 @transaction.atomic
-def propose_codes(encounter: Encounter, codes: list[dict], facts: list[dict] | None = None, request=None):
-    """Replace or append proposed codes; optional clinical facts. Stub NLP-ready."""
+def propose_codes(
+    encounter: Encounter,
+    codes: list[dict],
+    facts: list[dict] | None = None,
+    request=None,
+    *,
+    replace: bool = False,
+):
+    """
+    Append (default) or replace proposed codes; optional clinical facts.
+
+    When replace=True, only rows with status=proposed are removed.
+    confirmed / rejected proposals are preserved for clinician review history.
+    """
     actor = get_current_user(request) if request else None
+
+    replaced_count = 0
+    if replace:
+        deleted, _ = encounter.proposed_codes.filter(
+            status=ProposedCode.Status.PROPOSED
+        ).delete()
+        replaced_count = deleted
 
     created_codes = []
     for item in codes:
@@ -23,6 +42,7 @@ def propose_codes(encounter: Encounter, codes: list[dict], facts: list[dict] | N
                 end_time=item.get("end_time", ""),
                 confidence=item.get("confidence", 0.0),
                 proposed_by=item.get("proposed_by", "system"),
+                status=item.get("status", ProposedCode.Status.PROPOSED),
             )
         )
 
@@ -48,7 +68,12 @@ def propose_codes(encounter: Encounter, codes: list[dict], facts: list[dict] | N
         entity_id=str(encounter.id),
         organization=encounter.organization,
         actor=actor,
-        payload={"code_count": len(created_codes), "fact_count": len(created_facts)},
+        payload={
+            "code_count": len(created_codes),
+            "fact_count": len(created_facts),
+            "replace": replace,
+            "replaced_count": replaced_count,
+        },
     )
     return created_codes, created_facts
 
@@ -58,6 +83,9 @@ def attest_codes(encounter: Encounter, items: list[dict], request=None):
     """
     Clinician attestation payload items:
       {proposed_code_id?, code_system, code, description?, status}
+
+    Creates AttestedCode rows for ALP-72 claim assembly and syncs the linked
+    ProposedCode.status to confirmed (accepted/modified) or rejected.
     """
     from apps.accounts.models import User
 
@@ -84,7 +112,7 @@ def attest_codes(encounter: Encounter, items: list[dict], request=None):
         description = item.get("description")
         if description is None and proposed:
             description = proposed.description
-        status = item.get("status", AttestedCode.Status.ACCEPTED)
+        attested_status = item.get("status", AttestedCode.Status.ACCEPTED)
 
         if not code_system or not code:
             raise ValueError("Each attestation requires code_system and code.")
@@ -97,9 +125,19 @@ def attest_codes(encounter: Encounter, items: list[dict], request=None):
                 code_system=code_system,
                 code=code,
                 description=description or "",
-                status=status,
+                status=attested_status,
             )
         )
+
+        if proposed is not None:
+            if attested_status == AttestedCode.Status.REJECTED:
+                proposal_status = ProposedCode.Status.REJECTED
+            else:
+                # accepted / modified → confirmed for clinician review
+                proposal_status = ProposedCode.Status.CONFIRMED
+            if proposed.status != proposal_status:
+                proposed.status = proposal_status
+                proposed.save(update_fields=["status", "updated_at"])
 
     encounter.status = Encounter.Status.ATTESTED
     encounter.save(update_fields=["status", "updated_at"])

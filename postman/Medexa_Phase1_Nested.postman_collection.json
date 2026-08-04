@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Medexa Phase 1 Nested API",
-    "description": "Auth optional locally (AUTH_REQUIRED=False). Signup/signin still available when enabling JWT.\nImport OpenAPI from {{baseUrl}}/schema/ for full surface.",
+    "description": "HISTORICAL nested collection — many paths are NOT mounted in the current URLConf.\n\nFor ALP-64 propose-codes use the LIVE flat route instead:\n  POST {{baseUrl}}/encounters/{{encounterId}}/propose-codes/\n(see Medexa_Patient_Encounter_Demo.postman_collection.json).\n\nNested /api/patient/{id}/encounter/{id}/propose-codes/ is documented in OpenAPI but not mounted.\n\nAuth optional locally (AUTH_REQUIRED=False). Prefer Import from {{baseUrl}}/schema/ for the live surface.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

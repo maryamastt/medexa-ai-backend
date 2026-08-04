@@ -1,15 +1,17 @@
 {
   "info": {
     "name": "Medexa Phase 1 — Patient + Encounter Demo",
-    "description": "Demo flow:\n1) Setup org + facility\n2) POST patient (profile in facility)\n3) POST encounter with transcript, ICD10/CPT codes, encounter start/end times.\n\nAuth: set collection header X-Demo-Role (Cognito disabled locally).",
+    "description": "Live flat API demo (ALP-64):\n1) Setup org + facility\n2) POST patient\n3) POST encounter\n4) POST /encounters/{id}/propose-codes/\n5) GET encounter with proposed_codes\n6) POST /encounters/{id}/attest/\n\nbaseUrl must be http://127.0.0.1:8000/api (not /api/v1).\n\nNote: nested /api/patient/{id}/encounter/{id}/propose-codes/ is documented in OpenAPI but NOT mounted — use the flat route.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://127.0.0.1:8000/api/v1" },
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000/api" },
     { "key": "organizationId", "value": "" },
     { "key": "facilityId", "value": "" },
     { "key": "patientId", "value": "" },
-    { "key": "encounterId", "value": "" }
+    { "key": "encounterId", "value": "" },
+    { "key": "proposedCodeId1", "value": "" },
+    { "key": "proposedCodeId2", "value": "" }
   ],
   "auth": {
     "type": "noauth"
@@ -120,10 +122,10 @@
       ]
     },
     {
-      "name": "2 — Start Encounter",
+      "name": "2 — Encounter + ALP-64 propose-codes",
       "item": [
         {
-          "name": "Start Encounter (transcript + codes + times)",
+          "name": "Start Encounter (transcript only)",
           "event": [
             {
               "listen": "test",
@@ -145,13 +147,42 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"patient\": {{patientId}},\n  \"facility\": {{facilityId}},\n  \"transcript\": \"Physician: What brings you in today?\\nPatient: Left shoulder pain for three months.\\nPhysician: Tenderness over the rotator cuff; limited abduction.\\nPatient: Physiotherapy helped a little.\",\n  \"started_at\": \"2026-07-29T10:00:00+04:00\",\n  \"ended_at\": \"2026-07-29T10:12:00+04:00\",\n  \"codes\": [\n    {\n      \"code_system\": \"ICD10\",\n      \"code\": \"M25.512\",\n      \"description\": \"Pain in left shoulder\",\n      \"start_time\": \"00:01:12\",\n      \"end_time\": \"00:01:28\",\n      \"confidence\": 0.92\n    },\n    {\n      \"code_system\": \"CPT\",\n      \"code\": \"97110\",\n      \"description\": \"Therapeutic exercises\",\n      \"start_time\": \"00:04:00\",\n      \"end_time\": \"00:08:30\",\n      \"confidence\": 0.88\n    }\n  ]\n}"
+              "raw": "{\n  \"patient\": {{patientId}},\n  \"facility\": {{facilityId}},\n  \"transcript\": \"Physician: What brings you in today?\\nPatient: Left shoulder pain for three months.\\nPhysician: Tenderness over the rotator cuff; limited abduction.\\nPatient: Physiotherapy helped a little.\",\n  \"started_at\": \"2026-07-29T10:00:00+04:00\",\n  \"ended_at\": \"2026-07-29T10:12:00+04:00\"\n}"
             },
             "url": "{{baseUrl}}/encounters/"
           }
         },
         {
-          "name": "Get Encounter (with proposed codes)",
+          "name": "Propose Codes (ALP-64 live flat route)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const d = pm.response.json();",
+                  "  if (d.proposed_codes && d.proposed_codes[0]) pm.collectionVariables.set('proposedCodeId1', d.proposed_codes[0].id);",
+                  "  if (d.proposed_codes && d.proposed_codes[1]) pm.collectionVariables.set('proposedCodeId2', d.proposed_codes[1].id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Demo-Role", "value": "clinician" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"codes\": [\n    {\n      \"code_system\": \"ICD10\",\n      \"code\": \"M25.512\",\n      \"description\": \"Pain in left shoulder\",\n      \"evidence_text\": \"Patient: Left shoulder pain for three months.\",\n      \"confidence\": 0.92,\n      \"status\": \"proposed\"\n    },\n    {\n      \"code_system\": \"CPT\",\n      \"code\": \"97110\",\n      \"description\": \"Therapeutic exercises\",\n      \"evidence_text\": \"Patient: Physiotherapy helped a little.\",\n      \"confidence\": 0.88,\n      \"status\": \"proposed\"\n    }\n  ],\n  \"replace\": false\n}"
+            },
+            "url": "{{baseUrl}}/encounters/{{encounterId}}/propose-codes/"
+          }
+        },
+        {
+          "name": "Get Encounter (with proposed codes + status)",
           "request": {
             "method": "GET",
             "header": [
@@ -161,13 +192,18 @@
           }
         },
         {
-          "name": "List Proposed Codes for Encounter",
+          "name": "Attest Codes (confirms proposals)",
           "request": {
-            "method": "GET",
+            "method": "POST",
             "header": [
+              { "key": "Content-Type", "value": "application/json" },
               { "key": "X-Demo-Role", "value": "clinician" }
             ],
-            "url": "{{baseUrl}}/proposed-codes/?encounter={{encounterId}}"
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accept_all\": true,\n  \"generate_claim\": false\n}"
+            },
+            "url": "{{baseUrl}}/encounters/{{encounterId}}/attest/"
           }
         }
       ]

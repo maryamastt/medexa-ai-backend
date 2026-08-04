@@ -324,6 +324,7 @@ def seed_all():
         end_time="00:01:28",
         confidence=0.92,
         proposed_by="system",
+        status=ProposedCode.Status.CONFIRMED,
     )
     pc_cpt = ProposedCode.objects.create(
         encounter=enc1042,
@@ -335,6 +336,7 @@ def seed_all():
         end_time="00:08:30",
         confidence=0.88,
         proposed_by="system",
+        status=ProposedCode.Status.CONFIRMED,
     )
     at_icd = AttestedCode.objects.create(
         encounter=enc1042,

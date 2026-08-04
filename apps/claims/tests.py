@@ -121,6 +121,15 @@ class ClaimAssemblyTests(TestCase):
             code="M25.512",
             description="Pain in left shoulder",
             status=AttestedCode.Status.ACCEPTED,
+            proposed_code=ProposedCode.objects.create(
+                encounter=self.encounter,
+                code_system=ProposedCode.CodeSystem.ICD10,
+                code="M25.512",
+                description="Pain in left shoulder",
+                evidence_text="shoulder pain",
+                confidence=0.9,
+                status=ProposedCode.Status.CONFIRMED,
+            ),
         )
         AttestedCode.objects.create(
             encounter=self.encounter,
@@ -129,6 +138,15 @@ class ClaimAssemblyTests(TestCase):
             code="97110",
             description="Therapeutic exercises",
             status=AttestedCode.Status.ACCEPTED,
+            proposed_code=ProposedCode.objects.create(
+                encounter=self.encounter,
+                code_system=ProposedCode.CodeSystem.CPT,
+                code="97110",
+                description="Therapeutic exercises",
+                evidence_text="PT",
+                confidence=0.85,
+                status=ProposedCode.Status.CONFIRMED,
+            ),
         )
 
     def test_assemble_idempotent(self):

@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiExample, extend_schema, extend_schema_view
 from rest_framework import status, viewsets
@@ -18,7 +17,8 @@ from apps.claims.serializers import (
 )
 from apps.claims.services.assembly import claim_assembly_service
 from apps.claims.services.status import claim_status_service
-from apps.encounters.models import AttestedCode, Encounter, ProposedCode
+from apps.encounters import services as encounter_services
+from apps.encounters.models import AttestedCode, Encounter
 
 
 def _actor(request):
@@ -205,32 +205,39 @@ class AttestEncounterView(APIView):
         ser.is_valid(raise_exception=True)
         data = ser.validated_data
         actor = _actor(request)
-        clinician = actor or encounter.clinician
 
-        with transaction.atomic():
-            proposed_qs = encounter.proposed_codes.all()
-            if not data.get("accept_all", True):
-                proposed_qs = proposed_qs.filter(id__in=data.get("code_ids") or [])
-            proposed = list(proposed_qs)
-            if not proposed:
-                return Response(
-                    {"detail": "No proposed codes to attest."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        proposed_qs = encounter.proposed_codes.all()
+        if not data.get("accept_all", True):
+            proposed_qs = proposed_qs.filter(id__in=data.get("code_ids") or [])
+        proposed = list(proposed_qs)
+        if not proposed:
+            return Response(
+                {"detail": "No proposed codes to attest."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-            for p in proposed:
-                AttestedCode.objects.create(
-                    encounter=encounter,
-                    proposed_code=p,
-                    clinician=clinician,
-                    code_system=p.code_system,
-                    code=p.code,
-                    description=p.description,
-                    status=AttestedCode.Status.ACCEPTED,
-                )
+        items = [
+            {
+                "proposed_code_id": p.id,
+                "code_system": p.code_system,
+                "code": p.code,
+                "description": p.description,
+                "status": AttestedCode.Status.ACCEPTED,
+            }
+            for p in proposed
+        ]
 
-            encounter.status = Encounter.Status.ATTESTED
-            encounter.save(update_fields=["status", "updated_at"])
+        try:
+            attested = encounter_services.attest_codes(
+                encounter, items=items, request=request
+            )
+        except ValueError as exc:
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        encounter.refresh_from_db()
 
         claim_data = None
         if data.get("generate_claim", True):
@@ -262,7 +269,7 @@ class AttestEncounterView(APIView):
             {
                 "encounter_id": encounter.id,
                 "encounter_status": encounter.status,
-                "attested_count": len(proposed),
+                "attested_count": len(attested),
                 "claim": claim_data,
             },
             status=status.HTTP_200_OK,
