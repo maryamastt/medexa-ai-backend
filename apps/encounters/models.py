@@ -160,6 +160,11 @@ class ProposedCode(TimeStampedModel):
         EM = "EM", "E/M"
         HCPCS = "HCPCS", "HCPCS"
 
+    class Status(models.TextChoices):
+        PROPOSED = "proposed", "Proposed"
+        CONFIRMED = "confirmed", "Confirmed"
+        REJECTED = "rejected", "Rejected"
+
     encounter = models.ForeignKey(
         Encounter, on_delete=models.CASCADE, related_name="proposed_codes"
     )
@@ -178,6 +183,9 @@ class ProposedCode(TimeStampedModel):
     end_time = models.CharField(max_length=32, blank=True)
     confidence = models.FloatField(default=0.0)
     proposed_by = models.CharField(max_length=64, default="system")
+    status = models.CharField(
+        max_length=32, choices=Status.choices, default=Status.PROPOSED
+    )
 
     class Meta:
         db_table = "proposed_codes"

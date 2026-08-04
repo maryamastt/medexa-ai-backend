@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import Facility, Organization
 from apps.audit.models import AuditEvent
-from apps.encounters.models import Encounter, EncounterSession, ProposedCode
+from apps.encounters.models import ClinicalFact, Encounter, EncounterSession, ProposedCode
 
 User = get_user_model()
 
@@ -23,6 +23,7 @@ class ProposedCodeSerializer(serializers.ModelSerializer):
             "end_time",
             "confidence",
             "proposed_by",
+            "status",
         )
 
 
@@ -33,7 +34,34 @@ class ProposedCodeWriteSerializer(serializers.Serializer):
     evidence_text = serializers.CharField(required=False, allow_blank=True, default="")
     start_time = serializers.CharField(required=False, allow_blank=True, default="")
     end_time = serializers.CharField(required=False, allow_blank=True, default="")
-    confidence = serializers.FloatField(required=False, default=0.0)
+    confidence = serializers.FloatField(required=False, default=0.0, min_value=0.0, max_value=1.0)
+    status = serializers.ChoiceField(
+        choices=ProposedCode.Status.choices,
+        required=False,
+        default=ProposedCode.Status.PROPOSED,
+    )
+    proposed_by = serializers.CharField(required=False, allow_blank=True, max_length=64, default="system")
+
+
+class ClinicalFactWriteSerializer(serializers.Serializer):
+    fact_type = serializers.ChoiceField(choices=ClinicalFact.FactType.choices)
+    text = serializers.CharField()
+    evidence_span = serializers.CharField(required=False, allow_blank=True, default="")
+    confidence = serializers.FloatField(required=False, default=0.0, min_value=0.0, max_value=1.0)
+    source = serializers.CharField(required=False, allow_blank=True, max_length=64, default="nlp")
+
+
+class ProposeCodesRequestSerializer(serializers.Serializer):
+    """Bulk propose ICD/CPT codes (and optional clinical facts) for an encounter."""
+
+    codes = ProposedCodeWriteSerializer(many=True)
+    facts = ClinicalFactWriteSerializer(many=True, required=False, default=list)
+    replace = serializers.BooleanField(required=False, default=False)
+
+    def validate_codes(self, value):
+        if not value:
+            raise serializers.ValidationError("At least one proposed code is required.")
+        return value
 
 
 class EncounterSerializer(serializers.ModelSerializer):
@@ -182,7 +210,8 @@ class EncounterSerializer(serializers.ModelSerializer):
                 start_time=item.get("start_time", ""),
                 end_time=item.get("end_time", ""),
                 confidence=item.get("confidence", 0.0),
-                proposed_by="frontend",
+                proposed_by=item.get("proposed_by") or "frontend",
+                status=item.get("status", ProposedCode.Status.PROPOSED),
             )
 
         if encounter.transcript or encounter.started_at or encounter.ended_at:
@@ -232,7 +261,8 @@ class EncounterSerializer(serializers.ModelSerializer):
                     start_time=item.get("start_time", ""),
                     end_time=item.get("end_time", ""),
                     confidence=item.get("confidence", 0.0),
-                    proposed_by="frontend",
+                    proposed_by=item.get("proposed_by") or "frontend",
+                    status=item.get("status", ProposedCode.Status.PROPOSED),
                 )
             instance.status = Encounter.Status.CODES_PROPOSED
         instance.save()

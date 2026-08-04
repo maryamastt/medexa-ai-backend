@@ -5,14 +5,26 @@ info:
   description: |-
     Phase 1 outpatient encounter→claim API for https://ijaza-fe.vercel.app.
 
-    Nested paths (trailing slash required):
+    ## Live flat routes (mounted today)
+    - `POST /api/encounters/` — create encounter (optional nested `codes[]`)
+    - `GET /api/encounters/{id}/` — encounter with `proposed_codes`
+    - `POST /api/encounters/{id}/propose-codes/` — ALP-64 store structured ICD/CPT proposals
+    - `POST /api/encounters/{id}/attest/` — clinician review → AttestedCode (+ optional claim)
+    - `POST /api/claims/generate-from-encounter/` — ALP-72 claim assembly
+
+    ## Nested paths (trailing slash required)
+    Historical Phase 1 nested docs still list:
     - `/api/organization/{id}/facility/`
     - `/api/organization/{id}/facility/{id}/patient/`
     - `/api/patient/{id}/encounter/` (+ propose-codes / attest / generate-claim)
     - `/api/claim/{id}/eligibility|preauth|human-review|divergence/`
 
-    Auth: `Authorization: Bearer <Cognito JWT>`.
-    Import OpenAPI into Postman: GET `/api/schema/`.
+    **Note:** `/api/patient/{patient_id}/encounter/{id}/propose-codes/` is documented
+    below for reference but is **not mounted** in the current URLConf. Use the live
+    flat route `POST /api/encounters/{id}/propose-codes/` instead.
+
+    Auth: `Authorization: Bearer <Cognito JWT>` (optional while `AUTH_REQUIRED=false`).
+    Prefer live schema: GET `/api/schema/` (drf-spectacular from running code).
 paths:
   /api/agent/:
     get:
@@ -3293,16 +3305,84 @@ paths:
               schema:
                 $ref: '#/components/schemas/Claim'
           description: ''
+  /api/encounters/{id}/propose-codes/:
+    post:
+      operationId: encounters_propose_codes_create
+      summary: Propose codes (and optional clinical facts)
+      description: |-
+        ALP-64 — Store structured ICD-10/CPT proposals against an encounter.
+
+        Each code includes: code, description, evidence_text (transcript sentence),
+        confidence, and status (`proposed` / `confirmed` / `rejected`).
+
+        - Default appends new proposals with status=`proposed`.
+        - `replace=true` deletes only existing `proposed` rows; confirmed/rejected are kept.
+        - Sets encounter status to `codes_proposed`.
+
+        This is the **live** mounted route. The nested
+        `/api/patient/{patient_id}/encounter/{id}/propose-codes/` path is documented
+        but not mounted.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+        description: Encounter primary key
+      tags:
+      - encounter
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProposeCodesRequest'
+            examples:
+              nlp_proposed_codes:
+                summary: NLP/RAG proposed codes
+                value:
+                  codes:
+                  - code_system: ICD10
+                    code: M25.512
+                    description: Pain in left shoulder
+                    evidence_text: Patient: Left shoulder pain for three months.
+                    confidence: 0.92
+                    status: proposed
+                  - code_system: CPT
+                    code: '97110'
+                    description: Therapeutic exercises
+                    evidence_text: Physician: We'll start therapeutic exercises.
+                    confidence: 0.88
+                    status: proposed
+                  replace: false
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ProposeCodesRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProposeCodesRequest'
+        required: true
+      security:
+      - BearerAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Encounter'
+          description: Encounter with updated proposed_codes
   /api/patient/{patient_id}/encounter/{id}/propose-codes/:
     post:
       operationId: patient_encounter_propose_codes_create
       description: |-
-        Filter queryset by URL kwargs and inject parent FKs on create.
+        **NOT MOUNTED** in the current URLConf (stale Phase 1 nested docs).
 
-        Subclasses set:
-          parent_lookups = {"org_id": "organization_id", ...}
-          # OR a list of (kwarg, field) pairs in parent_lookups as dict
-      summary: Propose codes (and optional clinical facts)
+        Use the live flat route instead:
+        `POST /api/encounters/{id}/propose-codes/`
+
+        Historical nested shape retained for reference only.
+      summary: Propose codes (nested — not mounted)
+      deprecated: true
       parameters:
       - in: path
         name: id
@@ -6307,6 +6387,10 @@ components:
         proposed_by:
           type: string
           maxLength: 64
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ProposedCodeStatusEnum'
+          default: proposed
         created_at:
           type: string
           format: date-time
@@ -6317,6 +6401,7 @@ components:
       - created_at
       - encounter
       - id
+      - status
     ProposedCodeRequest:
       type: object
       properties:
@@ -6344,9 +6429,23 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ProposedCodeStatusEnum'
+          default: proposed
       required:
       - code
       - code_system
+    ProposedCodeStatusEnum:
+      enum:
+      - proposed
+      - confirmed
+      - rejected
+      type: string
+      description: |-
+        * `proposed` - Proposed
+        * `confirmed` - Confirmed
+        * `rejected` - Rejected
     ProposedCodeWrite:
       type: object
       properties:
@@ -6374,6 +6473,10 @@ components:
         proposed_by:
           type: string
           default: system
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ProposedCodeStatusEnum'
+          default: proposed
       required:
       - code
       - code_system
@@ -6402,10 +6505,16 @@ components:
           type: number
           format: double
           default: 0.0
+          minimum: 0
+          maximum: 1
         proposed_by:
           type: string
           minLength: 1
           default: system
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ProposedCodeStatusEnum'
+          default: proposed
       required:
       - code
       - code_system
