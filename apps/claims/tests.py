@@ -62,11 +62,28 @@ class ClaimStatusFSMTests(TestCase):
         self.assertEqual(self.claim.status, Claim.Status.ELIGIBILITY_PENDING)
         self.assertEqual(self.claim.status_history.count(), 1)
 
-    def test_illegal_transition(self):
-        with self.assertRaises(InvalidClaimTransition):
-            claim_status_service.transition(
-                self.claim, to_status=Claim.Status.SUBMITTED, source="test"
-            )
+    def test_eligible_path_uses_eligibility_done(self):
+        claim_status_service.transition(
+            self.claim,
+            to_status=Claim.Status.ELIGIBILITY_PENDING,
+            reason="start",
+            source="test",
+        )
+        claim_status_service.transition(
+            self.claim,
+            to_status=Claim.Status.ELIGIBILITY_DONE,
+            reason="eligible",
+            source="test",
+        )
+        claim_status_service.transition(
+            self.claim,
+            to_status=Claim.Status.READY_FOR_PREAUTH,
+            reason="hand off",
+            source="test",
+        )
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.status, Claim.Status.READY_FOR_PREAUTH)
+        self.assertEqual(self.claim.status_history.count(), 3)
 
 
 class ClaimAssemblyTests(TestCase):

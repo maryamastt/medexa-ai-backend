@@ -59,6 +59,7 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     Claim.Status.PENDING_HUMAN_REVIEW: {
         Claim.Status.APPROVED,
         Claim.Status.PREAUTH_DONE,
+        Claim.Status.PREAUTH_PENDING,
         Claim.Status.OVERRIDDEN,
         Claim.Status.UNDER_REVIEW,
         Claim.Status.ESCALATED,

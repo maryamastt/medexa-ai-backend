@@ -185,6 +185,9 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
         if review.decision == HumanReview.Decision.ACCEPT:
             if agent_type == Agent.AgentType.PREAUTH:
                 target = Claim.Status.PREAUTH_DONE
+            elif agent_type == Agent.AgentType.ELIGIBILITY:
+                # Eligible after human accept → continue RCM into pre-auth, not submission.
+                target = Claim.Status.READY_FOR_PREAUTH
             else:
                 target = Claim.Status.APPROVED
         elif review.decision == HumanReview.Decision.ESCALATE:
@@ -194,19 +197,35 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
         elif review.decision == HumanReview.Decision.REJECT:
             target = Claim.Status.ESCALATED
 
+        transition_error = ""
         if target and claim.status != target:
-            reason = review.override_reason or review.comments
+            reason = review.override_reason or review.comments or f"Human review {review.decision}"
             try:
+                # Route via pending_human_review when needed so FSM stays legal.
                 if target not in claim_status_service.allowed_targets(claim.status):
-                    claim_status_service.transition(
-                        claim,
-                        to_status=Claim.Status.PENDING_HUMAN_REVIEW,
-                        actor=profile,
-                        reason="Routed to human review",
-                        source="human",
-                    )
-                    claim.refresh_from_db()
-                if target in claim_status_service.allowed_targets(claim.status):
+                    if Claim.Status.PENDING_HUMAN_REVIEW in claim_status_service.allowed_targets(
+                        claim.status
+                    ):
+                        claim_status_service.transition(
+                            claim,
+                            to_status=Claim.Status.PENDING_HUMAN_REVIEW,
+                            actor=profile,
+                            reason="Routed to human review",
+                            source="human",
+                        )
+                        claim.refresh_from_db()
+                    elif Claim.Status.UNDER_REVIEW in claim_status_service.allowed_targets(
+                        claim.status
+                    ):
+                        claim_status_service.transition(
+                            claim,
+                            to_status=Claim.Status.UNDER_REVIEW,
+                            actor=profile,
+                            reason="Routed under review",
+                            source="human",
+                        )
+                        claim.refresh_from_db()
+                if claim.status != target:
                     claim_status_service.transition(
                         claim,
                         to_status=target,
@@ -214,9 +233,8 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
                         reason=reason,
                         source="human",
                     )
-            except InvalidClaimTransition:
-                # Still record review; status may already be aligned
-                pass
+            except InvalidClaimTransition as exc:
+                transition_error = str(exc)
 
         if agent_type == Agent.AgentType.PREAUTH:
             close_open_inbox_items(claim, item_type="preauth_review")
@@ -234,6 +252,8 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
                 "decision": review.decision,
                 "agent_decision": agent_value,
                 "accepted": human_accepted,
+                "target_status": target,
+                "transition_error": transition_error or None,
             },
         )
 

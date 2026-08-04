@@ -104,7 +104,8 @@ def _map_eligibility_outcome(claim, evaluation):
 def kickoff_eligibility_agent(claim: Claim, *, actor=None) -> EligibilityCheck:
     """
     Transition ready_for_eligibility → eligibility_pending, run deterministic
-    eligibility stub, then transition to ready_for_preauth / failed / human review.
+    eligibility stub, then eligibility_done → ready_for_preauth (eligible)
+    or eligibility_failed / pending_human_review.
     """
     claim = Claim.objects.select_related("coverage", "payer", "organization").get(
         pk=claim.pk
@@ -186,13 +187,31 @@ def kickoff_eligibility_agent(claim: Claim, *, actor=None) -> EligibilityCheck:
 
     claim.refresh_from_db()
     if claim.status == Claim.Status.ELIGIBILITY_PENDING:
-        claim_status_service.transition(
-            claim,
-            to_status=next_status,
-            actor=actor,
-            reason=f"Eligibility result={result}",
-            source="agent",
-        )
+        # Eligible claims pass through eligibility_done (status catalog) then preauth.
+        if next_status == Claim.Status.READY_FOR_PREAUTH:
+            claim_status_service.transition(
+                claim,
+                to_status=Claim.Status.ELIGIBILITY_DONE,
+                actor=actor,
+                reason=f"Eligibility result={result}",
+                source="agent",
+            )
+            claim.refresh_from_db()
+            claim_status_service.transition(
+                claim,
+                to_status=Claim.Status.READY_FOR_PREAUTH,
+                actor=actor,
+                reason="Eligibility complete; ready for pre-auth",
+                source="agent",
+            )
+        else:
+            claim_status_service.transition(
+                claim,
+                to_status=next_status,
+                actor=actor,
+                reason=f"Eligibility result={result}",
+                source="agent",
+            )
 
     if result == EligibilityCheck.Result.NEEDS_REVIEW:
         from apps.preauth.services import upsert_eligibility_inbox_item
