@@ -91,12 +91,15 @@ def attest_codes(encounter: Encounter, items: list[dict], request=None):
 
     actor = get_current_user(request) if request else None
     if actor is None:
+        # Prefer the encounter clinician; otherwise a local system user (email auth).
+        actor = getattr(encounter, "clinician", None)
+    if actor is None:
         actor, _ = User.objects.get_or_create(
             email="system.clinician@medexa.local",
             defaults={
                 "full_name": "System Clinician",
                 "role": User.Role.CLINICIAN,
-                "auth_provider": User.AuthProvider.LOCAL,
+                "auth_provider": User.AuthProvider.EMAIL,
             },
         )
 
