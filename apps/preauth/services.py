@@ -8,10 +8,32 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from apps.claims.models import Claim, ClaimStatusHistory, InboxItem, SlaPolicy
+from apps.claims.models import Claim, InboxItem, SlaPolicy
+from apps.claims.services.status import claim_status_service
 from apps.preauth.models import PreAuthRequest, PriorAuthPolicy
 from apps.rules.evaluation import RuleEvaluationResult
 from apps.rules.models import Rule
+
+
+def _transition_claim(
+    claim: Claim,
+    *,
+    to_status: str,
+    actor=None,
+    reason: str = "",
+    source: str = "agent",
+) -> Claim:
+    """ALP-71 — all claim workflow status moves go through ClaimStatusService."""
+    claim.refresh_from_db()
+    if claim.status == to_status:
+        return claim
+    return claim_status_service.transition(
+        claim,
+        to_status=to_status,
+        actor=actor,
+        reason=reason,
+        source=source,
+    )
 
 ALLOWED_AUTH_TRANSITIONS = {
     PreAuthRequest.AuthStatus.NOT_SUBMITTED: {
@@ -205,17 +227,12 @@ def submit_prior_auth(claim, *, preauth: PreAuthRequest | None = None) -> PreAut
             "updated_at",
         ]
     )
-    if claim.status != Claim.Status.PREAUTH_PENDING:
-        old = claim.status
-        claim.status = Claim.Status.PREAUTH_PENDING
-        claim.save(update_fields=["status", "updated_at"])
-        ClaimStatusHistory.objects.create(
-            claim=claim,
-            from_status=old,
-            to_status=claim.status,
-            reason="Prior auth submitted (stub)",
-            source="agent",
-        )
+    _transition_claim(
+        claim,
+        to_status=Claim.Status.PREAUTH_PENDING,
+        reason="Prior auth submitted (stub)",
+        source="agent",
+    )
     return preauth
 
 
@@ -265,36 +282,30 @@ def apply_auth_status_update(
     )
 
     claim = preauth.claim
-    old = claim.status
     if auth_status == PreAuthRequest.AuthStatus.APPROVED:
-        claim.status = Claim.Status.PREAUTH_DONE
-        claim.save(update_fields=["status", "updated_at"])
-        close_open_inbox_items(claim, item_type="preauth_review")
-        ClaimStatusHistory.objects.create(
-            claim=claim,
-            from_status=old,
-            to_status=claim.status,
-            changed_by=profile,
+        _transition_claim(
+            claim,
+            to_status=Claim.Status.PREAUTH_DONE,
+            actor=profile,
             reason=f"Prior auth approved ({preauth.auth_id})",
             source="agent",
         )
+        close_open_inbox_items(claim, item_type="preauth_review")
     elif auth_status in (
         PreAuthRequest.AuthStatus.DENIED,
         PreAuthRequest.AuthStatus.PARTIAL,
     ):
-        claim.status = Claim.Status.PENDING_HUMAN_REVIEW
-        claim.save(update_fields=["status", "updated_at"])
+        _transition_claim(
+            claim,
+            to_status=Claim.Status.PENDING_HUMAN_REVIEW,
+            actor=profile,
+            reason=f"Prior auth {auth_status}",
+            source="agent",
+        )
+        claim.refresh_from_db()
         apply_review_sla(claim)
         upsert_preauth_inbox_item(
             claim,
             aggregate_action=PreAuthRequest.AggregateAction.FLAG,
-        )
-        ClaimStatusHistory.objects.create(
-            claim=claim,
-            from_status=old,
-            to_status=claim.status,
-            changed_by=profile,
-            reason=f"Prior auth {auth_status}",
-            source="agent",
         )
     return preauth

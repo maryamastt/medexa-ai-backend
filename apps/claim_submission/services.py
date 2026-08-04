@@ -71,17 +71,20 @@ def handoff_to_submission(claim: Claim, *, actor=None, reason: str = "") -> Clai
     reason = reason or "Pre-auth cleared; hand off to claim submission"
 
     if claim.status == Claim.Status.PREAUTH_DONE:
-        try:
-            claim_status_service.transition(
-                claim,
-                to_status=Claim.Status.APPROVED,
-                actor=actor,
-                reason=reason,
-                source="agent",
-            )
-            claim.refresh_from_db()
-        except InvalidClaimTransition:
-            pass
+        claim_status_service.transition(
+            claim,
+            to_status=Claim.Status.APPROVED,
+            actor=actor,
+            reason=reason,
+            source="agent",
+        )
+        claim.refresh_from_db()
+    elif claim.status != Claim.Status.APPROVED:
+        raise InvalidClaimTransition(
+            f"Cannot hand off claim {claim.claim_number} from '{claim.status}' "
+            f"to submission; need '{Claim.Status.PREAUTH_DONE}' or "
+            f"'{Claim.Status.APPROVED}'."
+        )
 
     existing = (
         ClaimSubmission.objects.filter(
@@ -202,16 +205,17 @@ def submit_claim_to_dhpo(
 
     claim.refresh_from_db()
     if claim.status == Claim.Status.APPROVED:
-        try:
-            claim_status_service.transition(
-                claim,
-                to_status=Claim.Status.SUBMITTED,
-                actor=actor,
-                reason=f"DHPO submit {ref}",
-                source="agent",
-            )
-        except InvalidClaimTransition:
-            claim.status = Claim.Status.SUBMITTED
-            claim.save(update_fields=["status", "updated_at"])
+        claim_status_service.transition(
+            claim,
+            to_status=Claim.Status.SUBMITTED,
+            actor=actor,
+            reason=f"DHPO submit {ref}",
+            source="agent",
+        )
+    elif claim.status != Claim.Status.SUBMITTED:
+        raise InvalidClaimTransition(
+            f"Cannot mark claim {claim.claim_number} submitted from '{claim.status}'; "
+            f"need '{Claim.Status.APPROVED}'."
+        )
 
     return submission, "sim"

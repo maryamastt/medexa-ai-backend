@@ -217,6 +217,7 @@ class PreAuthRunPathTests(TestCase):
             payer=self.payer,
             coverage=self.coverage,
             claim_number="CLM-RUN-1",
+            status=Claim.Status.READY_FOR_PREAUTH,
         )
         ClaimLine.objects.create(
             claim=self.claim, line_number=1, cpt_code="97110", icd_codes=[]
@@ -317,6 +318,7 @@ class AuthSubmitTrackTests(TestCase):
             payer=self.payer,
             coverage=self.coverage,
             claim_number="CLM-AUTH-1",
+            status=Claim.Status.READY_FOR_PREAUTH,
         )
         ClaimLine.objects.create(
             claim=self.claim, line_number=1, cpt_code="97110", icd_codes=[]

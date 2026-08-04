@@ -6,7 +6,9 @@ from rest_framework.response import Response
 
 from apps.agents.models import Agent, AgentDecision, AgentRun
 from apps.audit.services import log_event
-from apps.claims.models import Claim, ClaimStatusHistory
+from apps.claims.exceptions import InvalidClaimTransition
+from apps.claims.models import Claim
+from apps.claims.services.status import claim_status_service
 from apps.common.nesting import NestedViewMixin, get_profile, require_parent
 from apps.preauth.models import PreAuthRequest, PriorAuthPolicy
 from apps.claim_submission.services import handoff_to_submission
@@ -95,6 +97,35 @@ def _map_preauth_signals(evaluation, cpt_codes):
 
 def _finish_run(*, claim, profile, run, evaluation=None, likelihood_info=None, **fields):
     aggregate_action = fields["aggregate_action"]
+    needs_review = fields["needs_review"]
+    next_status = (
+        Claim.Status.PENDING_HUMAN_REVIEW
+        if needs_review
+        else Claim.Status.PREAUTH_DONE
+    )
+    reason = (
+        "Pre-auth agent needs human review"
+        if needs_review
+        else "Pre-auth agent completed"
+    )
+    from_status = claim.status
+    if (
+        from_status != next_status
+        and not claim_status_service.can_transition(from_status, next_status)
+    ):
+        return Response(
+            {
+                "detail": (
+                    f"Cannot transition claim {claim.claim_number} "
+                    f"from '{from_status}' to '{next_status}'. "
+                    f"Allowed: {sorted(claim_status_service.allowed_targets(from_status)) or '∅'}."
+                ),
+                "from_status": from_status,
+                "to_status": next_status,
+            },
+            status=status.HTTP_409_CONFLICT,
+        )
+
     AgentDecision.objects.create(
         agent_run=run,
         decision=fields["decision"],
@@ -124,21 +155,6 @@ def _finish_run(*, claim, profile, run, evaluation=None, likelihood_info=None, *
         explanation=fields["explanation"],
     )
 
-    old = claim.status
-    needs_review = fields["needs_review"]
-    next_status = (
-        Claim.Status.PENDING_HUMAN_REVIEW
-        if needs_review
-        else Claim.Status.PREAUTH_DONE
-    )
-    reason = (
-        "Pre-auth agent needs human review"
-        if needs_review
-        else "Pre-auth agent completed"
-    )
-    from apps.claims.exceptions import InvalidClaimTransition
-    from apps.claims.services.status import claim_status_service
-
     try:
         if claim.status != next_status:
             claim_status_service.transition(
@@ -148,16 +164,15 @@ def _finish_run(*, claim, profile, run, evaluation=None, likelihood_info=None, *
                 reason=reason,
                 source="agent",
             )
-    except InvalidClaimTransition:
-        claim.status = next_status
-        claim.save(update_fields=["status", "updated_at"])
-        ClaimStatusHistory.objects.create(
-            claim=claim,
-            from_status=old,
-            to_status=claim.status,
-            changed_by=profile,
-            reason=reason,
-            source="agent",
+            claim.refresh_from_db()
+    except InvalidClaimTransition as exc:
+        return Response(
+            {
+                "detail": str(exc),
+                "from_status": from_status,
+                "to_status": next_status,
+            },
+            status=status.HTTP_409_CONFLICT,
         )
     if needs_review:
         apply_review_sla(claim)
@@ -184,18 +199,23 @@ def _finish_run(*, claim, profile, run, evaluation=None, likelihood_info=None, *
         payload=payload,
     )
 
+    submission = None
     if (
         fields["policy"] == PriorAuthPolicy.PreAuthRequired.NOT_REQUIRED
         and not needs_review
     ):
-        submission = handoff_to_submission(
-            claim,
-            actor=profile,
-            reason="PriorAuthPolicy not_required; skip to claim submission",
-        )
-        claim.refresh_from_db()
-    else:
-        submission = None
+        try:
+            submission = handoff_to_submission(
+                claim,
+                actor=profile,
+                reason="PriorAuthPolicy not_required; skip to claim submission",
+            )
+            claim.refresh_from_db()
+        except InvalidClaimTransition as exc:
+            return Response(
+                {"detail": str(exc), "claim_status": claim.status},
+                status=status.HTTP_409_CONFLICT,
+            )
 
     data = PreAuthRequestSerializer(preauth).data
     if evaluation is not None:
@@ -322,6 +342,8 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             preauth = submit_prior_auth(claim)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except InvalidClaimTransition as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(PreAuthRequestSerializer(preauth).data)
 
     @extend_schema(
@@ -351,5 +373,7 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except InvalidClaimTransition as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(PreAuthRequestSerializer(preauth).data)
 
