@@ -22,6 +22,11 @@ urlpatterns = [
         name="claim-generate-from-encounter",
     ),
     path(
+        "encounters/<int:pk>/attestation/",
+        AttestEncounterView.as_view(),
+        name="encounter-attestation",
+    ),
+    path(
         "encounters/<int:pk>/attest/",
         AttestEncounterView.as_view(),
         name="encounter-attest",

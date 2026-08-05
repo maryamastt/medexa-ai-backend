@@ -197,7 +197,7 @@
       "name": "E — ALP-72 Attest + Generate Claim",
       "item": [
         {
-          "name": "E1 Attest + generate_claim + fire_eligibility",
+          "name": "E1 Attestation + generate_claim + fire_eligibility",
           "event": [{
             "listen": "test",
             "script": {
@@ -212,6 +212,30 @@
               ]
             }
           }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accept_all\": true,\n  \"generate_claim\": true,\n  \"fire_eligibility\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/encounters/{{encounter_id}}/attestation/"
+          }
+        },
+        {
+          "name": "E1b Example — items[] confirm/edit/reject (set IDs from GET encounter)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    { \"proposed_code_id\": 1, \"status\": \"accepted\" },\n    { \"proposed_code_id\": 2, \"status\": \"modified\", \"code\": \"97112\", \"description\": \"Neuromuscular reeducation\" },\n    { \"proposed_code_id\": 3, \"status\": \"rejected\" }\n  ],\n  \"generate_claim\": true,\n  \"fire_eligibility\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/encounters/{{encounter_id}}/attestation/"
+          }
+        },
+        {
+          "name": "E1c Alias — /attest/ still works",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],

@@ -14,6 +14,7 @@ from apps.claims.models import (
     Payer,
 )
 from apps.claims.validators import validate_emirates_id
+from apps.encounters.models import AttestedCode, ProposedCode
 
 
 class FacilityBriefSerializer(serializers.ModelSerializer):
@@ -292,12 +293,90 @@ class GenerateClaimSerializer(serializers.Serializer):
     )
 
 
-class AttestEncounterSerializer(serializers.Serializer):
-    """Accept all proposed codes (or explicit list) → attested → ready for claim gen."""
+class AttestCodeItemSerializer(serializers.Serializer):
+    """One clinician decision for a proposed code (confirm, edit, or reject)."""
 
+    proposed_code_id = serializers.IntegerField()
+    status = serializers.ChoiceField(choices=AttestedCode.Status.choices)
+    code_system = serializers.ChoiceField(
+        choices=ProposedCode.CodeSystem.choices, required=False
+    )
+    code = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=512
+    )
+
+    def validate(self, attrs):
+        proposed = ProposedCode.objects.filter(pk=attrs["proposed_code_id"]).first()
+        if proposed is None:
+            raise serializers.ValidationError(
+                {"proposed_code_id": "Proposed code not found."}
+            )
+
+        if not attrs.get("code_system"):
+            attrs["code_system"] = proposed.code_system
+        if not attrs.get("code"):
+            attrs["code"] = proposed.code
+        if attrs.get("description") is None:
+            attrs["description"] = proposed.description
+        return attrs
+
+
+class AttestEncounterSerializer(serializers.Serializer):
+    """
+    Clinician attestation → AttestedCode → optional claim gen.
+
+    Preferred body: items[] with accepted | modified | rejected per proposed code.
+    Legacy body: accept_all / code_ids (still supported until callers migrate).
+    """
+
+    items = AttestCodeItemSerializer(many=True, required=False)
     accept_all = serializers.BooleanField(default=True)
     code_ids = serializers.ListField(
         child=serializers.IntegerField(), required=False, allow_empty=True
     )
     generate_claim = serializers.BooleanField(default=True)
     fire_eligibility = serializers.BooleanField(default=True)
+
+    def validate(self, attrs):
+        items = attrs.get("items")
+        if items is None:
+            return attrs
+
+        if not items:
+            raise serializers.ValidationError(
+                {"items": "At least one attestation item is required."}
+            )
+
+        seen_ids = set()
+        for item in items:
+            pc_id = item["proposed_code_id"]
+            if pc_id in seen_ids:
+                raise serializers.ValidationError(
+                    {"items": f"Duplicate proposed_code_id: {pc_id}."}
+                )
+            seen_ids.add(pc_id)
+
+        confirmed = [
+            item
+            for item in items
+            if item["status"]
+            in (AttestedCode.Status.ACCEPTED, AttestedCode.Status.MODIFIED)
+        ]
+        has_diagnosis = any(
+            item.get("code_system") == ProposedCode.CodeSystem.ICD10
+            for item in confirmed
+        )
+        has_procedure = any(
+            item.get("code_system") == ProposedCode.CodeSystem.CPT for item in confirmed
+        )
+        if not has_diagnosis:
+            raise serializers.ValidationError(
+                "At least one confirmed diagnosis code (ICD10) is required."
+            )
+        if not has_procedure:
+            raise serializers.ValidationError(
+                "At least one confirmed procedure code (CPT) is required."
+            )
+        return attrs
+

@@ -78,6 +78,59 @@ def propose_codes(
     return created_codes, created_facts
 
 
+def _resolve_attestation_item(encounter: Encounter, item: dict) -> dict:
+    """Normalize one attestation item; resolve code_system/code from ProposedCode when omitted."""
+    proposed = None
+    proposed_id = item.get("proposed_code_id") or item.get("proposed_code")
+    if proposed_id:
+        proposed = encounter.proposed_codes.filter(pk=proposed_id).first()
+
+    code_system = item.get("code_system") or (proposed.code_system if proposed else None)
+    code = item.get("code") or (proposed.code if proposed else None)
+    description = item.get("description")
+    if description is None and proposed:
+        description = proposed.description
+    attested_status = item.get("status", AttestedCode.Status.ACCEPTED)
+
+    if not code_system or not code:
+        raise ValueError("Each attestation requires code_system and code.")
+
+    return {
+        "proposed": proposed,
+        "code_system": code_system,
+        "code": code,
+        "description": description or "",
+        "status": attested_status,
+    }
+
+
+def _validate_confirmed_diagnosis_and_procedure(resolved_items: list[dict]) -> None:
+    """
+    Attestation requires at least one confirmed diagnosis (ICD10) and
+    one confirmed procedure (CPT). Confirmed = accepted or modified.
+    """
+    confirmed = [
+        item
+        for item in resolved_items
+        if item["status"]
+        in (AttestedCode.Status.ACCEPTED, AttestedCode.Status.MODIFIED)
+    ]
+    has_diagnosis = any(
+        item["code_system"] == ProposedCode.CodeSystem.ICD10 for item in confirmed
+    )
+    has_procedure = any(
+        item["code_system"] == ProposedCode.CodeSystem.CPT for item in confirmed
+    )
+    if not has_diagnosis:
+        raise ValueError(
+            "At least one confirmed diagnosis code (ICD10) is required."
+        )
+    if not has_procedure:
+        raise ValueError(
+            "At least one confirmed procedure code (CPT) is required."
+        )
+
+
 @transaction.atomic
 def attest_codes(encounter: Encounter, items: list[dict], request=None):
     """
@@ -86,6 +139,9 @@ def attest_codes(encounter: Encounter, items: list[dict], request=None):
 
     Creates AttestedCode rows for ALP-72 claim assembly and syncs the linked
     ProposedCode.status to confirmed (accepted/modified) or rejected.
+
+    Requires ≥1 confirmed ICD10 and ≥1 confirmed CPT before accepting.
+    Codes not included in items are left unchanged (typically status=proposed).
     """
     from apps.accounts.models import User
 
@@ -103,31 +159,22 @@ def attest_codes(encounter: Encounter, items: list[dict], request=None):
             },
         )
 
+    resolved = [_resolve_attestation_item(encounter, item) for item in items]
+    _validate_confirmed_diagnosis_and_procedure(resolved)
+
     created = []
-    for item in items:
-        proposed = None
-        proposed_id = item.get("proposed_code_id") or item.get("proposed_code")
-        if proposed_id:
-            proposed = encounter.proposed_codes.filter(pk=proposed_id).first()
-
-        code_system = item.get("code_system") or (proposed.code_system if proposed else None)
-        code = item.get("code") or (proposed.code if proposed else None)
-        description = item.get("description")
-        if description is None and proposed:
-            description = proposed.description
-        attested_status = item.get("status", AttestedCode.Status.ACCEPTED)
-
-        if not code_system or not code:
-            raise ValueError("Each attestation requires code_system and code.")
+    for item in resolved:
+        proposed = item["proposed"]
+        attested_status = item["status"]
 
         created.append(
             AttestedCode.objects.create(
                 encounter=encounter,
                 proposed_code=proposed,
                 clinician=actor,
-                code_system=code_system,
-                code=code,
-                description=description or "",
+                code_system=item["code_system"],
+                code=item["code"],
+                description=item["description"],
                 status=attested_status,
             )
         )

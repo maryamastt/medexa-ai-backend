@@ -9,8 +9,13 @@ info:
     - `POST /api/encounters/` — create encounter (optional nested `codes[]`)
     - `GET /api/encounters/{id}/` — encounter with `proposed_codes`
     - `POST /api/encounters/{id}/propose-codes/` — ALP-64 store structured ICD/CPT proposals
-    - `POST /api/encounters/{id}/attest/` — clinician review → AttestedCode (+ optional claim)
+    - `POST /api/encounters/{id}/attestation/` — clinician confirm/edit/reject codes → AttestedCode (+ claim)
+    - `POST /api/encounters/{id}/attest/` — alias for `/attestation/`
     - `POST /api/claims/generate-from-encounter/` — ALP-72 claim assembly
+
+    Attestation preferred body: `items[]` with `accepted` | `modified` | `rejected`
+    per proposed code. Requires ≥1 confirmed ICD10 and ≥1 confirmed CPT.
+    Legacy `accept_all` / `code_ids` still accepted.
 
     ## Nested paths (trailing slash required)
     Historical Phase 1 nested docs still list:

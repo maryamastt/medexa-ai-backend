@@ -184,14 +184,54 @@ class GenerateClaimFromEncounterView(APIView):
 
 class AttestEncounterView(APIView):
     """
-    POST /api/encounters/{id}/attest/
-    Accept proposed codes → AttestedCode → optionally generate claim (ALP-72).
+    POST /api/encounters/{id}/attestation/ (canonical)
+    POST /api/encounters/{id}/attest/ (alias)
+    Clinician confirms/edits/rejects proposed codes → AttestedCode → optional claim.
     """
 
     @extend_schema(
         summary="Attest encounter codes and optionally generate claim",
+        description=(
+            "Canonical path: `POST /api/encounters/{id}/attestation/`. "
+            "Alias: `POST /api/encounters/{id}/attest/`.\n\n"
+            "Preferred body uses `items[]` with status "
+            "`accepted` | `modified` | `rejected`. "
+            "Requires at least one confirmed ICD10 diagnosis and one confirmed CPT "
+            "procedure. On success sets encounter to `attested` and, by default, "
+            "assembles a claim (`generate_claim=true`).\n\n"
+            "Legacy body `accept_all` / `code_ids` remains supported."
+        ),
         request=AttestEncounterSerializer,
         responses={200: ClaimSerializer},
+        examples=[
+            OpenApiExample(
+                "Attest with items",
+                value={
+                    "items": [
+                        {"proposed_code_id": 1, "status": "accepted"},
+                        {
+                            "proposed_code_id": 2,
+                            "status": "modified",
+                            "code": "97112",
+                            "description": "Neuromuscular reeducation",
+                        },
+                        {"proposed_code_id": 3, "status": "rejected"},
+                    ],
+                    "generate_claim": True,
+                    "fire_eligibility": True,
+                },
+                request_only=True,
+            ),
+            OpenApiExample(
+                "Legacy accept_all",
+                value={
+                    "accept_all": True,
+                    "generate_claim": True,
+                    "fire_eligibility": True,
+                },
+                request_only=True,
+            ),
+        ],
     )
     def post(self, request, pk: int):
         try:
@@ -206,29 +246,14 @@ class AttestEncounterView(APIView):
         data = ser.validated_data
         actor = _actor(request)
 
-        # Only attest still-open proposals (Maryam status lifecycle).
-        proposed_qs = encounter.proposed_codes.filter(
-            status=ProposedCode.Status.PROPOSED
-        )
-        if not data.get("accept_all", True):
-            proposed_qs = proposed_qs.filter(id__in=data.get("code_ids") or [])
-        proposed = list(proposed_qs)
-        if not proposed:
-            return Response(
-                {"detail": "No proposed codes to attest."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        items = [
-            {
-                "proposed_code_id": p.id,
-                "code_system": p.code_system,
-                "code": p.code,
-                "description": p.description,
-                "status": AttestedCode.Status.ACCEPTED,
-            }
-            for p in proposed
-        ]
+        if data.get("items") is not None:
+            items = _attest_items_from_payload(encounter, data["items"])
+            if isinstance(items, Response):
+                return items
+        else:
+            items = _attest_items_from_legacy(encounter, data)
+            if isinstance(items, Response):
+                return items
 
         try:
             attested = encounter_services.attest_codes(
@@ -277,3 +302,67 @@ class AttestEncounterView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _attest_items_from_payload(encounter: Encounter, payload_items: list[dict]):
+    """Build attest_codes items from items[] (accepted | modified | rejected)."""
+    open_by_id = {
+        p.id: p
+        for p in encounter.proposed_codes.filter(status=ProposedCode.Status.PROPOSED)
+    }
+    items = []
+    for item in payload_items:
+        pc_id = item["proposed_code_id"]
+        proposed = open_by_id.get(pc_id)
+        if proposed is None:
+            if encounter.proposed_codes.filter(pk=pc_id).exists():
+                return Response(
+                    {
+                        "detail": (
+                            f"Proposed code {pc_id} is not open for attestation."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response(
+                {"detail": f"Proposed code {pc_id} not found on this encounter."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        items.append(
+            {
+                "proposed_code_id": pc_id,
+                "code_system": item["code_system"],
+                "code": item["code"],
+                "description": item.get("description", proposed.description),
+                "status": item["status"],
+            }
+        )
+    if not items:
+        return Response(
+            {"detail": "No proposed codes to attest."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return items
+
+
+def _attest_items_from_legacy(encounter: Encounter, data: dict):
+    """Legacy accept_all / code_ids → all selected open proposals as accepted."""
+    proposed_qs = encounter.proposed_codes.filter(status=ProposedCode.Status.PROPOSED)
+    if not data.get("accept_all", True):
+        proposed_qs = proposed_qs.filter(id__in=data.get("code_ids") or [])
+    proposed = list(proposed_qs)
+    if not proposed:
+        return Response(
+            {"detail": "No proposed codes to attest."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return [
+        {
+            "proposed_code_id": p.id,
+            "code_system": p.code_system,
+            "code": p.code,
+            "description": p.description,
+            "status": AttestedCode.Status.ACCEPTED,
+        }
+        for p in proposed
+    ]

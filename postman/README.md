@@ -29,9 +29,26 @@ POST /api/patients/
 POST /api/encounters/
 GET  /api/encounters/{id}/
 POST /api/encounters/{id}/propose-codes/   # ALP-64
-POST /api/encounters/{id}/attest/
+POST /api/encounters/{id}/attestation/     # confirm/edit/reject → claim (canonical)
+POST /api/encounters/{id}/attest/          # alias for /attestation/
 POST /api/claims/generate-from-encounter/
 ```
+
+Attestation preferred body (`items[]`):
+
+```json
+{
+  "items": [
+    { "proposed_code_id": 1, "status": "accepted" },
+    { "proposed_code_id": 2, "status": "modified", "code": "97112", "description": "Edited" },
+    { "proposed_code_id": 3, "status": "rejected" }
+  ],
+  "generate_claim": true,
+  "fire_eligibility": true
+}
+```
+
+Requires ≥1 confirmed ICD10 and ≥1 confirmed CPT. Legacy `accept_all` / `code_ids` still works.
 
 `baseUrl` for flat demos: `http://127.0.0.1:8000/api`
 

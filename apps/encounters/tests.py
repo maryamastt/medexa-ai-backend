@@ -226,6 +226,15 @@ class EncounterAttestStatusSyncTests(TestCase):
             confidence=0.92,
             status=ProposedCode.Status.PROPOSED,
         )
+        self.pc_cpt = ProposedCode.objects.create(
+            encounter=self.encounter,
+            code_system=ProposedCode.CodeSystem.CPT,
+            code="97110",
+            description="Therapeutic exercises",
+            evidence_text="start PT",
+            confidence=0.88,
+            status=ProposedCode.Status.PROPOSED,
+        )
         self.pc_reject = ProposedCode.objects.create(
             encounter=self.encounter,
             code_system=ProposedCode.CodeSystem.CPT,
@@ -247,22 +256,45 @@ class EncounterAttestStatusSyncTests(TestCase):
                     "status": AttestedCode.Status.ACCEPTED,
                 },
                 {
+                    "proposed_code_id": self.pc_cpt.id,
+                    "status": AttestedCode.Status.ACCEPTED,
+                },
+                {
                     "proposed_code_id": self.pc_reject.id,
                     "status": AttestedCode.Status.REJECTED,
                 },
             ],
             request=None,
         )
-        self.assertEqual(len(attested), 2)
+        self.assertEqual(len(attested), 3)
 
         self.pc_accept.refresh_from_db()
+        self.pc_cpt.refresh_from_db()
         self.pc_reject.refresh_from_db()
         self.assertEqual(self.pc_accept.status, ProposedCode.Status.CONFIRMED)
+        self.assertEqual(self.pc_cpt.status, ProposedCode.Status.CONFIRMED)
         self.assertEqual(self.pc_reject.status, ProposedCode.Status.REJECTED)
 
         self.encounter.refresh_from_db()
         self.assertEqual(self.encounter.status, Encounter.Status.ATTESTED)
-        self.assertEqual(self.encounter.attested_codes.count(), 2)
+        self.assertEqual(self.encounter.attested_codes.count(), 3)
+
+    def test_attest_codes_requires_diagnosis_and_procedure(self):
+        with self.assertRaises(ValueError) as ctx:
+            encounter_services.attest_codes(
+                self.encounter,
+                items=[
+                    {
+                        "proposed_code_id": self.pc_accept.id,
+                        "status": AttestedCode.Status.ACCEPTED,
+                    },
+                    {
+                        "proposed_code_id": self.pc_reject.id,
+                        "status": AttestedCode.Status.REJECTED,
+                    },
+                ],
+            )
+        self.assertIn("procedure", str(ctx.exception).lower())
 
     def test_attest_endpoint_confirms_selected_proposals(self):
         url = f"/api/encounters/{self.encounter.id}/attest/"
@@ -270,21 +302,187 @@ class EncounterAttestStatusSyncTests(TestCase):
             url,
             {
                 "accept_all": False,
-                "code_ids": [self.pc_accept.id],
+                "code_ids": [self.pc_accept.id, self.pc_cpt.id],
                 "generate_claim": False,
             },
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["attested_count"], 1)
+        self.assertEqual(response.data["attested_count"], 2)
 
         self.pc_accept.refresh_from_db()
+        self.pc_cpt.refresh_from_db()
         self.pc_reject.refresh_from_db()
         self.assertEqual(self.pc_accept.status, ProposedCode.Status.CONFIRMED)
+        self.assertEqual(self.pc_cpt.status, ProposedCode.Status.CONFIRMED)
         self.assertEqual(self.pc_reject.status, ProposedCode.Status.PROPOSED)
         self.assertEqual(
             self.encounter.attested_codes.filter(code="M25.512").count(), 1
         )
+
+    def test_attestation_endpoint_items_happy_path_creates_claim(self):
+        url = f"/api/encounters/{self.encounter.id}/attestation/"
+        response = self.client.post(
+            url,
+            {
+                "items": [
+                    {
+                        "proposed_code_id": self.pc_accept.id,
+                        "status": "accepted",
+                    },
+                    {
+                        "proposed_code_id": self.pc_cpt.id,
+                        "status": "modified",
+                        "code": "97112",
+                        "description": "Neuromuscular reeducation",
+                    },
+                    {
+                        "proposed_code_id": self.pc_reject.id,
+                        "status": "rejected",
+                    },
+                ],
+                "generate_claim": True,
+                "fire_eligibility": False,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["attested_count"], 3)
+        self.assertEqual(
+            response.data["encounter_status"], Encounter.Status.CLAIM_GENERATED
+        )
+        self.assertIsNotNone(response.data["claim"])
+
+        modified = self.encounter.attested_codes.get(proposed_code=self.pc_cpt)
+        self.assertEqual(modified.status, AttestedCode.Status.MODIFIED)
+        self.assertEqual(modified.code, "97112")
+
+        rejected = self.encounter.attested_codes.get(proposed_code=self.pc_reject)
+        self.assertEqual(rejected.status, AttestedCode.Status.REJECTED)
+
+        claim = Claim.objects.get(pk=response.data["claim"]["id"])
+        line_attested_ids = set(
+            claim.lines.values_list("attested_code_id", flat=True)
+        )
+        self.assertIn(modified.id, line_attested_ids)
+        self.assertNotIn(rejected.id, line_attested_ids)
+
+    def test_attestation_endpoint_rejects_diagnosis_only(self):
+        url = f"/api/encounters/{self.encounter.id}/attestation/"
+        response = self.client.post(
+            url,
+            {
+                "items": [
+                    {
+                        "proposed_code_id": self.pc_accept.id,
+                        "status": "accepted",
+                    },
+                    {
+                        "proposed_code_id": self.pc_cpt.id,
+                        "status": "rejected",
+                    },
+                ],
+                "generate_claim": False,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_attestation_endpoint_rejects_all_rejected(self):
+        url = f"/api/encounters/{self.encounter.id}/attestation/"
+        response = self.client.post(
+            url,
+            {
+                "items": [
+                    {
+                        "proposed_code_id": self.pc_accept.id,
+                        "status": "rejected",
+                    },
+                    {
+                        "proposed_code_id": self.pc_cpt.id,
+                        "status": "rejected",
+                    },
+                ],
+                "generate_claim": False,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_attestation_omitted_proposals_stay_proposed(self):
+        url = f"/api/encounters/{self.encounter.id}/attestation/"
+        response = self.client.post(
+            url,
+            {
+                "items": [
+                    {
+                        "proposed_code_id": self.pc_accept.id,
+                        "status": "accepted",
+                    },
+                    {
+                        "proposed_code_id": self.pc_cpt.id,
+                        "status": "accepted",
+                    },
+                ],
+                "generate_claim": False,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.pc_reject.refresh_from_db()
+        self.assertEqual(self.pc_reject.status, ProposedCode.Status.PROPOSED)
+
+    def test_attest_alias_still_works(self):
+        url = f"/api/encounters/{self.encounter.id}/attest/"
+        response = self.client.post(
+            url,
+            {
+                "items": [
+                    {
+                        "proposed_code_id": self.pc_accept.id,
+                        "status": "accepted",
+                    },
+                    {
+                        "proposed_code_id": self.pc_cpt.id,
+                        "status": "accepted",
+                    },
+                ],
+                "generate_claim": False,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["encounter_status"], Encounter.Status.ATTESTED)
+
+    def test_attestation_claim_failure_keeps_attested_status(self):
+        self.patient.emirates_id = ""
+        self.patient.save(update_fields=["emirates_id"])
+        url = f"/api/encounters/{self.encounter.id}/attestation/"
+        response = self.client.post(
+            url,
+            {
+                "items": [
+                    {
+                        "proposed_code_id": self.pc_accept.id,
+                        "status": "accepted",
+                    },
+                    {
+                        "proposed_code_id": self.pc_cpt.id,
+                        "status": "accepted",
+                    },
+                ],
+                "generate_claim": True,
+                "fire_eligibility": False,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["encounter_status"], Encounter.Status.ATTESTED
+        )
+        self.assertIn("hint", response.data)
+        self.encounter.refresh_from_db()
+        self.assertEqual(self.encounter.status, Encounter.Status.ATTESTED)
 
 
 class ProposeAttestClaimAssemblyRegressionTests(TestCase):
