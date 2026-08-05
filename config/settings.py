@@ -89,16 +89,20 @@ if _DATABASE_URL.startswith("postgres"):
     import urllib.parse as _url
 
     _u = _url.urlparse(_DATABASE_URL)
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": _u.path.lstrip("/"),
-            "USER": _u.username,
-            "PASSWORD": _u.password,
-            "HOST": _u.hostname,
-            "PORT": _u.port or 5432,
-        }
+    _qs = dict(_url.parse_qsl(_u.query))
+    _db_name = _u.path.lstrip("/").split("?")[0] or "postgres"
+    _db_config = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": _db_name,
+        "USER": _url.unquote(_u.username or ""),
+        "PASSWORD": _url.unquote(_u.password or ""),
+        "HOST": _u.hostname,
+        "PORT": _u.port or 5432,
     }
+    # Supabase (and most hosted Postgres) require TLS.
+    _sslmode = _qs.get("sslmode", "require")
+    _db_config["OPTIONS"] = {"sslmode": _sslmode}
+    DATABASES = {"default": _db_config}
 else:
     DATABASES = {
         "default": {

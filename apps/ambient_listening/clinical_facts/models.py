@@ -1,5 +1,3 @@
-import uuid
-
 from django.db import models
 
 from apps.ambient_listening.ambient_listening.display_codes import DisplayCodedMixin
@@ -24,7 +22,6 @@ class ClinicalFact(DisplayCodedMixin):
         PAST = "past", "Past"
         PLANNED = "planned", "Planned"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     encounter = models.ForeignKey(
         Encounter, on_delete=models.CASCADE, related_name="ambient_clinical_facts"
     )

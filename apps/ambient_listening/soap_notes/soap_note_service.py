@@ -83,6 +83,10 @@ def generate_soap_note(encounter_id, *, actor="system"):
             "generated_by": note.generated_by,
         },
     )
+    from apps.ambient_listening.services import maybe_mark_ready_for_attestation
+
+    maybe_mark_ready_for_attestation(encounter, actor=actor)
+    encounter.refresh_from_db()
     return note
 
 
@@ -91,11 +95,21 @@ def get_soap_note(encounter_id):
     return SoapNote.objects.get(encounter=encounter)
 
 
+# SOAP edits are locked once the clinician has attested (or a claim was created).
+_SOAP_LOCKED_STATUSES = frozenset(
+    {
+        Encounter.Status.ATTESTED,
+        Encounter.Status.CLAIM_GENERATED,
+    }
+)
+
+
 def update_soap_note(encounter_id, *, actor, sections: dict):
     encounter = resolve(Encounter, encounter_id)
-    if encounter.status == Encounter.Status.COMPLETED:
+    if encounter.status in _SOAP_LOCKED_STATUSES:
         raise ValidationError(
-            "SOAP note is locked: encounter status is completed (post-attestation)."
+            "SOAP note is locked: encounter status is "
+            f"'{encounter.status}' (post-attestation)."
         )
 
     note = SoapNote.objects.get(encounter=encounter)

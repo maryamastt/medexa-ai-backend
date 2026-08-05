@@ -7,6 +7,7 @@ from apps.ambient_listening.encounter_views import (
     EncounterDetailView,
     EncounterListCreateView,
     EncounterStatusUpdateView,
+    EncounterTranscriptUpdateView,
 )
 
 urlpatterns = [
@@ -16,6 +17,11 @@ urlpatterns = [
         "encounters/<str:id>/status/",
         EncounterStatusUpdateView.as_view(),
         name="ambient-encounter-status",
+    ),
+    path(
+        "encounters/<str:id>/transcript/",
+        EncounterTranscriptUpdateView.as_view(),
+        name="ambient-encounter-transcript",
     ),
     path("audit-logs/", AuditLogListView.as_view(), name="ambient-audit-log-list"),
     path("", include("apps.ambient_listening.audio.urls")),
