@@ -73,6 +73,11 @@ class AgentDecision(TimeStampedModel):
         DENY = "deny", "Deny"
         SUBMIT = "submit", "Submit"
         HOLD = "hold", "Hold"
+        FULL_PAYMENT = "full_payment", "Full Payment"
+        PARTIAL_PAYMENT = "partial_payment", "Partial Payment"
+        DENIED_LINE = "denied_line", "Denied Line"
+        CONTRACTUAL_WRITE_OFF = "contractual_write_off", "Contractual Write-Off"
+        UNMATCHED = "unmatched", "Unmatched Remittance"
 
     agent_run = models.OneToOneField(
         AgentRun, on_delete=models.CASCADE, related_name="decision"

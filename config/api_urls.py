@@ -20,6 +20,7 @@ urlpatterns = [
     path("claim/<int:claim_id>/", include(eligibility_claim_scoped)),
     path("claim/<int:claim_id>/", include("apps.preauth.urls")),
     path("claim/<int:claim_id>/", include("apps.claim_submission.urls")),
+    path("claim/<int:claim_id>/", include("apps.reconciliation.urls")),
     path("claim/<int:claim_id>/", include(agent_claim_scoped)),
     path("claim/<int:claim_id>/", include(claim_citation_urlpatterns)),
     path("inbox/", include(inbox_urlpatterns)),

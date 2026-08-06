@@ -215,7 +215,7 @@ SPECTACULAR_SETTINGS = {
         {"name": "preauth", "description": "Pre-auth agent"},
         {"name": "inbox", "description": "Work queue inbox items"},
         {"name": "submission", "description": "Claim submission agent (rules stub)"},
-        {"name": "reconciliation", "description": "Reconciliation agent (rules stub)"},
+        {"name": "reconciliation", "description": "Reconciliation agent (rules + optional Groq)"},
         {"name": "denial", "description": "Denial agent (rules stub)"},
         {"name": "agent", "description": "Agent catalog, runs, reviews, divergences"},
         {"name": "payer", "description": "Payer catalog"},
@@ -238,5 +238,8 @@ CELERY_TIMEZONE = TIME_ZONE
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "llama3.1")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+# Test LLM for RCM agents (recon first). Empty key → deterministic path only.
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))

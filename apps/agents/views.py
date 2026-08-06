@@ -143,6 +143,8 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
+        from django.contrib.auth import get_user_model
+
         from apps.claims.exceptions import InvalidClaimTransition
         from apps.claims.services.status import claim_status_service
         from apps.common.nesting import get_profile, require_parent
@@ -153,6 +155,13 @@ class HumanReviewViewSet(viewsets.ModelViewSet):
             if getattr(self.request.user, "is_authenticated", False)
             else None
         )
+        # HumanReview.reviewer is required; Postman with AUTH_REQUIRED=False has no user.
+        if profile is None:
+            User = get_user_model()
+            profile, _ = User.objects.get_or_create(
+                email="system@medexa.local",
+                defaults={"full_name": "System Reviewer", "role": User.Role.REVIEWER},
+            )
         claim_id = self.kwargs.get("claim_id")
         if claim_id is not None:
             claim = require_parent(Claim, claim_id)
