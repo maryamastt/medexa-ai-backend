@@ -1,5 +1,3 @@
-import uuid
-
 from django.db import models
 
 from apps.ambient_listening.ambient_listening.display_codes import DisplayCodedMixin
@@ -19,7 +17,6 @@ class TranscriptSegment(DisplayCodedMixin):
         PATIENT = "patient", "Patient"
         UNKNOWN = "unknown", "Unknown"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     audio_segment = models.ForeignKey(
         AudioSegment, on_delete=models.CASCADE, related_name="transcript_segments"
     )

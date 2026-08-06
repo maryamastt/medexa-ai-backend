@@ -79,14 +79,97 @@ def list_encounters(*, clinician_id=None, status=None):
     return qs
 
 
+# Early lifecycle states that may auto-advance to ready_for_attestation.
+_PRE_ATTESTATION_STATUSES = frozenset(
+    {
+        Encounter.Status.SCHEDULED,
+        Encounter.Status.IN_PROGRESS,
+        Encounter.Status.TRANSCRIBED,
+    }
+)
+
+
+def _has_full_transcript(encounter: Encounter) -> bool:
+    if (encounter.transcript or "").strip():
+        return True
+    return bool(encounter.transcript_segments)
+
+
+def _has_soap_note(encounter: Encounter) -> bool:
+    from apps.ambient_listening.soap_notes.models import SoapNote
+
+    note = SoapNote.objects.filter(encounter_id=encounter.pk).first()
+    if note is None:
+        return False
+    return bool(
+        (note.subjective or "").strip()
+        or (note.objective or "").strip()
+        or (note.assessment or "").strip()
+        or (note.plan or "").strip()
+        or note.generated_at
+    )
+
+
+def maybe_mark_ready_for_attestation(encounter: Encounter, *, actor="system"):
+    """
+    When both a consultation transcript and a SOAP note exist, advance the
+    encounter to ready_for_attestation (if still in an early lifecycle state).
+    """
+    encounter.refresh_from_db()
+    if encounter.status not in _PRE_ATTESTATION_STATUSES:
+        return encounter
+    if not (_has_full_transcript(encounter) and _has_soap_note(encounter)):
+        return encounter
+    return update_encounter_status(
+        encounter.pk,
+        new_status=Encounter.Status.READY_FOR_ATTESTATION,
+        actor=actor,
+    )
+
+
+def save_encounter_transcript(encounter_id, *, transcript: str, actor="system"):
+    """Store the full consultation transcript on the encounter (session end / import)."""
+    encounter = get_encounter(encounter_id)
+    encounter.transcript = transcript or ""
+    if not encounter.started_at:
+        encounter.started_at = timezone.now()
+    if encounter.status == Encounter.Status.SCHEDULED:
+        encounter.status = Encounter.Status.IN_PROGRESS
+    encounter.save()
+    log(
+        "encounter_transcript_saved",
+        actor=actor,
+        encounter_id=encounter.pk,
+        details={"transcript_chars": len(encounter.transcript or "")},
+    )
+    return maybe_mark_ready_for_attestation(encounter, actor=actor)
+
+
+_STATUSES_REQUIRING_ATTESTATION_FLOW = frozenset(
+    {
+        Encounter.Status.ATTESTED,
+        Encounter.Status.CLAIM_GENERATED,
+    }
+)
+
+
 def update_encounter_status(encounter_id, *, new_status, actor="system"):
+    """
+    General status PATCH helper. Terminal statuses that imply attestation /
+    claim generation must go through those flows, not this endpoint.
+    """
+    if new_status in _STATUSES_REQUIRING_ATTESTATION_FLOW:
+        raise ValueError(
+            "This status can only be set through the attestation endpoint."
+        )
+
     encounter = get_encounter(encounter_id)
     old_status = encounter.status
     encounter.status = new_status
 
     if new_status == Encounter.Status.IN_PROGRESS and not encounter.started_at:
         encounter.started_at = timezone.now()
-    if new_status == Encounter.Status.COMPLETED and not encounter.ended_at:
+    if new_status == Encounter.Status.CANCELLED and not encounter.ended_at:
         encounter.ended_at = timezone.now()
 
     encounter.save()

@@ -1,5 +1,3 @@
-import uuid
-
 from django.db import models
 
 from apps.ambient_listening.ambient_listening.display_codes import DisplayCodedMixin
@@ -17,7 +15,6 @@ class AudioSession(DisplayCodedMixin):
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     encounter = models.ForeignKey(Encounter, on_delete=models.CASCADE, related_name="audio_sessions")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.RECORDING)
     device_info = models.JSONField(null=True, blank=True)
@@ -40,7 +37,6 @@ class AudioSegment(DisplayCodedMixin):
         UPLOADED = "uploaded", "Uploaded"
         FAILED = "failed", "Failed"
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     audio_session = models.ForeignKey(AudioSession, on_delete=models.CASCADE, related_name="segments")
     sequence_number = models.PositiveIntegerField()
     storage_path = models.CharField(max_length=500)

@@ -23,10 +23,10 @@ class Encounter(TimeStampedModel):
         SCHEDULED = "scheduled", "Scheduled"
         IN_PROGRESS = "in_progress", "In Progress"
         TRANSCRIBED = "transcribed", "Transcribed"
+        READY_FOR_ATTESTATION = "ready_for_attestation", "Ready for Attestation"
         CODES_PROPOSED = "codes_proposed", "Codes Proposed"
         ATTESTED = "attested", "Attested"
         CLAIM_GENERATED = "claim_generated", "Claim Generated"
-        COMPLETED = "completed", "Completed"
         CANCELLED = "cancelled", "Cancelled"
 
     class Language(models.TextChoices):

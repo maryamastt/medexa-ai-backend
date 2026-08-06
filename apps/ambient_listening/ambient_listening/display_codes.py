@@ -1,13 +1,12 @@
 """
-Human-readable display codes (e.g. EN-1, SG-42) alongside primary keys.
+Human-readable display codes (e.g. EN-1, SG-42) alongside integer primary keys.
 
-Lookups accept display_code, integer PK, or UUID PK (ambient audio/transcripts).
+Lookups accept display_code or integer PK.
 """
 
 from __future__ import annotations
 
 import re
-import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
@@ -25,7 +24,7 @@ def is_display_code(value) -> bool:
 
 def resolve(model, value):
     """
-    Return a model instance for display_code, integer PK, or UUID PK.
+    Return a model instance for display_code or integer PK.
     Raises model.DoesNotExist if not found.
     """
     if value is None or value == "":
@@ -37,17 +36,11 @@ def resolve(model, value):
         return model.objects.get(display_code=text)
     if text.isdigit():
         return model.objects.get(pk=int(text))
-    try:
-        uuid.UUID(text)
-    except (ValueError, AttributeError, TypeError) as exc:
-        raise model.DoesNotExist(
-            f"{model.__name__} matching query does not exist."
-        ) from exc
-    return model.objects.get(pk=text)
+    raise model.DoesNotExist(f"{model.__name__} matching query does not exist.")
 
 
 def resolve_pk(model, value):
-    """Return the primary key for a display_code / int / UUID reference."""
+    """Return the primary key for a display_code / int reference."""
     return resolve(model, value).pk
 
 
@@ -59,7 +52,7 @@ def resolve_pks(model, values):
 
 
 class FlexiblePrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
-    """Accepts UUID, int PK, or display_code on input; serializes PK on output."""
+    """Accepts int PK or display_code on input; serializes integer PK on output."""
 
     def to_internal_value(self, data):
         if self.pk_field is not None:

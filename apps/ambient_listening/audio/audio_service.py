@@ -5,8 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.ambient_listening.ambient_listening.display_codes import resolve
-from apps.ambient_listening.services import log
-from apps.ambient_listening.services import get_encounter
+from apps.ambient_listening.services import get_encounter, log, save_encounter_transcript
 
 from .models import AudioSegment, AudioSession
 
@@ -17,6 +16,22 @@ def start_session(*, encounter_id, device_info=None, actor="system"):
     log("audio_session_started", actor=actor, encounter_id=encounter.id,
         details={"audio_session_id": str(session.id)})
     return session
+
+
+def assemble_session_transcript(session: AudioSession) -> str:
+    """
+    Concatenate TranscriptSegments for this session, ordered by the parent
+    AudioSegment.sequence_number (then created_at for ties).
+    """
+    from apps.ambient_listening.transcripts.models import TranscriptSegment
+
+    rows = (
+        TranscriptSegment.objects.filter(audio_segment__audio_session_id=session.pk)
+        .select_related("audio_segment")
+        .order_by("audio_segment__sequence_number", "created_at")
+    )
+    parts = [row.text.strip() for row in rows if (row.text or "").strip()]
+    return "\n".join(parts)
 
 
 def update_session_status(session_id, *, new_status, actor="system"):
@@ -32,6 +47,26 @@ def update_session_status(session_id, *, new_status, actor="system"):
         encounter_id=session.encounter_id,
         details={"audio_session_id": str(session.id), "from": old_status, "to": new_status},
     )
+
+    # On session stop: roll transcript segments into Encounter.transcript automatically.
+    if new_status == AudioSession.Status.STOPPED:
+        full_text = assemble_session_transcript(session)
+        if full_text:
+            save_encounter_transcript(
+                session.encounter_id,
+                transcript=full_text,
+                actor=actor,
+            )
+            log(
+                "encounter_transcript_assembled_from_session",
+                actor=actor,
+                encounter_id=session.encounter_id,
+                details={
+                    "audio_session_id": str(session.id),
+                    "transcript_chars": len(full_text),
+                },
+            )
+
     return session
 
 
