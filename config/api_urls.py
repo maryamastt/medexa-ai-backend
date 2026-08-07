@@ -3,6 +3,7 @@ from django.urls import include, path
 from apps.agents.urls import claim_scoped_urlpatterns as agent_claim_scoped
 from apps.claims.urls import inbox_urlpatterns
 from apps.eligibility.urls import claim_scoped_urlpatterns as eligibility_claim_scoped
+from apps.reconciliation.urls import worklist_urlpatterns as reconciliation_worklist
 from apps.rules.urls import claim_citation_urlpatterns
 
 # Master claims-module flat surface + aarib claim-scoped preauth/inbox + ambient.
@@ -21,6 +22,8 @@ urlpatterns = [
     path("claim/<int:claim_id>/", include("apps.preauth.urls")),
     path("claim/<int:claim_id>/", include("apps.claim_submission.urls")),
     path("claim/<int:claim_id>/", include("apps.reconciliation.urls")),
+    path("reconciliation/", include(reconciliation_worklist)),
+    path("denials/", include("apps.denials.urls")),
     path("claim/<int:claim_id>/", include(agent_claim_scoped)),
     path("claim/<int:claim_id>/", include(claim_citation_urlpatterns)),
     path("inbox/", include(inbox_urlpatterns)),

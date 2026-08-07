@@ -6,15 +6,16 @@ connected yet — that's the next phase, once this foundation is reviewed.
 
 ## Setup
 
+Part of the main Medexa Django project — run from repo root (`manage.py` +
+`config/settings.py`), not a nested ambient project:
+
 ```bash
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py runserver
 ```
 
-Uses SQLite for local dev. Swap `DATABASES` in `settings.py` for Azure
-Database for PostgreSQL (with pgvector) when ready — no model code changes
-needed for that swap.
+Uses the project database (SQLite locally by default).
 
 ## Apps
 

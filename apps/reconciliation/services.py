@@ -46,6 +46,16 @@ _RECON_LLM_DECISIONS = frozenset(
     }
 )
 
+# LLM prose drifts on re-run; pin the ops next-step by decision label.
+_RECON_ACTION_BY_DECISION = {
+    AgentDecision.Decision.FULL_PAYMENT: "Post payment to ledger",
+    AgentDecision.Decision.CONTRACTUAL_WRITE_OFF: "Accept contractual write-off",
+    AgentDecision.Decision.PARTIAL_PAYMENT: "Investigate underpayment",
+    AgentDecision.Decision.DENIED_LINE: "Route to denials",
+    AgentDecision.Decision.NEEDS_REVIEW: "Human review required",
+    AgentDecision.Decision.UNMATCHED: "Match remittance to claim",
+}
+
 _RECON_SYSTEM_PROMPT = """You are the Medexa Reconciliation Agent (test). Decide remittance vs claim from the user JSON only. Do not invent amounts or codes.
 
 INPUT: claim_number, payer, remittance_number, payment_status, line_cpts, lines[] (cpt, billed, paid, variance, denial_code, adjustment_reason, inferred_reason, line_status), rules_dossier[] (payer/REGULATORY recon rules for those CPTs, with evaluated passed/evidence when available), deterministic_hint.
@@ -55,8 +65,9 @@ DECIDE: Research rules_dossier for each line CPT (cpt_scope match or blank). REG
 Tolerance |variance|≤0.01 = zero. Ambiguous/unknown codes or rule conflict → needs_review.
 
 OUTPUT: JSON only, no markdown:
-{"decision":"<one of above>","confidence":<0-1>,"reasoning":"<cite amounts/codes and rule_code(s)>","recommended_action":"<short step>"}
+{"decision":"<one of above>","confidence":<0-1>,"reasoning":"<cite amounts/codes and rule_code(s)>"}
 Do not copy any hint confidence. Clear full_payment with non-blocking rules → confidence 0.95–1.0.
+recommended_action is set by the system from decision — omit it.
 """
 
 
@@ -748,12 +759,9 @@ def _decide_with_optional_groq(
             raise ValueError(f"decision not allowlisted: {llm_decision!r}")
         llm_conf = max(0.0, min(1.0, float(parsed.get("confidence", confidence))))
         llm_reason = str(parsed.get("reasoning") or explanation).strip() or explanation
-        llm_action = (
-            str(parsed.get("recommended_action") or recommended).strip() or recommended
-        )
         decision_value, recommended, confidence, flags, explanation = (
             llm_decision,
-            llm_action,
+            recommended,
             llm_conf,
             list(dict.fromkeys([*flags, "groq_llm"])),
             llm_reason,
@@ -771,7 +779,7 @@ def _decide_with_optional_groq(
             "updated_at",
         ]
     )
-    return _apply_recon_hard_gates(
+    decision_value, recommended, confidence, flags, explanation = _apply_recon_hard_gates(
         decision_value=decision_value,
         recommended=recommended,
         confidence=confidence,
@@ -780,6 +788,8 @@ def _decide_with_optional_groq(
         lines=lines,
         evaluation=evaluation,
     )
+    recommended = _RECON_ACTION_BY_DECISION.get(decision_value, recommended)
+    return decision_value, recommended, confidence, flags, explanation
 
 
 @transaction.atomic
@@ -828,16 +838,14 @@ def run_reconciliation(
         }
 
     claim = remittance.claim
-    # Ensure claim is at least adjudicated for recon path when still submitted
-    if claim.status == Claim.Status.SUBMITTED:
-        claim_status_service.transition(
-            claim,
-            to_status=Claim.Status.ADJUDICATED,
-            actor=actor,
-            reason="Remittance received; start reconciliation",
-            source="agent",
-        )
-        claim.refresh_from_db()
+    # Seed/demo often leave claims at approved; remittance implies payer responded.
+    _advance_claim_to_adjudicated(
+        claim,
+        actor=actor,
+        reason="Remittance received; start reconciliation",
+        source="agent",
+    )
+    claim.refresh_from_db()
 
     agent, _ = Agent.objects.get_or_create(
         agent_type=Agent.AgentType.RECONCILIATION,
@@ -878,6 +886,18 @@ def run_reconciliation(
         lines=lines,
         evaluation=evaluation,
     )
+    # Same label on re-run: keep prior prose/confidence (Groq wording drifts at temp=0).
+    if remittance.agent_run_id:
+        prev = (
+            AgentDecision.objects.filter(agent_run_id=remittance.agent_run_id)
+            .only("decision", "reasoning_text", "confidence_score")
+            .first()
+        )
+        if prev is not None and prev.decision == decision_value:
+            if prev.reasoning_text:
+                explanation = prev.reasoning_text
+            if prev.confidence_score is not None:
+                confidence = float(prev.confidence_score)
     decision = AgentDecision.objects.create(
         agent_run=run,
         decision=decision_value,
@@ -1030,32 +1050,22 @@ def post_payment(
 
     claim.refresh_from_db()
     # Remittance settle: walk FSM to RECONCILED when needed.
-    # submission_failed → submitted → adjudicated → reconciled
-    if claim.status == Claim.Status.SUBMISSION_FAILED:
-        claim_status_service.transition(
-            claim,
-            to_status=Claim.Status.SUBMITTED,
-            actor=actor,
-            reason="Remittance received; retry submission path for settle",
-            source="agent" if not actor else "human",
-        )
-        claim.refresh_from_db()
-    if claim.status == Claim.Status.SUBMITTED:
-        claim_status_service.transition(
-            claim,
-            to_status=Claim.Status.ADJUDICATED,
-            actor=actor,
-            reason="Remittance posting",
-            source="agent" if not actor else "human",
-        )
-        claim.refresh_from_db()
+    # approved | submission_failed → submitted → adjudicated → reconciled
+    source = "agent" if not actor else "human"
+    _advance_claim_to_adjudicated(
+        claim,
+        actor=actor,
+        reason="Remittance posting",
+        source=source,
+    )
+    claim.refresh_from_db()
     if claim.status == Claim.Status.ADJUDICATED:
         claim_status_service.transition(
             claim,
             to_status=Claim.Status.RECONCILED,
             actor=actor,
             reason="Payment posted to ledger",
-            source="agent" if not actor else "human",
+            source=source,
         )
     elif claim.status == Claim.Status.UNDERPAID:
         claim_status_service.transition(
@@ -1068,8 +1078,12 @@ def post_payment(
     elif claim.status != Claim.Status.RECONCILED:
         raise ValueError(
             f"Cannot settle claim from status={claim.status!r}; "
-            "expected submitted, submission_failed, adjudicated, underpaid, or reconciled"
+            "expected approved, submitted, submission_failed, adjudicated, "
+            "underpaid, or reconciled"
         )
+
+    remittance.posted_at = timezone.now()
+    remittance.save(update_fields=["posted_at", "updated_at"])
 
     InboxItem.objects.filter(
         claim=claim, tab_key="reconciliation", status=InboxItem.Status.OPEN
@@ -1088,6 +1102,142 @@ def post_payment(
     return entries
 
 
+def _advance_claim_to_adjudicated(
+    claim: Claim,
+    *,
+    actor,
+    reason: str,
+    source: str,
+) -> None:
+    """Walk approved | submission_failed → submitted → adjudicated (FSM-legal)."""
+    claim.refresh_from_db()
+    if claim.status == Claim.Status.APPROVED:
+        claim_status_service.transition(
+            claim,
+            to_status=Claim.Status.SUBMITTED,
+            actor=actor,
+            reason=reason,
+            source=source,
+        )
+        claim.refresh_from_db()
+    if claim.status == Claim.Status.SUBMISSION_FAILED:
+        claim_status_service.transition(
+            claim,
+            to_status=Claim.Status.SUBMITTED,
+            actor=actor,
+            reason=reason,
+            source=source,
+        )
+        claim.refresh_from_db()
+    if claim.status == Claim.Status.SUBMITTED:
+        claim_status_service.transition(
+            claim,
+            to_status=Claim.Status.ADJUDICATED,
+            actor=actor,
+            reason=reason,
+            source=source,
+        )
+        claim.refresh_from_db()
+
+
+def _mark_claim_underpaid(claim: Claim, *, reviewer, reason: str) -> None:
+    _advance_claim_to_adjudicated(
+        claim,
+        actor=reviewer,
+        reason="Remittance variance",
+        source="human",
+    )
+    claim.refresh_from_db()
+    if claim.status == Claim.Status.ADJUDICATED:
+        claim_status_service.transition(
+            claim,
+            to_status=Claim.Status.UNDERPAID,
+            actor=reviewer,
+            reason=reason,
+            source="human",
+        )
+
+
+def _recon_scenario_code(remittance: Remittance) -> str:
+    sample = remittance.lines.order_by("line_number").first()
+    if sample is None:
+        return ""
+    # Use '+' so '|' scenario-key segments stay unambiguous.
+    return f"{sample.cpt_code or ''}+{sample.denial_code or ''}"
+
+
+def _agent_accept_variance_reason(decision: str) -> str | None:
+    """Map agent label → variance reason for Accept. None = no variance case."""
+    return {
+        AgentDecision.Decision.CONTRACTUAL_WRITE_OFF: (
+            ReconciliationReview.VarianceReason.CONTRACTUAL_WRITE_OFF
+        ),
+        AgentDecision.Decision.DENIED_LINE: (
+            ReconciliationReview.VarianceReason.PAYER_ERROR
+        ),
+        AgentDecision.Decision.PARTIAL_PAYMENT: (
+            ReconciliationReview.VarianceReason.GENUINE_UNDERPAYMENT
+        ),
+    }.get(decision)
+
+
+def _record_recon_learning_divergence(
+    *,
+    claim: Claim,
+    remittance: Remittance,
+    agent_decision: AgentDecision,
+    reviewer,
+    human_decision: str,
+    reasoning: str = "",
+) -> dict:
+    """Create HumanReview + Divergence and run learned-rule threshold logic."""
+    from apps.rules.learned import process_human_correct_divergence
+    from apps.rules.models import Rule as RuleModel
+
+    hr = HumanReview.objects.create(
+        claim=claim,
+        agent_decision=agent_decision,
+        reviewer=reviewer,
+        decision=HumanReview.Decision.OVERRIDE,
+        correction_category=HumanReview.CorrectionCategory.PAYER_POLICY,
+        override_reason=human_decision,
+        comments=reasoning or f"Recon override → {human_decision}",
+    )
+    divergence = Divergence.objects.create(
+        claim=claim,
+        agent_decision=agent_decision,
+        human_review=hr,
+        workflow_step=RuleModel.WorkflowStep.RECONCILIATION,
+        service_summary=claim.procedure_summary or "",
+        status=Divergence.Status.OPEN,
+        notes=reasoning,
+    )
+    sample = remittance.lines.order_by("line_number").first()
+    denial = (sample.denial_code if sample else "") or ""
+    return process_human_correct_divergence(
+        divergence,
+        profile=reviewer,
+        candidate={
+            "code": _recon_scenario_code(remittance),
+            "workflow_step": RuleModel.WorkflowStep.RECONCILIATION,
+            "human_decision": human_decision,
+            "name": (
+                f"Recon learned: {human_decision} "
+                f"(vs agent {agent_decision.decision})"
+            ),
+            "action": RuleModel.Action.FLAG,
+            "condition_json": {
+                "denial_code_in": [denial] if denial else [],
+                "learned_from": {
+                    "agent_decision": agent_decision.decision,
+                    "human_decision": human_decision,
+                    "remittance_number": remittance.remittance_number,
+                },
+            },
+        },
+    )
+
+
 @transaction.atomic
 def flag_variance(
     remittance: Remittance,
@@ -1095,10 +1245,15 @@ def flag_variance(
     variance_reason: str,
     reasoning: str = "",
     reviewer,
-) -> tuple[ReconciliationReview, DenialHandoff | None]:
+    owner_name: str = "",
+    due_date=None,
+    skip_divergence: bool = False,
+) -> tuple[ReconciliationReview, DenialHandoff | None, dict | None]:
     """
-    Human variance classification. Write-off → ledger settle.
-    Underpayment / payer_error → DenialHandoff + UNDERPAID.
+    Open a variance case (Investigating). Does not post ledger yet —
+    resolve_variance settles Recovered / Written off.
+    Underpayment / payer_error → remittance underpaid + DenialHandoff + claim UNDERPAID.
+    Returns (review, handoff, learning_result|None, denial_fe_payload|None).
     """
     claim = remittance.claim
     if claim is None:
@@ -1106,22 +1261,28 @@ def flag_variance(
     if variance_reason not in ReconciliationReview.VarianceReason.values:
         raise ValueError(f"Invalid variance_reason={variance_reason}")
 
+    open_review = (
+        remittance.reviews.filter(
+            case_status=ReconciliationReview.CaseStatus.INVESTIGATING
+        )
+        .order_by("-id")
+        .first()
+    )
+    if open_review is not None:
+        raise ValueError("Variance case already investigating for this remittance")
+
     latest_run = remittance.agent_run or claim.agent_runs.filter(
         agent__agent_type=Agent.AgentType.RECONCILIATION
     ).order_by("-id").first()
     agent_decision = getattr(latest_run, "decision", None) if latest_run else None
 
-    agent_reason = ""
-    if agent_decision:
-        agent_reason = agent_decision.decision
     agreed = True
     if agent_decision:
-        # Map agent decision to expected variance family
         expected = {
             AgentDecision.Decision.CONTRACTUAL_WRITE_OFF: (
                 ReconciliationReview.VarianceReason.CONTRACTUAL_WRITE_OFF
             ),
-            AgentDecision.Decision.PARTIAL_PAYMENT: None,  # either underpay or payer_error
+            AgentDecision.Decision.PARTIAL_PAYMENT: None,
             AgentDecision.Decision.DENIED_LINE: (
                 ReconciliationReview.VarianceReason.PAYER_ERROR
             ),
@@ -1135,7 +1296,7 @@ def flag_variance(
                 ReconciliationReview.VarianceReason.PAYER_ERROR,
             )
         elif agent_decision.decision == AgentDecision.Decision.NEEDS_REVIEW:
-            agreed = True  # human is source of truth
+            agreed = True
 
     review = ReconciliationReview.objects.create(
         claim=claim,
@@ -1145,37 +1306,19 @@ def flag_variance(
         variance_reason=variance_reason,
         reasoning=reasoning,
         agreed_with_agent=agreed,
+        owner_name=owner_name or (getattr(reviewer, "full_name", "") or ""),
+        due_date=due_date,
+        case_status=ReconciliationReview.CaseStatus.INVESTIGATING,
     )
 
     handoff = None
-    if variance_reason == ReconciliationReview.VarianceReason.CONTRACTUAL_WRITE_OFF:
-        post_payment(remittance, actor=reviewer, as_write_off=True, note=reasoning)
-    else:
-        claim.refresh_from_db()
-        if claim.status == Claim.Status.ADJUDICATED:
-            claim_status_service.transition(
-                claim,
-                to_status=Claim.Status.UNDERPAID,
-                actor=reviewer,
-                reason=f"Variance flagged: {variance_reason}",
-                source="human",
-            )
-        elif claim.status == Claim.Status.SUBMITTED:
-            claim_status_service.transition(
-                claim,
-                to_status=Claim.Status.ADJUDICATED,
-                actor=reviewer,
-                reason="Remittance variance",
-                source="human",
-            )
-            claim.refresh_from_db()
-            claim_status_service.transition(
-                claim,
-                to_status=Claim.Status.UNDERPAID,
-                actor=reviewer,
-                reason=f"Variance flagged: {variance_reason}",
-                source="human",
-            )
+    denial_info = None
+    if variance_reason != ReconciliationReview.VarianceReason.CONTRACTUAL_WRITE_OFF:
+        remittance.status = Remittance.Status.UNDERPAID
+        remittance.save(update_fields=["status", "updated_at"])
+        _mark_claim_underpaid(
+            claim, reviewer=reviewer, reason=f"Variance flagged: {variance_reason}"
+        )
 
         payload = {
             "remittance_number": remittance.remittance_number,
@@ -1208,44 +1351,30 @@ def flag_variance(
             payload=payload,
             status=DenialHandoff.Status.PENDING,
         )
+        from apps.denials.services import create_denial_from_handoff, denial_fe_payload
+
+        denial = create_denial_from_handoff(handoff, actor=reviewer)
+        # Prefer denials inbox over recon-only handoff row.
         upsert_inbox_item(
             claim,
             item_type=InboxItem.ItemType.CLAIM,
             tab_key="reconciliation",
-            title=f"Denial handoff: {claim.claim_number}",
+            title=f"Variance flagged: {claim.claim_number}",
             subtitle=variance_reason,
             agent_recommendation=variance_reason,
             priority=InboxItem.Priority.HIGH,
         )
+        denial_info = denial_fe_payload(denial)
 
-    if not agreed and agent_decision is not None:
-        sample = remittance.lines.first()
-        scenario = (
-            f"payer:{remittance.payer.code if remittance.payer_id else ''}|"
-            f"cpt:{sample.cpt_code if sample else ''}|"
-            f"code:{(sample.denial_code if sample else '')}|"
-            f"agent:{agent_reason}|human:{variance_reason}"
-        )
-        hr = HumanReview.objects.create(
+    learning = None
+    if not agreed and agent_decision is not None and not skip_divergence:
+        learning = _record_recon_learning_divergence(
             claim=claim,
+            remittance=remittance,
             agent_decision=agent_decision,
             reviewer=reviewer,
-            decision=HumanReview.Decision.OVERRIDE,
-            correction_category=HumanReview.CorrectionCategory.PAYER_POLICY,
-            comments=reasoning or f"Recon variance override → {variance_reason}",
-        )
-        Divergence.objects.create(
-            claim=claim,
-            agent_decision=agent_decision,
-            human_review=hr,
-            workflow_step="reconciliation",
-            service_summary=claim.procedure_summary,
-            scenario_key=scenario[:255],
-            resolution=Divergence.Resolution.HUMAN_CORRECT,
-            status=Divergence.Status.OPEN,
-            notes=reasoning,
-            resolved_by=reviewer,
-            resolved_at=timezone.now(),
+            human_decision=variance_reason,
+            reasoning=reasoning,
         )
 
     log_event(
@@ -1260,6 +1389,268 @@ def flag_variance(
             "variance_reason": variance_reason,
             "agreed_with_agent": agreed,
             "handoff_id": handoff.id if handoff else None,
+            "denial_id": (denial_info or {}).get("denial_id"),
+            "case_status": review.case_status,
+            "support_count": (learning or {}).get("support_count"),
         },
     )
-    return review, handoff
+    return review, handoff, learning, denial_info
+
+
+@transaction.atomic
+def review_agent_decision(
+    remittance: Remittance,
+    *,
+    action: str,
+    reviewer,
+    human_decision: str = "",
+    rejection_reason: str = "",
+    owner_name: str = "",
+    due_date=None,
+) -> dict:
+    """
+    Accept agent label (open matching variance case) or reject with human decision
+    (divergence → learned threshold).
+    """
+    claim = remittance.claim
+    if claim is None:
+        raise ValueError("Cannot review unmatched remittance")
+    if action not in ("accept", "reject"):
+        raise ValueError(f"Invalid action={action!r}")
+
+    agent_decision = None
+    if remittance.agent_run_id:
+        agent_decision = getattr(remittance.agent_run, "decision", None)
+    if agent_decision is None:
+        raise ValueError("No agent decision to review for this remittance")
+
+    if HumanReview.objects.filter(agent_decision=agent_decision).exists():
+        raise ValueError("Agent decision already reviewed")
+
+    learning = None
+    review = None
+    handoff = None
+    denial_info = None
+
+    if action == "accept":
+        open_review = (
+            remittance.reviews.filter(
+                case_status=ReconciliationReview.CaseStatus.INVESTIGATING
+            )
+            .order_by("-id")
+            .first()
+        )
+        HumanReview.objects.create(
+            claim=claim,
+            agent_decision=agent_decision,
+            reviewer=reviewer,
+            decision=HumanReview.Decision.ACCEPT,
+            comments="Accepted agent reconciliation decision",
+        )
+        mapped = _agent_accept_variance_reason(agent_decision.decision)
+        if open_review is not None:
+            # Case already open (e.g. after Flag / prior reject) — don't re-flag.
+            open_review.agreed_with_agent = True
+            open_review.agent_decision = agent_decision
+            open_review.save(
+                update_fields=["agreed_with_agent", "agent_decision", "updated_at"]
+            )
+            review = open_review
+        elif mapped and remittance.variance_amount > 0:
+            review, handoff, learning, denial_info = flag_variance(
+                remittance,
+                variance_reason=mapped,
+                reasoning="Accepted agent decision",
+                reviewer=reviewer,
+                owner_name=owner_name,
+                due_date=due_date,
+                skip_divergence=True,
+            )
+        log_event(
+            action="reconciliation.review_accept",
+            entity_type="AgentDecision",
+            entity_id=str(agent_decision.id),
+            organization=claim.organization,
+            actor=reviewer,
+            actor_type="user",
+            claim_id=claim.claim_number,
+            payload={"decision": agent_decision.decision},
+        )
+        return {
+            "action": "accept",
+            "human_review_status": "accepted",
+            "claim_status": claim.status,
+            "remittance_status": remittance.status,
+            "review": review,
+            "handoff": handoff,
+            "learning": learning,
+            "denial": denial_info,
+        }
+
+    # reject
+    if human_decision not in ReconciliationReview.VarianceReason.values:
+        raise ValueError(f"Invalid human_decision={human_decision}")
+    if not (rejection_reason or "").strip():
+        raise ValueError("rejection_reason is required when rejecting")
+
+    open_review = (
+        remittance.reviews.filter(
+            case_status=ReconciliationReview.CaseStatus.INVESTIGATING
+        )
+        .order_by("-id")
+        .first()
+    )
+    # Already in human ops on this remittance — don't open a second case or
+    # double-count divergences via Accept/Reject after Re-run.
+    if open_review is not None:
+        raise ValueError(
+            "Variance case already investigating for this remittance. "
+            "Use Resolve on the case — Accept/Reject are only for the first review."
+        )
+
+    learning = _record_recon_learning_divergence(
+        claim=claim,
+        remittance=remittance,
+        agent_decision=agent_decision,
+        reviewer=reviewer,
+        human_decision=human_decision,
+        reasoning=rejection_reason.strip(),
+    )
+    if remittance.variance_amount > 0:
+        open_case = remittance.reviews.filter(
+            case_status=ReconciliationReview.CaseStatus.INVESTIGATING
+        ).exists()
+        if not open_case:
+            review, handoff, _, denial_info = flag_variance(
+                remittance,
+                variance_reason=human_decision,
+                reasoning=rejection_reason.strip(),
+                reviewer=reviewer,
+                owner_name=owner_name,
+                due_date=due_date,
+                skip_divergence=True,
+            )
+            # Force disagreed on the case we just opened
+            review.agreed_with_agent = False
+            review.save(update_fields=["agreed_with_agent", "updated_at"])
+
+    claim.refresh_from_db()
+    remittance.refresh_from_db()
+    log_event(
+        action="reconciliation.review_reject",
+        entity_type="AgentDecision",
+        entity_id=str(agent_decision.id),
+        organization=claim.organization,
+        actor=reviewer,
+        actor_type="user",
+        claim_id=claim.claim_number,
+        payload={
+            "agent_decision": agent_decision.decision,
+            "human_decision": human_decision,
+            "support_count": (learning or {}).get("support_count"),
+            "learned_rule_id": (learning or {}).get("learned_rule_id"),
+        },
+    )
+    return {
+        "action": "reject",
+        "human_review_status": "rejected",
+        "claim_status": claim.status,
+        "remittance_status": remittance.status,
+        "review": review,
+        "handoff": handoff,
+        "learning": learning,
+        "denial": denial_info,
+    }
+
+
+@transaction.atomic
+def resolve_variance(
+    remittance: Remittance,
+    *,
+    outcome: str,
+    reviewer,
+    resolved_amount=None,
+) -> ReconciliationReview:
+    """
+    Close an investigating variance case.
+    written_off → contractual write-off ledger settle.
+    recovered → record amount; settle claim if recovered covers variance.
+    """
+    claim = remittance.claim
+    if claim is None:
+        raise ValueError("Cannot resolve variance for unmatched remittance")
+
+    review = (
+        remittance.reviews.filter(
+            case_status=ReconciliationReview.CaseStatus.INVESTIGATING
+        )
+        .order_by("-id")
+        .first()
+    )
+    if review is None:
+        raise ValueError("No investigating variance case for this remittance")
+
+    now = timezone.now()
+    if outcome == "written_off":
+        review.case_status = ReconciliationReview.CaseStatus.WRITTEN_OFF
+        review.resolved_at = now
+        review.resolved_amount = None
+        review.save(
+            update_fields=[
+                "case_status",
+                "resolved_at",
+                "resolved_amount",
+                "updated_at",
+            ]
+        )
+        post_payment(
+            remittance,
+            actor=reviewer,
+            as_write_off=True,
+            note=review.reasoning or "Variance written off",
+        )
+    elif outcome == "recovered":
+        from decimal import Decimal
+
+        amount = Decimal(str(resolved_amount if resolved_amount is not None else 0))
+        if amount <= 0:
+            raise ValueError("resolved_amount must be > 0 for recovered outcome")
+        review.case_status = ReconciliationReview.CaseStatus.RECOVERED
+        review.resolved_at = now
+        review.resolved_amount = amount
+        review.save(
+            update_fields=[
+                "case_status",
+                "resolved_at",
+                "resolved_amount",
+                "updated_at",
+            ]
+        )
+        # Full recovery → post payment (no write-off) and close.
+        if amount >= remittance.variance_amount:
+            post_payment(
+                remittance,
+                actor=reviewer,
+                as_write_off=False,
+                note=f"Variance recovered AED {amount}",
+            )
+        else:
+            remittance.posted_at = now
+            remittance.save(update_fields=["posted_at", "updated_at"])
+            InboxItem.objects.filter(
+                claim=claim, tab_key="reconciliation", status=InboxItem.Status.OPEN
+            ).update(status=InboxItem.Status.DONE, updated_at=now)
+    else:
+        raise ValueError(f"Invalid outcome={outcome!r}")
+
+    log_event(
+        action="reconciliation.resolve_variance",
+        entity_type="ReconciliationReview",
+        entity_id=str(review.id),
+        organization=claim.organization,
+        actor=reviewer,
+        actor_type="user",
+        claim_id=claim.claim_number,
+        payload={"outcome": outcome, "resolved_amount": str(review.resolved_amount or "")},
+    )
+    return review

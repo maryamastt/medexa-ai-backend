@@ -23,9 +23,11 @@ def build_scenario_key(
     agent_decision: str,
     correction_category: str,
     code: str | None = None,
+    human_decision: str | None = None,
 ) -> str:
     step = normalize_workflow_step(workflow_step) or ""
     code_part = (code or "").strip()
+    human_part = (human_decision or "").strip()
     return "|".join(
         [
             str(organization_id or 0),
@@ -34,21 +36,29 @@ def build_scenario_key(
             agent_decision or "",
             correction_category or "",
             code_part,
+            human_part,
         ]
     )
 
 
 def scenario_key_for_divergence(
-    divergence: Divergence, *, code: str | None = None
+    divergence: Divergence,
+    *,
+    code: str | None = None,
+    human_decision: str | None = None,
 ) -> str:
     claim = divergence.claim
     review = divergence.human_review
     decision = divergence.agent_decision
-    if code is None:
+    if not code:
         code = ""
         line = claim.lines.exclude(cpt_code="").order_by("line_number").first()
         if line:
             code = line.cpt_code
+    if not human_decision:
+        human_decision = ""
+        if review is not None:
+            human_decision = (review.override_reason or "").strip()
     step = divergence.workflow_step
     if not step and decision.agent_run_id:
         agent = getattr(decision.agent_run, "agent", None)
@@ -61,6 +71,7 @@ def scenario_key_for_divergence(
         agent_decision=decision.decision,
         correction_category=review.correction_category if review else "",
         code=code,
+        human_decision=human_decision,
     )
 
 
@@ -124,7 +135,10 @@ def process_human_correct_divergence(
     """
     candidate = candidate or {}
     code = candidate.get("code")
-    key = scenario_key_for_divergence(divergence, code=code)
+    human_decision = candidate.get("human_decision")
+    key = scenario_key_for_divergence(
+        divergence, code=code, human_decision=human_decision
+    )
     divergence.scenario_key = key
     if not divergence.workflow_step:
         step = normalize_workflow_step(candidate.get("workflow_step"))

@@ -48,9 +48,6 @@ INSTALLED_APPS = [
     "apps.ambient_listening.clinical_facts",
     "apps.ambient_listening.coding",
     "apps.ambient_listening.soap_notes",
-    # Standalone deterministic Eligibility Agent mock API. Its AppConfig uses a
-    # distinct label so it can coexist with the main apps.eligibility domain app.
-    "eligibility.apps.EligibilityConfig",
 ]
 
 MIDDLEWARE = [

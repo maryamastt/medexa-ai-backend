@@ -11,7 +11,12 @@ from apps.agents.models import AgentRun
 from apps.claims.models import Claim, ClaimLine, Coverage, Patient, Payer
 from apps.reconciliation import mock_era
 from apps.reconciliation.models import DenialHandoff, LedgerEntry, Remittance
-from apps.reconciliation.services import flag_variance, post_payment, run_reconciliation
+from apps.reconciliation.services import (
+    flag_variance,
+    post_payment,
+    resolve_variance,
+    run_reconciliation,
+)
 from apps.rules.models import Rule
 
 
@@ -107,17 +112,47 @@ class ReconciliationAgentTests(TestCase):
         )
         result = run_reconciliation(claim=self.claim, payload=payload)
         rem = Remittance.objects.get(pk=result["remittance_id"])
-        review, handoff = flag_variance(
+        review, handoff, _, denial_info = flag_variance(
             rem,
             variance_reason="genuine_underpayment",
             reasoning="Fee schedule says full rate due",
             reviewer=self.user,
         )
         self.assertIsNotNone(handoff)
-        self.assertEqual(handoff.status, DenialHandoff.Status.PENDING)
+        self.assertEqual(handoff.status, DenialHandoff.Status.CONSUMED)
+        self.assertIsNotNone(denial_info)
+        self.assertIn("claimId", denial_info)
         self.claim.refresh_from_db()
         self.assertEqual(self.claim.status, Claim.Status.UNDERPAID)
         self.assertIn("lines", handoff.payload)
+
+    def test_post_payment_from_approved_claim(self):
+        """Seed often leaves claims approved; settle must walk FSM to reconciled."""
+        self.claim.status = Claim.Status.APPROVED
+        self.claim.save(update_fields=["status"])
+        ClaimLine.objects.filter(claim=self.claim).update(
+            cpt_code="97110", billed_amount=Decimal("450.00")
+        )
+        payload = mock_era.era_contractual_short(
+            claim_number=self.claim.claim_number, payer_code="DAMAN"
+        )
+        payload["remittance_number"] = "ERA-APPROVED-SETTLE-1"
+        result = run_reconciliation(claim=self.claim, payload=payload)
+        rem = Remittance.objects.get(pk=result["remittance_id"])
+        flag_variance(
+            rem,
+            variance_reason="contractual_write_off",
+            reasoning="Accept CO-45",
+            reviewer=self.user,
+        )
+        resolve_variance(
+            rem,
+            outcome="recovered",
+            reviewer=self.user,
+            resolved_amount=rem.variance_amount,
+        )
+        self.claim.refresh_from_db()
+        self.assertEqual(self.claim.status, Claim.Status.RECONCILED)
 
     @override_settings(GROQ_API_KEY="test-key", GROQ_MODEL="llama-3.3-70b-versatile")
     @patch("apps.reconciliation.services.groq_complete")

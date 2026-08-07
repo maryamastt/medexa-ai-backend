@@ -13,6 +13,7 @@ class Remittance(TimeStampedModel):
         UNMATCHED = "unmatched", "Unmatched"
         MATCHED = "matched", "Matched"
         SHORT_PAID = "short_paid", "Short Paid"
+        UNDERPAID = "underpaid", "Underpaid"
         OVERPAID = "overpaid", "Overpaid"
 
     organization = models.ForeignKey(
@@ -38,6 +39,11 @@ class Remittance(TimeStampedModel):
     variance_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     currency = models.CharField(max_length=8, default="AED")
     paid_at = models.DateField(null=True, blank=True)
+    posted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When payment or write-off was posted to the ledger.",
+    )
     notes = models.TextField(blank=True)
     agent_run = models.ForeignKey(
         AgentRun,
@@ -147,12 +153,17 @@ class LedgerEntry(TimeStampedModel):
 
 
 class ReconciliationReview(TimeStampedModel):
-    """Human variance decision on a remittance / claim."""
+    """Human variance decision on a remittance / claim (FE VarianceCase)."""
 
     class VarianceReason(models.TextChoices):
         CONTRACTUAL_WRITE_OFF = "contractual_write_off", "Contractual Write-Off"
         GENUINE_UNDERPAYMENT = "genuine_underpayment", "Genuine Underpayment"
         PAYER_ERROR = "payer_error", "Payer Error"
+
+    class CaseStatus(models.TextChoices):
+        INVESTIGATING = "investigating", "Investigating"
+        RECOVERED = "recovered", "Recovered"
+        WRITTEN_OFF = "written_off", "Written off"
 
     claim = models.ForeignKey(
         Claim, on_delete=models.CASCADE, related_name="reconciliation_reviews"
@@ -177,6 +188,17 @@ class ReconciliationReview(TimeStampedModel):
     variance_reason = models.CharField(max_length=32, choices=VarianceReason.choices)
     reasoning = models.TextField(blank=True, default="")
     agreed_with_agent = models.BooleanField(default=True)
+    owner_name = models.CharField(max_length=255, blank=True, default="")
+    due_date = models.DateField(null=True, blank=True)
+    case_status = models.CharField(
+        max_length=32,
+        choices=CaseStatus.choices,
+        default=CaseStatus.INVESTIGATING,
+    )
+    resolved_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "reconciliation_reviews"

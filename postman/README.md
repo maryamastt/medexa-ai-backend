@@ -46,7 +46,7 @@ POST /api/patient/{patientId}/encounter/{id}/attest/
 POST /api/patient/{patientId}/encounter/{id}/generate-claim/
 =======
 ```powershell
-cd c:\medexa-main\medexa-main
+cd c:\medexa-main\backend
 py -3.12 manage.py seed_ijaza_mock
 py -3.12 manage.py runserver
 >>>>>>> Stashed changes

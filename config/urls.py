@@ -15,8 +15,6 @@ urlpatterns = [
     ),
     path("admin/", admin.site.urls),
     path("api/", include("config.api_urls")),
-    # Deterministic Eligibility Agent mock API (/health/ and /api/v1/eligibility/).
-    path("", include("eligibility.urls")),
     # OpenAPI / Swagger
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path(
