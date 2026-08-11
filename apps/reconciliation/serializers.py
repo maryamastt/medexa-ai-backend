@@ -1,7 +1,13 @@
 from rest_framework import serializers
 
-from apps.common.enums import ReconStatus
-from apps.reconciliation.models import RemitLine, Remittance, Reconciliation, Variance
+from apps.common.enums import ReconExceptionResolution, ReconStatus
+from apps.reconciliation.models import (
+    ReconException,
+    RemitLine,
+    Remittance,
+    Reconciliation,
+    Variance,
+)
 
 
 class RemitLineSerializer(serializers.ModelSerializer):
@@ -26,6 +32,8 @@ class RemitLineSerializer(serializers.ModelSerializer):
             "billed_amount",
             "paid_amount",
             "denial_code",
+            "adjustment_reason",
+            "service_line",
             "status",
             "line_status",
             "created_at",
@@ -52,6 +60,8 @@ class RemittanceSerializer(serializers.ModelSerializer):
             "paid_at",
             "xml_s3_key",
             "received_at",
+            "parse_status",
+            "parse_error",
             "lines",
             "created_at",
         )
@@ -65,10 +75,13 @@ class ReconciliationSerializer(serializers.ModelSerializer):
             "case",
             "claim_id",
             "payer",
+            "remittance",
+            "agent_decision",
             "billed_aed",
             "paid_aed",
             "variance_aed",
             "status",
+            "investigation_status",
             "posted_at",
             "created_at",
         )
@@ -81,20 +94,59 @@ class VarianceSerializer(serializers.ModelSerializer):
             "id",
             "reconciliation",
             "remit_line",
+            "service_line",
             "amount_aed",
             "denial_code",
             "reason",
+            "reason_code",
+            "status",
+            "owner",
+            "due_at",
+            "resolved_aed",
+            "resolved_at",
             "routed_to_appeal",
             "appeal_id",
             "created_at",
         )
 
 
+class ReconExceptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ReconException
+        fields = (
+            "id",
+            "reconciliation",
+            "kind",
+            "service_line",
+            "remit_line",
+            "status",
+            "resolution_kind",
+            "resolution_notes",
+            "resolved_by",
+            "resolved_at",
+            "created_at",
+            "updated_at",
+        )
+
+
 class FlagVarianceSerializer(serializers.Serializer):
-    variance_reason = serializers.CharField()
+    # `variance_reason` kept for the existing FE contract (free-text
+    # rationale); `reason_code` is the new WP-84/85 routing enum — computed
+    # from the line's denial code when the caller doesn't supply one.
+    variance_reason = serializers.CharField(required=False, allow_blank=True, default="")
+    reason_code = serializers.ChoiceField(
+        choices=("ContractualWriteOff", "GenuineUnderpayment", "PayerError"),
+        required=False,
+        allow_null=True,
+    )
     reasoning = serializers.CharField(required=False, allow_blank=True, default="")
     owner_name = serializers.CharField(required=False, allow_blank=True, default="")
     due_date = serializers.DateField(required=False, allow_null=True)
+
+
+class ResolveExceptionSerializer(serializers.Serializer):
+    resolution_kind = serializers.ChoiceField(choices=ReconExceptionResolution.choices)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class ResolveVarianceSerializer(serializers.Serializer):

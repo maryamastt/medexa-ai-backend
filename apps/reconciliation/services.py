@@ -1,30 +1,83 @@
 """
-Reconciliation agent against LLD §3.3.8 tables:
-remittance → remit_line → reconciliation → variance (± appeal route).
+Reconciliation agent — LLD §3.3.8 tables (remittance -> remit_line ->
+reconciliation -> variance) implementing SOW Group I / WP-79...86:
+
+  WP-79 ingest_era        parse ERA into remittance + remit_line, quarantine bad rows
+  WP-80 match_lines       correlate remit_line.activity_id -> service_line
+  WP-81 classify_lines    Matched | Underpaid | Short-paid | Unmatched per line
+  WP-82 rollup            claim-level billed/paid/variance + worklist gate
+  WP-83 post_payment      finalize a Matched (or accepted) reconciliation
+  WP-84 flag_variance     one open aggregate VarianceCase per reconciliation
+  WP-85 route_to_appeal   denial-coded/genuine shortfalls -> denial_case + appeal
+  WP-86 exceptions        open_exceptions / resolve_exception worklist, finalize gate
+
+Deterministic throughout — no LLM/Bedrock call in this agent (SOW §3.11: every
+WP-79...86 "Means & Area" says rule-driven/deterministic matching, unlike
+Groups F/G/J). agent_decision.explanation is a templated string, never a
+model completion.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
 
-from apps.agents.models import AgentDecision
+from apps.agents.models import AgentDecision, Divergence, GraduationCell, ShadowComparison
 from apps.audit.services import log_event
 from apps.claim_submission.models import ClaimSubmission
-from apps.claims.models import Case, Claim, Payer, ServiceLine
+from apps.claims.models import Case, ServiceLine
+from apps.claims.services.status import claim_status_service
 from apps.common.enums import (
     AgentKind,
+    AgentMode,
+    AppealAuthor,
     AppealStatus,
+    CaseStatusField,
     DenialCategory,
+    DenialFamily,
+    InvestigationStatus,
+    ParseStatus,
     PaymentStatus,
-    RemitLineStatus,
+    ReconExceptionKind,
+    ReconExceptionResolution,
+    ReconExceptionStatus,
     ReconStatus,
+    RemitLineStatus,
+    SubmissionStatus,
+    VarianceReasonCode,
+    VarianceStatus,
 )
 from apps.denials.models import Appeal, DenialCase
-from apps.reconciliation.models import RemitLine, Remittance, Reconciliation, Variance
+from apps.reconciliation import scoring
+from apps.reconciliation.models import (
+    ReconException,
+    Reconciliation,
+    RemitLine,
+    Remittance,
+    Variance,
+)
+
+# Two decimal places of AED rounding noise is not a real variance.
+MATCH_TOLERANCE_AED = Decimal("0.00")
+
+_REASON_CODE_FOR_FAMILY = {
+    "contractual_write_off": VarianceReasonCode.CONTRACTUAL_WRITE_OFF,
+    "denied": VarianceReasonCode.GENUINE_UNDERPAYMENT,
+    "genuine_underpayment": VarianceReasonCode.GENUINE_UNDERPAYMENT,
+    "payer_error": VarianceReasonCode.PAYER_ERROR,
+}
+
+# recon_status ordering, worst-first — a claim's rollup status is the worst
+# status among its lines.
+_STATUS_SEVERITY = [
+    RemitLineStatus.UNMATCHED,
+    RemitLineStatus.SHORT_PAID,
+    RemitLineStatus.UNDERPAID,
+    RemitLineStatus.MATCHED,
+]
 
 
 def _dec(value) -> Decimal:
@@ -33,32 +86,42 @@ def _dec(value) -> Decimal:
     return Decimal(str(value))
 
 
-def _line_status(net: Decimal, paid: Decimal) -> str:
-    if paid == net:
-        return RemitLineStatus.MATCHED
-    if paid == 0 and net > 0:
-        return RemitLineStatus.SHORT_PAID
-    if 0 < paid < net:
-        return RemitLineStatus.UNDERPAID
-    return RemitLineStatus.UNMATCHED
-
-
 def _worst_status(statuses: list[str]) -> str:
-    order = [
-        RemitLineStatus.UNMATCHED,
-        RemitLineStatus.SHORT_PAID,
-        RemitLineStatus.UNDERPAID,
-        RemitLineStatus.MATCHED,
-    ]
-    for s in order:
+    for s in _STATUS_SEVERITY:
         if s in statuses:
             return s
     return ReconStatus.UNMATCHED
 
 
+def _reason_code_for(*, denial_code: str, adjustment_reason: str) -> str:
+    family = scoring.family_for_line(denial_code=denial_code or "", adjustment_reason=adjustment_reason or "")
+    return _REASON_CODE_FOR_FAMILY.get(family, VarianceReasonCode.PAYER_ERROR)
+
+
+def _actor_label(actor) -> str:
+    if actor is None:
+        return "system"
+    return getattr(actor, "email", None) or str(getattr(actor, "pk", actor))
+
+
+# ---------------------------------------------------------------------------
+# WP-79 — Ingest
+# ---------------------------------------------------------------------------
+
+
 @transaction.atomic
 def ingest_remittance(payload: dict[str, Any], *, tenant=None, organization=None) -> Remittance:
-    """Create Remittance + RemitLines from ERA JSON; upsert Reconciliation rollup."""
+    """Parse a Remittance.Advice payload into `remittance` + `remit_line` rows.
+
+    Precondition (SOW WP-79): the settled claim must already be
+    `submission_status = Acknowledged`; a claim ID that resolves but isn't
+    Acknowledged still ingests (so the advice isn't lost) but every line is
+    left Unmatched by match_lines() rather than force-linked.
+    Malformed *lines* are skipped and recorded on `remittance.parse_error`
+    (parse_status -> Quarantined) instead of failing the whole batch; a
+    payload with no resolvable claim reference at all can't be persisted
+    (no valid claim_submission_id to hang the row on) and raises ValueError.
+    """
     tenant = tenant or organization
     if tenant is None:
         raise ValueError("tenant required")
@@ -84,9 +147,27 @@ def ingest_remittance(payload: dict[str, Any], *, tenant=None, organization=None
 
     settlement = payload.get("date_settlement") or payload.get("paid_at")
     if isinstance(settlement, str) and settlement:
+        from datetime import date
+
         settlement = date.fromisoformat(settlement[:10])
     if settlement is None:
         settlement = timezone.now().date()
+
+    line_rows = payload.get("lines") or []
+    parse_errors: list[str] = []
+    clean_rows = []
+    for i, row in enumerate(line_rows, start=1):
+        try:
+            net = _dec(row.get("net_aed") if row.get("net_aed") is not None else row.get("billed_amount"))
+            paid = _dec(row.get("payment_amount_aed") if row.get("payment_amount_aed") is not None else row.get("paid_amount"))
+        except Exception as exc:  # noqa: BLE001 - malformed row, don't corrupt the batch
+            parse_errors.append(f"line {i}: unparseable amount ({exc})")
+            continue
+        activity_id = str(row.get("activity_id") or row.get("line_number") or "").strip()
+        if not activity_id:
+            parse_errors.append(f"line {i}: missing activity_id")
+            continue
+        clean_rows.append((activity_id, row, net, paid))
 
     remittance, _ = Remittance.objects.update_or_create(
         tenant=tenant,
@@ -97,57 +178,68 @@ def ingest_remittance(payload: dict[str, Any], *, tenant=None, organization=None
             "date_settlement": settlement,
             "xml_s3_key": payload.get("xml_s3_key") or f"era/{payment_reference}.xml",
             "received_at": timezone.now(),
+            "parse_status": ParseStatus.QUARANTINED if parse_errors else ParseStatus.PARSED,
+            "parse_error": "; ".join(parse_errors) or None,
         },
     )
     remittance.lines.all().delete()
 
-    billed_total = Decimal("0")
-    paid_total = Decimal("0")
-    statuses: list[str] = []
-    for i, row in enumerate(payload.get("lines") or [], start=1):
-        net = _dec(row.get("net_aed") or row.get("billed_amount"))
-        paid = _dec(row.get("payment_amount_aed") or row.get("paid_amount"))
-        st = _line_status(net, paid)
-        statuses.append(st)
-        billed_total += net
-        paid_total += paid
+    for activity_id, row, net, paid in clean_rows:
         RemitLine.objects.create(
             tenant=tenant,
             remittance=remittance,
-            activity_id=str(row.get("activity_id") or row.get("line_number") or i),
+            activity_id=activity_id,
             code=(row.get("code") or row.get("cpt_code") or "").strip() or "UNKNOWN",
             net_aed=net,
             payment_amount_aed=paid,
-            denial_code=(row.get("denial_code") or None) or None,
-            status=st,
+            denial_code_id=row.get("denial_code") or None,
+            adjustment_reason=row.get("adjustment_reason") or None,
+            status=RemitLineStatus.UNMATCHED,  # set for real by match_lines/classify_lines
         )
 
-    payer = submission.payer
-    claim_id = submission.claim_id
     if case is None:
         case = submission.case
 
     recon, _ = Reconciliation.objects.update_or_create(
         tenant=tenant,
-        claim_id=claim_id,
+        claim_id=submission.claim_id,
         defaults={
             "case": case,
-            "payer": payer,
-            "billed_aed": billed_total,
-            "paid_aed": paid_total,
-            "variance_aed": billed_total - paid_total,
-            "status": _worst_status(statuses),
+            "payer": submission.payer,
+            "remittance": remittance,
         },
     )
-    # Attach for callers that expect remittance.reconciliation
-    remittance._reconciliation = recon  # type: ignore[attr-defined]
+
+    if parse_errors:
+        try:
+            log_event(
+                tenant=tenant,
+                case=case,
+                actor="agent:reconciliation",
+                action="Recon Exception Opened",
+                detail=f"{payment_reference}: {len(parse_errors)} unparseable line(s) quarantined",
+            )
+        except Exception:
+            pass
+        for msg in parse_errors:
+            ReconException.objects.create(
+                tenant=tenant,
+                reconciliation=recon,
+                kind=ReconExceptionKind.PARSE_FAILURE,
+                status=ReconExceptionStatus.OPEN,
+                resolution_notes=msg,
+            )
+        recon.investigation_status = InvestigationStatus.OPEN
+        recon.save(update_fields=["investigation_status", "updated_at"])
+
     return remittance
 
 
-def _reconciliation_for(remittance: Remittance) -> Reconciliation:
-    recon = getattr(remittance, "_reconciliation", None)
-    if recon is not None:
-        return recon
+def _reconciliation_for(remittance: Remittance) -> Reconciliation | None:
+    # Always re-fetched (never cached on `remittance`): callers routinely hold
+    # the same Python object across ingest -> resolve_exception -> post_payment,
+    # and a stale in-memory reconciliation would silently ignore investigation
+    # status / rollup changes made via a freshly-fetched instance elsewhere.
     return (
         Reconciliation.objects.filter(
             tenant_id=remittance.tenant_id,
@@ -158,32 +250,294 @@ def _reconciliation_for(remittance: Remittance) -> Reconciliation:
     )
 
 
+# ---------------------------------------------------------------------------
+# WP-80 — Match
+# ---------------------------------------------------------------------------
+
+
+def match_lines(remittance: Remittance) -> list[RemitLine]:
+    """Correlate each remit_line to its submitted activity by activity_id.
+
+    Gated on the claim already being Acknowledged (WP-79 precondition) — a
+    remittance for a not-yet-acknowledged claim ingests but every line stays
+    unmatched rather than being force-linked to activities that haven't
+    actually been billed yet.
+    """
+    case = remittance.claim_submission.case
+    lines = list(remittance.lines.select_related("service_line"))
+    if case.submission_status != SubmissionStatus.ACKNOWLEDGED:
+        for ln in lines:
+            if ln.service_line_id is not None:
+                ln.service_line = None
+                ln.save(update_fields=["service_line"])
+        return lines
+
+    service_lines_by_activity = {
+        sl.activity_id: sl for sl in ServiceLine.objects.filter(case=case)
+    }
+    for ln in lines:
+        matched = service_lines_by_activity.get(ln.activity_id)
+        if ln.service_line_id != (matched.id if matched else None):
+            ln.service_line = matched
+            ln.save(update_fields=["service_line"])
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# WP-81 — Classify
+# ---------------------------------------------------------------------------
+
+
+def classify_lines(remittance: Remittance) -> list[RemitLine]:
+    """Matched | Underpaid | Short-paid | Unmatched per line.
+
+    Authoritative rule (LLD Group I WP-81): a shortfall carrying a denial
+    code / adjustment reason is Underpaid; a shortfall with no stated reason
+    is Short-paid. No submitted activity to compare against => Unmatched.
+    """
+    lines = list(remittance.lines.all())
+    for ln in lines:
+        if ln.service_line_id is None:
+            status = RemitLineStatus.UNMATCHED
+        else:
+            variance = ln.net_aed - ln.payment_amount_aed
+            has_reason = bool(ln.denial_code_id or ln.adjustment_reason)
+            if variance <= MATCH_TOLERANCE_AED:
+                status = RemitLineStatus.MATCHED
+            elif has_reason:
+                status = RemitLineStatus.UNDERPAID
+            else:
+                status = RemitLineStatus.SHORT_PAID
+        if ln.status != status:
+            ln.status = status
+            ln.save(update_fields=["status"])
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# WP-82 — Roll-up
+# ---------------------------------------------------------------------------
+
+
 @transaction.atomic
-def run_reconciliation(remittance: Remittance, *, actor=None, mode=None) -> dict:
-    """Deterministic roll-up + agent_decision row. Optional Groq path omitted (schema cutover)."""
+def rollup(remittance: Remittance) -> Reconciliation:
+    """Claim-level billed/paid/variance totals + WP-86 investigation gate."""
     recon = _reconciliation_for(remittance)
     if recon is None:
         raise ValueError("No reconciliation for remittance")
 
     lines = list(remittance.lines.all())
     statuses = [ln.status for ln in lines]
-    recon.status = _worst_status(statuses)
     recon.billed_aed = sum((ln.net_aed for ln in lines), Decimal("0"))
     recon.paid_aed = sum((ln.payment_amount_aed for ln in lines), Decimal("0"))
     recon.variance_aed = recon.billed_aed - recon.paid_aed
-    recon.save(update_fields=["status", "billed_aed", "paid_aed", "variance_aed", "updated_at"])
+    recon.status = _worst_status(statuses)
+    recon.remittance = remittance
+    recon.save(update_fields=["billed_aed", "paid_aed", "variance_aed", "status", "remittance", "updated_at"])
+
+    open_exceptions(recon)
+    return recon
+
+
+# ---------------------------------------------------------------------------
+# WP-86 — Unmatched-line investigation worklist
+# ---------------------------------------------------------------------------
+
+
+def open_exceptions(reconciliation: Reconciliation) -> list[ReconException]:
+    """Ensure every Unmatched/missing line has an Open recon_exception.
+
+    Two shapes of "unmatched" per the DoD ("no reconciliation is finalized
+    while Unmatched lines remain"):
+      - ExtraRemitLine: an ERA line that didn't correlate to any activity.
+      - MissingRemitLine: a submitted activity the ERA never mentioned at all
+        (no remit_line row exists for it, so it can't carry a status).
+    Idempotent — re-running rollup() never duplicates an already-open row.
+    """
+    remittance = reconciliation.remittance
+    if remittance is None:
+        return []
+
+    # Existence is checked across ALL statuses, not just Open: once a line has
+    # ever been triaged (even resolved as "documented data discrepancy" —
+    # i.e. not actually fixed), re-running rollup() must not resurrect it.
+    opened: list[ReconException] = []
+    extra_lines = remittance.lines.filter(service_line__isnull=True)
+    for ln in extra_lines:
+        already = ReconException.objects.filter(
+            reconciliation=reconciliation, kind=ReconExceptionKind.EXTRA_REMIT_LINE, remit_line=ln
+        ).exists()
+        if not already:
+            opened.append(
+                ReconException.objects.create(
+                    tenant=reconciliation.tenant,
+                    reconciliation=reconciliation,
+                    kind=ReconExceptionKind.EXTRA_REMIT_LINE,
+                    remit_line=ln,
+                )
+            )
+
+    case = reconciliation.case
+    if case is not None and case.submission_status == SubmissionStatus.ACKNOWLEDGED:
+        matched_ids = set(
+            remittance.lines.exclude(service_line__isnull=True).values_list("service_line_id", flat=True)
+        )
+        for sl in ServiceLine.objects.filter(case=case).exclude(id__in=matched_ids):
+            already = ReconException.objects.filter(
+                reconciliation=reconciliation, kind=ReconExceptionKind.MISSING_REMIT_LINE, service_line=sl
+            ).exists()
+            if not already:
+                opened.append(
+                    ReconException.objects.create(
+                        tenant=reconciliation.tenant,
+                        reconciliation=reconciliation,
+                        kind=ReconExceptionKind.MISSING_REMIT_LINE,
+                        service_line=sl,
+                    )
+                )
+
+    has_open = ReconException.objects.filter(reconciliation=reconciliation, status=ReconExceptionStatus.OPEN).exists()
+    if has_open and reconciliation.investigation_status != InvestigationStatus.OPEN:
+        reconciliation.investigation_status = InvestigationStatus.OPEN
+        reconciliation.save(update_fields=["investigation_status", "updated_at"])
+    if opened:
+        try:
+            log_event(
+                tenant=reconciliation.tenant,
+                case=reconciliation.case,
+                actor="agent:reconciliation",
+                action="Recon Exception Opened",
+                detail=f"{len(opened)} exception(s) opened for {reconciliation.claim_id}",
+            )
+        except Exception:
+            pass
+    return opened
+
+
+@transaction.atomic
+def resolve_exception(
+    exception: ReconException,
+    *,
+    resolution_kind: str,
+    notes: str = "",
+    resolved_by=None,
+) -> ReconException:
+    """Close one WP-86 worklist item: Correlated | UnpaidActivity | DataDiscrepancy."""
+    if resolution_kind not in ReconExceptionResolution.values:
+        raise ValueError(f"Invalid resolution_kind={resolution_kind!r}")
+    if exception.status != ReconExceptionStatus.OPEN:
+        return exception
+
+    exception.status = ReconExceptionStatus.RESOLVED
+    exception.resolution_kind = resolution_kind
+    exception.resolution_notes = notes or exception.resolution_notes
+    exception.resolved_by = resolved_by
+    exception.resolved_at = timezone.now()
+    exception.save(
+        update_fields=[
+            "status",
+            "resolution_kind",
+            "resolution_notes",
+            "resolved_by",
+            "resolved_at",
+            "updated_at",
+        ]
+    )
+
+    recon = exception.reconciliation
+    still_open = ReconException.objects.filter(reconciliation=recon, status=ReconExceptionStatus.OPEN).exists()
+    if not still_open and recon.investigation_status == InvestigationStatus.OPEN:
+        recon.investigation_status = InvestigationStatus.RESOLVED
+        recon.save(update_fields=["investigation_status", "updated_at"])
+
+    # Correlated resolutions imply the underlying match/data was actually
+    # fixed out-of-band — recompute the rollup so status/totals reflect it.
+    # (No-op re-check for UnpaidActivity/DataDiscrepancy since nothing changed.)
+    if recon.remittance_id is not None:
+        rollup(recon.remittance)
+        recon.refresh_from_db()
+
+    try:
+        log_event(
+            tenant=exception.tenant,
+            case=recon.case,
+            actor=_actor_label(resolved_by),
+            action="Recon Exception Resolved",
+            detail=f"{exception.kind} -> {resolution_kind}: {notes}",
+        )
+    except Exception:
+        pass
+    return exception
+
+
+# ---------------------------------------------------------------------------
+# Human-collaboration mode (graduation_cell) + shadow-comparison logging
+# ---------------------------------------------------------------------------
+
+
+def _graduation_mode(tenant, payer) -> str:
+    if payer is None:
+        return AgentMode.SHADOW
+    cell = GraduationCell.objects.filter(
+        tenant=tenant, agent_id=AgentKind.RECONCILIATION, payer=payer.payer_code
+    ).first()
+    return cell.mode if cell else AgentMode.SHADOW
+
+
+def _record_comparison(recon: Reconciliation, *, human_decision: str) -> None:
+    """Log agent-vs-human agreement/divergence for every human-triggered action.
+
+    Runs regardless of graduation mode (Shadow/Assist/Autonomous) — mode only
+    gates whether the agent's *own* action executes automatically; comparing
+    what actually happened against what the agent proposed is unconditional.
+    """
+    decision_row = (
+        AgentDecision.objects.filter(tenant=recon.tenant, case=recon.case, agent=AgentKind.RECONCILIATION)
+        .order_by("-created_at")
+        .first()
+    )
+    if decision_row is None:
+        return
+    is_divergence = str(human_decision) != str(decision_row.decision)
+    comparison = ShadowComparison.objects.create(
+        tenant=recon.tenant,
+        case=recon.case,
+        human_decision=str(human_decision),
+        agent_decision=decision_row.decision,
+        is_divergence=is_divergence,
+        detected_at=timezone.now(),
+    )
+    if is_divergence:
+        Divergence.objects.create(
+            tenant=recon.tenant,
+            case=recon.case,
+            shadow_comparison=comparison,
+            agent=AgentKind.RECONCILIATION,
+            payer=recon.payer.payer_code if recon.payer_id else "",
+            detected_at=timezone.now(),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Orchestration + WP-83/84/85 actions
+# ---------------------------------------------------------------------------
+
+
+@transaction.atomic
+def run_reconciliation(remittance: Remittance, *, actor=None, mode=None) -> dict:
+    """WP-80..82 pipeline + agent_decision, then Autonomous-mode auto-action."""
+    match_lines(remittance)
+    classify_lines(remittance)
+    recon = rollup(remittance)
 
     if recon.status == ReconStatus.MATCHED:
-        decision = "Matched"
-        action = "Post payment"
+        decision, action = "Matched", "Post payment"
     elif recon.status in (ReconStatus.UNDERPAID, ReconStatus.SHORT_PAID):
-        decision = recon.status
-        action = "Flag variance / route to denials"
+        decision, action = recon.status, "Flag variance / route to denials"
     else:
-        decision = "Unmatched"
-        action = "Investigate unmatched lines"
+        decision, action = "Unmatched", "Investigate unmatched lines"
 
-    AgentDecision.objects.create(
+    agent_decision = AgentDecision.objects.create(
         tenant=remittance.tenant,
         case=recon.case,
         agent=AgentKind.RECONCILIATION,
@@ -193,17 +547,29 @@ def run_reconciliation(remittance: Remittance, *, actor=None, mode=None) -> dict
         readiness_score=None,
         inputs_ref={"remittance_id": str(remittance.id), "payment_reference": remittance.payment_reference},
     )
+    recon.agent_decision = agent_decision
+    recon.save(update_fields=["agent_decision", "updated_at"])
 
     try:
         log_event(
             tenant=remittance.tenant,
             case=recon.case,
-            actor=getattr(actor, "email", None) or "agent:reconciliation",
+            actor=_actor_label(actor) if actor else "agent:reconciliation",
             action="Agent Decision",
             detail=f"Recon {recon.claim_id}: {decision}",
         )
     except Exception:
         pass
+
+    graduation_mode = mode or _graduation_mode(remittance.tenant, recon.payer)
+    if graduation_mode == AgentMode.AUTONOMOUS and recon.investigation_status != InvestigationStatus.OPEN:
+        if recon.status == ReconStatus.MATCHED:
+            post_payment(remittance, reviewer=None, note="Autonomous auto-post")
+        elif recon.status in (ReconStatus.UNDERPAID, ReconStatus.SHORT_PAID):
+            try:
+                flag_variance(remittance, reviewer=None)
+            except ValueError:
+                pass  # duplicate open variance — nothing new to do
 
     return {
         "remittance_id": remittance.id,
@@ -214,26 +580,47 @@ def run_reconciliation(remittance: Remittance, *, actor=None, mode=None) -> dict
         "billed_aed": str(recon.billed_aed),
         "paid_aed": str(recon.paid_aed),
         "variance_aed": str(recon.variance_aed),
+        "investigation_status": recon.investigation_status,
+        "mode": graduation_mode,
     }
 
 
 @transaction.atomic
 def post_payment(remittance: Remittance, *, reviewer=None, note: str = "") -> Reconciliation:
+    """WP-83: finalize. Blocked while WP-86 investigation is Open."""
     recon = _reconciliation_for(remittance)
     if recon is None:
         raise ValueError("No reconciliation for remittance")
     if recon.posted_at:
         return recon
+    if recon.investigation_status == InvestigationStatus.OPEN:
+        raise ValueError("Cannot post payment while unmatched lines are under investigation.")
+
     recon.posted_at = timezone.now()
-    if recon.status == ReconStatus.MATCHED:
-        recon.case.payment_status = PaymentStatus.PAID
-        recon.case.save(update_fields=["payment_status", "updated_at"])
     recon.save(update_fields=["posted_at", "updated_at"])
+
+    if recon.status == ReconStatus.MATCHED:
+        new_payment_status = PaymentStatus.PAID
+    elif recon.paid_aed > 0:
+        new_payment_status = PaymentStatus.PARTIALLY_PAID
+    else:
+        new_payment_status = PaymentStatus.DENIED
+    claim_status_service.transition(
+        recon.case,
+        to_status=new_payment_status,
+        actor=reviewer,
+        reason=note or f"Posted {recon.claim_id}",
+        field=CaseStatusField.PAYMENT_STATUS,
+    )
+
+    if reviewer is not None:
+        _record_comparison(recon, human_decision="Matched" if recon.status == ReconStatus.MATCHED else recon.status)
+
     try:
         log_event(
             tenant=remittance.tenant,
             case=recon.case,
-            actor=getattr(reviewer, "email", None) or "system",
+            actor=_actor_label(reviewer),
             action="Payment Posted",
             detail=note or f"Posted {recon.claim_id}",
         )
@@ -246,47 +633,118 @@ def post_payment(remittance: Remittance, *, reviewer=None, note: str = "") -> Re
 def flag_variance(
     remittance: Remittance,
     *,
-    variance_reason: str,
+    reviewer=None,
+    reason_code: str | None = None,
     reasoning: str = "",
+    owner=None,
     owner_name: str = "",
     due_date=None,
-    reviewer=None,
 ) -> Variance:
-    """Open variance rows and route shortfalls to denial_case + appeal."""
+    """WP-84: one open aggregate VarianceCase per reconciliation, then WP-85 routing.
+
+    amount_aed aggregates every Underpaid/Short-paid line on the claim (not
+    one row per line) per the Jira "VarianceCase" DoD. A duplicate flag while
+    one is already Investigating is rejected outright, matching "a duplicate
+    flag on an open case is rejected" literally (not silently deduplicated).
+    """
     recon = _reconciliation_for(remittance)
     if recon is None:
         raise ValueError("No reconciliation for remittance")
+    if recon.investigation_status == InvestigationStatus.OPEN:
+        raise ValueError("Cannot flag variance while unmatched lines are under investigation.")
+
+    if Variance.objects.filter(reconciliation=recon, status=VarianceStatus.INVESTIGATING).exists():
+        raise ValueError("An open variance case already exists for this reconciliation.")
 
     short_lines = [
-        ln
-        for ln in remittance.lines.all()
-        if ln.status in (RemitLineStatus.UNDERPAID, RemitLineStatus.SHORT_PAID)
+        ln for ln in remittance.lines.all() if ln.status in (RemitLineStatus.UNDERPAID, RemitLineStatus.SHORT_PAID)
     ]
     if not short_lines:
         raise ValueError("No shortfall lines to flag")
 
-    # One open variance per remittance rollup (idempotent).
-    existing = Variance.objects.filter(
-        reconciliation=recon, routed_to_appeal=True
-    ).first()
-    if existing is not None:
-        return existing
-
     first = short_lines[0]
     amount = sum((ln.net_aed - ln.payment_amount_aed for ln in short_lines), Decimal("0"))
-    denial_code = first.denial_code_id or "PRCE-002"
+    denial_code = first.denial_code_id or None
+    resolved_reason_code = reason_code or _reason_code_for(
+        denial_code=denial_code or "", adjustment_reason=first.adjustment_reason or ""
+    )
+
+    if owner is None and owner_name:
+        from apps.accounts.models import AppUser
+
+        owner = AppUser.objects.filter(tenant=remittance.tenant, email__iexact=owner_name).first()
 
     variance = Variance.objects.create(
         tenant=remittance.tenant,
         reconciliation=recon,
         remit_line=first,
+        service_line=first.service_line,
         amount_aed=amount,
         denial_code_id=denial_code,
-        reason=variance_reason or reasoning or "Underpayment",
-        routed_to_appeal=False,
+        reason=reasoning or resolved_reason_code,
+        reason_code=resolved_reason_code,
+        status=VarianceStatus.INVESTIGATING,
+        owner=owner,
+        due_at=due_date,
     )
 
-    # Route to denials (replaces DenialHandoff).
+    if resolved_reason_code != VarianceReasonCode.CONTRACTUAL_WRITE_OFF:
+        route_to_appeal(variance, reviewer=reviewer)
+
+    new_payment_status = PaymentStatus.PARTIALLY_PAID if recon.paid_aed > 0 else PaymentStatus.DENIED
+    claim_status_service.transition(
+        recon.case,
+        to_status=new_payment_status,
+        actor=reviewer,
+        reason=f"Variance flagged: {resolved_reason_code}",
+        field=CaseStatusField.PAYMENT_STATUS,
+    )
+
+    if reviewer is not None:
+        _record_comparison(recon, human_decision=recon.status)
+
+    try:
+        log_event(
+            tenant=remittance.tenant,
+            case=recon.case,
+            actor=_actor_label(reviewer),
+            action="Variance Flagged",
+            detail=f"{resolved_reason_code}: {amount}",
+        )
+    except Exception:
+        pass
+    return variance
+
+
+@transaction.atomic
+def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
+    """WP-85: denial-coded/genuine/payer-error shortfalls -> denial_case + appeal.
+
+    Contractual write-offs never route (SOW WP-85 excludes them); genuine
+    payer-error variances route here too — `recovery_case`/WP-96 is a
+    separate Group J deliverable, out of scope for this agent.
+    """
+    if variance.routed_to_appeal:
+        return variance
+    if variance.reason_code == VarianceReasonCode.CONTRACTUAL_WRITE_OFF:
+        return variance
+
+    recon = variance.reconciliation
+    denial_code = variance.denial_code_id
+    if not denial_code:
+        # Short-paid lines carry no ERA denial code at all; denial_case.denial_code
+        # is NOT NULL, so self-register a generic placeholder rather than assume
+        # a specific dictionary code is seeded (dictionary seeding is deferred).
+        from apps.claims.models import DenialCode
+
+        denial_code = "UNSPECIFIED"
+        DenialCode.objects.get_or_create(
+            code=denial_code,
+            defaults={
+                "description": "No ERA denial code present — generic shortfall route",
+                "family": DenialFamily.WRNG,
+            },
+        )
     category = DenialCategory.CODING
     code_u = (denial_code or "").upper()
     if code_u.startswith("AUTH"):
@@ -297,22 +755,22 @@ def flag_variance(
         category = DenialCategory.BENEFIT_LIMIT
 
     denial = DenialCase.objects.create(
-        tenant=remittance.tenant,
+        tenant=variance.tenant,
         case=recon.case,
         claim_id=recon.claim_id,
         payer=recon.payer,
         denial_code_id=denial_code,
         category=category,
-        amount_aed=amount,
+        amount_aed=variance.amount_aed,
         deadline_at=timezone.now() + timedelta(days=14),
         winnability=Decimal("55.00"),
         status=AppealStatus.PENDING,
     )
     appeal = Appeal.objects.create(
-        tenant=remittance.tenant,
+        tenant=variance.tenant,
         denial_case=denial,
         status=AppealStatus.DRAFT,
-        drafted_by="agent",
+        drafted_by=AppealAuthor.AGENT,
         evidence=[],
         urgency_score=Decimal("70.00"),
         value_score=Decimal("50.00"),
@@ -320,22 +778,8 @@ def flag_variance(
         priority_score=Decimal("60.00"),
     )
     variance.routed_to_appeal = True
-    variance.appeal_id = appeal.id
-    variance.save(update_fields=["routed_to_appeal", "appeal_id", "updated_at"])
-
-    recon.case.payment_status = PaymentStatus.PARTIALLY_PAID
-    recon.case.save(update_fields=["payment_status", "updated_at"])
-
-    try:
-        log_event(
-            tenant=remittance.tenant,
-            case=recon.case,
-            actor=getattr(reviewer, "email", None) or "system",
-            action="Variance Flagged",
-            detail=f"{variance_reason}: {amount}",
-        )
-    except Exception:
-        pass
+    variance.appeal = appeal
+    variance.save(update_fields=["routed_to_appeal", "appeal", "updated_at"])
     return variance
 
 
@@ -347,40 +791,50 @@ def resolve_variance(
     reviewer=None,
     resolved_amount=None,
 ) -> Variance:
-    """Close variances on a remittance's reconciliation (recovered | written_off)."""
+    """Close the open VarianceCase on a remittance's reconciliation.
+
+    outcome='recovered' -> VarianceStatus.Recovered (appeal/payer paid up);
+    outcome='written_off' -> VarianceStatus.WrittenOff.
+    """
+    if outcome not in ("recovered", "written_off"):
+        raise ValueError(f"Invalid outcome={outcome!r}")
     recon = _reconciliation_for(remittance)
     if recon is None:
         raise ValueError("No reconciliation for remittance")
-    variance = (
-        Variance.objects.filter(reconciliation=recon).order_by("-created_at").first()
-    )
+    variance = Variance.objects.filter(reconciliation=recon, status=VarianceStatus.INVESTIGATING).order_by("-created_at").first()
     if variance is None:
-        raise ValueError("No variance to resolve")
+        raise ValueError("No open variance to resolve")
 
-    if outcome == "recovered":
-        variance.reason = (variance.reason or "") + " | recovered"
-        recon.case.payment_status = PaymentStatus.PAID
-    else:
-        variance.reason = (variance.reason or "") + " | written_off"
-        recon.case.payment_status = PaymentStatus.RECONCILED
-    variance.save(update_fields=["reason", "updated_at"])
-    recon.case.save(update_fields=["payment_status", "updated_at"])
+    variance.status = VarianceStatus.RECOVERED if outcome == "recovered" else VarianceStatus.WRITTEN_OFF
+    variance.resolved_aed = _dec(resolved_amount) if resolved_amount is not None else variance.amount_aed
+    variance.resolved_at = timezone.now()
+    variance.save(update_fields=["status", "resolved_aed", "resolved_at", "updated_at"])
+
+    new_payment_status = PaymentStatus.PAID if outcome == "recovered" else PaymentStatus.RECONCILED
+    claim_status_service.transition(
+        recon.case,
+        to_status=new_payment_status,
+        actor=reviewer,
+        reason=f"Variance resolved: {outcome}",
+        field=CaseStatusField.PAYMENT_STATUS,
+    )
     if not recon.posted_at:
         recon.posted_at = timezone.now()
         recon.save(update_fields=["posted_at", "updated_at"])
+
+    if reviewer is not None:
+        _record_comparison(recon, human_decision=variance.status)
 
     try:
         log_event(
             tenant=remittance.tenant,
             case=recon.case,
-            actor=getattr(reviewer, "email", None) or "system",
+            actor=_actor_label(reviewer),
             action="Variance Resolved",
             detail=outcome,
         )
     except Exception:
         pass
-    # Attach case_status-like attr for old callers.
-    variance.case_status = "recovered" if outcome == "recovered" else "written_off"  # type: ignore[attr-defined]
     return variance
 
 
@@ -393,29 +847,18 @@ def review_agent_decision(
     override_reason: str = "",
     **kwargs,
 ) -> dict:
-    """Accept/reject agent recon decision (HumanReview table removed — audit only)."""
+    """Accept/reject the agent's recon decision (HumanReview table removed — audit only)."""
     recon = _reconciliation_for(remittance)
+    if recon is not None:
+        _record_comparison(recon, human_decision=decision)
     try:
         log_event(
             tenant=remittance.tenant,
             case=recon.case if recon else None,
-            actor=getattr(reviewer, "email", None) or "system",
+            actor=_actor_label(reviewer),
             action="Approve" if decision in ("accept", "accepted") else "Override",
             detail=override_reason or decision,
         )
     except Exception:
         pass
     return {"status": decision, "remittance_id": remittance.id}
-
-
-# Stubs kept so older imports don't explode mid-cutover.
-def match_remittance(remittance: Remittance) -> Remittance:
-    return remittance
-
-
-def compare_lines(remittance: Remittance) -> list:
-    return list(remittance.lines.all())
-
-
-def infer_line_reasons(remittance: Remittance) -> list:
-    return list(remittance.lines.all())

@@ -233,6 +233,61 @@ class RemitLineStatus(models.TextChoices):
     UNMATCHED = "Unmatched", "Unmatched"
 
 
+class ParseStatus(models.TextChoices):
+    """remittance.parse_status — WP-79 ingest quality (reconciliation agent design)."""
+
+    PARSED = "Parsed", "Parsed"
+    QUARANTINED = "Quarantined", "Quarantined"
+    FAILED = "Failed", "Failed"
+
+
+class InvestigationStatus(models.TextChoices):
+    """reconciliation.investigation_status — WP-86 finalize gate."""
+
+    NONE = "None", "None"
+    OPEN = "Open", "Open"
+    RESOLVED = "Resolved", "Resolved"
+
+
+class VarianceStatus(models.TextChoices):
+    """variance.status — WP-84 disputed-variance lifecycle."""
+
+    INVESTIGATING = "Investigating", "Investigating"
+    RECOVERED = "Recovered", "Recovered"
+    WRITTEN_OFF = "WrittenOff", "WrittenOff"
+
+
+class VarianceReasonCode(models.TextChoices):
+    """variance.reason_code — WP-84/85 (contractual write-offs never appeal-route)."""
+
+    CONTRACTUAL_WRITE_OFF = "ContractualWriteOff", "ContractualWriteOff"
+    GENUINE_UNDERPAYMENT = "GenuineUnderpayment", "GenuineUnderpayment"
+    PAYER_ERROR = "PayerError", "PayerError"
+
+
+class ReconExceptionKind(models.TextChoices):
+    """recon_exception.kind — WP-86 unmatched-line investigation worklist."""
+
+    MISSING_REMIT_LINE = "MissingRemitLine", "MissingRemitLine"
+    EXTRA_REMIT_LINE = "ExtraRemitLine", "ExtraRemitLine"
+    AMBIGUOUS_MATCH = "AmbiguousMatch", "AmbiguousMatch"
+    PARSE_FAILURE = "ParseFailure", "ParseFailure"
+
+
+class ReconExceptionStatus(models.TextChoices):
+    OPEN = "Open", "Open"
+    RESOLVED = "Resolved", "Resolved"
+    DISCARDED = "Discarded", "Discarded"
+
+
+class ReconExceptionResolution(models.TextChoices):
+    """How a WP-86 exception was closed, per Jira DoD wording."""
+
+    CORRELATED = "Correlated", "Correlated"
+    UNPAID_ACTIVITY = "UnpaidActivity", "UnpaidActivity"
+    DATA_DISCREPANCY = "DataDiscrepancy", "DataDiscrepancy"
+
+
 class AppealStatus(models.TextChoices):
     DRAFT = "Draft", "Draft"
     SUBMITTED = "Submitted", "Submitted"
@@ -369,6 +424,8 @@ class AuditAction(models.TextChoices):
     PAYMENT_POSTED = "Payment Posted", "Payment Posted"
     VARIANCE_FLAGGED = "Variance Flagged", "Variance Flagged"
     VARIANCE_RESOLVED = "Variance Resolved", "Variance Resolved"
+    RECON_EXCEPTION_OPENED = "Recon Exception Opened", "Recon Exception Opened"
+    RECON_EXCEPTION_RESOLVED = "Recon Exception Resolved", "Recon Exception Resolved"
     RESUBMISSION = "Resubmission", "Resubmission"
     RULE_CREATED = "Rule Created", "Rule Created"
     RULE_UPDATED = "Rule Updated", "Rule Updated"

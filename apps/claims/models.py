@@ -541,6 +541,11 @@ class ServiceLine(TenantScopedModel):
     case = models.ForeignKey(
         Case, on_delete=models.CASCADE, related_name="service_lines"
     )
+    # Reconciliation-agent design addendum (not in finalDatabaseStruct.txt §3.3.3):
+    # the eClaim Activity.ID stamped at claim build so remit_line can correlate
+    # WP-79 ERA lines back to the submitted activity (WP-80). No XML/DHPO adapter
+    # exists yet, so it's assigned sequentially per case at creation (see save()).
+    activity_id = models.TextField(blank=True)
     code = models.ForeignKey(
         DictCpt,
         on_delete=models.PROTECT,
@@ -573,10 +578,23 @@ class ServiceLine(TenantScopedModel):
 
     class Meta:
         db_table = "service_line"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["case", "activity_id"],
+                name="uniq_service_line_case_activity_id",
+            ),
+        ]
         indexes = [
             models.Index(fields=["tenant", "case"]),
             models.Index(fields=["code"]),
         ]
+
+    def save(self, *args, **kwargs):
+        if not self.activity_id:
+            self.activity_id = str(
+                ServiceLine.objects.filter(case_id=self.case_id).count() + 1
+            )
+        super().save(*args, **kwargs)
 
 
 ClaimLine = ServiceLine

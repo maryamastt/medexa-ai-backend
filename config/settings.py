@@ -114,6 +114,14 @@ _db_config = {
 # Local Postgres often has no TLS; hosted (Supabase) typically requires it.
 _sslmode = _qs.get("sslmode", "prefer")
 _db_config["OPTIONS"] = {"sslmode": _sslmode}
+# `manage.py test` needs CREATEDB, which neither the RLS-bound app role nor the
+# hosted Supabase role has (§3.8.3). Opt-in escape hatch for restricted envs:
+# point TEST.NAME at an existing DB the connecting role can already write to
+# (e.g. local dev Postgres) and run with --keepdb so Django reuses it instead
+# of trying to CREATE DATABASE.
+_test_db_name = os.getenv("TEST_DATABASE_NAME")
+if _test_db_name:
+    _db_config["TEST"] = {"NAME": _test_db_name}
 DATABASES = {"default": _db_config}
 
 # PHI envelope encryption (Fernet). Override via ENCRYPTION_KEY / HMAC_KEY.

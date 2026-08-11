@@ -5,11 +5,12 @@ from rest_framework.views import APIView
 
 from apps.claims.models import Claim
 from apps.common.nesting import get_profile, require_parent
-from apps.reconciliation.models import Remittance
+from apps.reconciliation.models import ReconException, Remittance
 from apps.reconciliation.services import (
     flag_variance,
     ingest_remittance,
     post_payment,
+    resolve_exception,
     resolve_variance,
     review_agent_decision,
     run_reconciliation,
@@ -17,8 +18,10 @@ from apps.reconciliation.services import (
 from apps.reconciliation.serializers import (
     FlagVarianceSerializer,
     PostPaymentSerializer,
+    ReconExceptionSerializer,
     RemittanceSerializer,
     RemittanceWorklistSerializer,
+    ResolveExceptionSerializer,
     ResolveVarianceSerializer,
     ReviewAgentDecisionSerializer,
     VarianceSerializer,
@@ -148,9 +151,9 @@ class ReconciliationFlagVarianceView(APIView):
         try:
             variance = flag_variance(
                 remittance,
-                variance_reason=ser.validated_data["variance_reason"],
-                reasoning=ser.validated_data.get("reasoning") or "",
                 reviewer=profile,
+                reason_code=ser.validated_data.get("reason_code"),
+                reasoning=ser.validated_data.get("reasoning") or ser.validated_data.get("variance_reason") or "",
                 owner_name=ser.validated_data.get("owner_name") or "",
                 due_date=ser.validated_data.get("due_date"),
             )
@@ -210,6 +213,42 @@ class ReconciliationResolveVarianceView(APIView):
             {
                 "claim_status": claim.status,
                 "variance": VarianceSerializer(variance).data,
-                "outcome": getattr(variance, "case_status", None),
+                "outcome": variance.status,
             }
         )
+
+
+class ReconciliationExceptionsView(APIView):
+    """WP-86 unmatched-line investigation worklist for a claim's reconciliation."""
+
+    @extend_schema(tags=["reconciliation"], responses={200: ReconExceptionSerializer(many=True)})
+    def get(self, request, claim_id=None):
+        claim = require_parent(Claim, claim_id)
+        remittance = _remittance_for_claim(claim)
+        if remittance is None:
+            return Response({"detail": "No remittance for claim."}, status=404)
+        exceptions = ReconException.objects.filter(
+            reconciliation__case=claim
+        ).order_by("-created_at")
+        return Response(ReconExceptionSerializer(exceptions, many=True).data)
+
+
+class ReconciliationResolveExceptionView(APIView):
+    @extend_schema(tags=["reconciliation"], request=ResolveExceptionSerializer)
+    def post(self, request, claim_id=None, exception_id=None):
+        require_parent(Claim, claim_id)
+        profile = _ensure_reviewer(request)
+        ser = ResolveExceptionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        exception = ReconException.objects.filter(
+            pk=exception_id, reconciliation__case_id=claim_id
+        ).first()
+        if exception is None:
+            return Response({"detail": "Exception not found."}, status=404)
+        exception = resolve_exception(
+            exception,
+            resolution_kind=ser.validated_data["resolution_kind"],
+            notes=ser.validated_data.get("notes") or "",
+            resolved_by=profile,
+        )
+        return Response(ReconExceptionSerializer(exception).data)

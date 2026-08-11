@@ -2,8 +2,10 @@ from django.urls import path
 
 from apps.reconciliation.views import (
     ReconciliationDetailView,
+    ReconciliationExceptionsView,
     ReconciliationFlagVarianceView,
     ReconciliationPostPaymentView,
+    ReconciliationResolveExceptionView,
     ReconciliationResolveVarianceView,
     ReconciliationReviewDecisionView,
     ReconciliationRunView,
@@ -41,6 +43,16 @@ urlpatterns = [
         "reconciliation/resolve-variance/",
         ReconciliationResolveVarianceView.as_view(),
         name="reconciliation-resolve-variance",
+    ),
+    path(
+        "reconciliation/exceptions/",
+        ReconciliationExceptionsView.as_view(),
+        name="reconciliation-exceptions",
+    ),
+    path(
+        "reconciliation/exceptions/<uuid:exception_id>/resolve/",
+        ReconciliationResolveExceptionView.as_view(),
+        name="reconciliation-resolve-exception",
     ),
 ]
 

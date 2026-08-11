@@ -177,6 +177,6 @@ def resolve_denial(denial: DenialCase, *, outcome: str, actor=None) -> dict:
         "claim_status": denial.case.status if denial.case_id else None,
         "remittance_status": None,
         "remittance_id": str(remittance.id) if remittance else None,
-        "variance_case_status": getattr(recon, "case_status", None) if recon else None,
+        "variance_case_status": recon.status if recon else None,
         "fe_case": denial_fe_payload(denial),
     }
