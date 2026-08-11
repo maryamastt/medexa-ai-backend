@@ -1,5 +1,6 @@
 from pathlib import Path
 import os
+import sys
 
 from dotenv import load_dotenv
 
@@ -26,7 +27,9 @@ INSTALLED_APPS = [
     "django_filters",
     "rest_framework",
     "drf_spectacular",
-    # Domain apps
+    # Shared schema primitives (§3.1)
+    "apps.common.apps.CommonConfig",
+    # Domain apps (finalDatabaseStruct.txt)
     "apps.accounts.apps.AccountsConfig",
     "apps.encounters",
     "apps.claims",
@@ -42,16 +45,12 @@ INSTALLED_APPS = [
     "apps.reconciliation",
     "apps.denials",
     "apps.analytics",
-    # Ambient Listening (kept from master; Encounter/AuditEvent live in Medexa apps)
-    "apps.ambient_listening.audio",
-    "apps.ambient_listening.transcripts",
-    "apps.ambient_listening.clinical_facts",
-    "apps.ambient_listening.coding",
-    "apps.ambient_listening.soap_notes",
+    # Ambient listening models deleted in schema conformance (Clinical Front Door replaces them).
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.common.middleware.TenantContextMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -80,33 +79,47 @@ TEMPLATES = [
     },
 ]
 
-_DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}")
-
-if _DATABASE_URL.startswith("postgres"):
-    import urllib.parse as _url
-
-    _u = _url.urlparse(_DATABASE_URL)
-    _qs = dict(_url.parse_qsl(_u.query))
-    _db_name = _u.path.lstrip("/").split("?")[0] or "postgres"
-    _db_config = {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": _db_name,
-        "USER": _url.unquote(_u.username or ""),
-        "PASSWORD": _url.unquote(_u.password or ""),
-        "HOST": _u.hostname,
-        "PORT": _u.port or 5432,
-    }
-    # Supabase (and most hosted Postgres) require TLS.
-    _sslmode = _qs.get("sslmode", "require")
-    _db_config["OPTIONS"] = {"sslmode": _sslmode}
-    DATABASES = {"default": _db_config}
+# Schema requires Postgres (UUID, jsonb, citext, ENUMs, RLS, pgvector).
+# DATABASE_URL is the restricted, RLS-bound `medexa_app` role the running app
+# uses for everything else. DDL commands need real schema privileges that role
+# deliberately doesn't have (§3.8.3 — the tenant-facing role is not the
+# migration/ops role), so MIGRATOR_DATABASE_URL (superuser) is used instead
+# when one of those commands is what's actually running.
+_MIGRATION_COMMANDS = {
+    "migrate", "makemigrations", "sqlmigrate", "showmigrations", "dbshell", "seed_dictionaries",
+}
+if len(sys.argv) > 1 and sys.argv[1] in _MIGRATION_COMMANDS and os.getenv("MIGRATOR_DATABASE_URL"):
+    _DATABASE_URL = os.getenv("MIGRATOR_DATABASE_URL")
 else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-        }
-    }
+    _DATABASE_URL = os.getenv("DATABASE_URL", "postgres://medexa:medexa@localhost:5432/medexa")
+if not _DATABASE_URL.startswith("postgres"):
+    raise RuntimeError(
+        "DATABASE_URL must be a postgres:// connection. "
+        "SQLite is no longer supported (finalDatabaseStruct.txt)."
+    )
+
+import urllib.parse as _url
+
+_u = _url.urlparse(_DATABASE_URL)
+_qs = dict(_url.parse_qsl(_u.query))
+_db_name = _u.path.lstrip("/").split("?")[0] or "postgres"
+_db_config = {
+    "ENGINE": "django.db.backends.postgresql",
+    "NAME": _db_name,
+    "USER": _url.unquote(_u.username or ""),
+    "PASSWORD": _url.unquote(_u.password or ""),
+    "HOST": _u.hostname or "localhost",
+    "PORT": _u.port or 5432,
+}
+# Local Postgres often has no TLS; hosted (Supabase) typically requires it.
+_sslmode = _qs.get("sslmode", "prefer")
+_db_config["OPTIONS"] = {"sslmode": _sslmode}
+DATABASES = {"default": _db_config}
+
+# PHI envelope encryption (Fernet). Override via ENCRYPTION_KEY / HMAC_KEY.
+ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY", "")
+HMAC_KEY = os.getenv("HMAC_KEY", "")
+EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "1024"))
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -125,7 +138,13 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-AUTH_USER_MODEL = "accounts.User"
+AUTH_USER_MODEL = "accounts.AppUser"
+
+# app_user.email is only unique per-tenant (UNIQUE(tenant_id, email), §3.3.1), not
+# globally — Django's static check assumes a global-unique USERNAME_FIELD, which
+# doesn't hold for this multi-tenant model. The composite DB constraint is the
+# real enforcement.
+SILENCED_SYSTEM_CHECKS = ["auth.E003"]
 
 CORS_ALLOWED_ORIGINS = [
     o.strip()
@@ -243,4 +262,3 @@ LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "384"))

@@ -1,133 +1,151 @@
+"""
+Pre-Authorization — finalDatabaseStruct.txt §3.3.6.
+
+Models: AuthorizationRequest, DocumentRequirement, PriorAuthPolicy.
+"""
+from __future__ import annotations
+
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import Value
+from django.db.models.functions import Coalesce
 
-from apps.accounts.models import TimeStampedModel
-from apps.agents.models import AgentRun
-from apps.claims.models import Claim, Payer
+from apps.common.enums import (
+    AuthRequirement,
+    DecisionStatus,
+    DocumentState,
+    PriorAuthRequirement,
+    ReviewStatus,
+    SubmissionStatus,
+)
+from apps.common.models import SoftDeleteModel, TenantScopedModel
 
 
-class PriorAuthPolicy(TimeStampedModel):
-    """CPT + payer gate for whether pre-auth assessment is needed."""
+class AuthorizationRequest(TenantScopedModel):
+    """One prior-authorization transaction for a case."""
 
-    class PreAuthRequired(models.TextChoices):
-        REQUIRED = "required", "Required"
-        NOT_REQUIRED = "not_required", "Not Required"
-        CONDITIONAL = "conditional", "Conditional"
-        ENABLE_TO_DETERMINE = "enable_to_determine", "Enable To Determine"
-
-    payer = models.ForeignKey(
-        Payer,
+    case = models.OneToOneField(
+        "claims.Case",
         on_delete=models.CASCADE,
+        related_name="authorization_request",
+        db_column="case_id",
+    )
+    requirement = models.CharField(max_length=32, choices=AuthRequirement.choices)
+    review_status = models.CharField(
+        max_length=32,
+        choices=ReviewStatus.choices,
+        default=ReviewStatus.PENDING,
+    )
+    submission_status = models.CharField(
+        max_length=32,
+        choices=SubmissionStatus.choices,
+        default=SubmissionStatus.NOT_READY,
+    )
+    payer_decision = models.CharField(
+        max_length=32,
+        choices=DecisionStatus.choices,
+        default=DecisionStatus.PENDING,
+    )
+    expires_at = models.DateTimeField(null=True, blank=True)
+    approval_likelihood = models.IntegerField(
         null=True,
         blank=True,
-        related_name="prior_auth_policies",
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
     )
-    cpt_code = models.CharField(max_length=32, db_index=True)
-    pre_auth_required = models.CharField(
-        max_length=32,
-        choices=PreAuthRequired.choices,
-        verbose_name="Pre-Auth Required",
-    )
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = "prior_auth_policies"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["payer", "cpt_code"],
-                condition=models.Q(payer__isnull=False),
-                name="uniq_prior_auth_policy_payer_cpt",
-            ),
-            models.UniqueConstraint(
-                fields=["cpt_code"],
-                condition=models.Q(payer__isnull=True),
-                name="uniq_prior_auth_policy_global_cpt",
-            ),
-        ]
-
-    def __str__(self):
-        payer = self.payer_id or "global"
-        return f"{payer}:{self.cpt_code}={self.pre_auth_required}"
-
-
-class PreAuthRequest(TimeStampedModel):
-    class Result(models.TextChoices):
-        REQUIRED = "pre_auth_required", "Pre-Auth Required"
-        NOT_REQUIRED = "pre_auth_not_required", "Pre-Auth Not Required"
-        NEEDS_REVIEW = "needs_review", "Needs Review"
-
-    class AggregateAction(models.TextChoices):
-        APPROVE = "APPROVE", "Approve"
-        FLAG = "FLAG", "Flag"
-        BLOCK = "BLOCK", "Block"
-
-    class AuthStatus(models.TextChoices):
-        NOT_SUBMITTED = "not_submitted", "Not Submitted"
-        PENDING = "pending", "Pending"
-        ACKNOWLEDGED = "acknowledged", "Acknowledged"
-        APPROVED = "approved", "Approved"
-        DENIED = "denied", "Denied"
-        PARTIAL = "partial", "Partial"
-
-    class SubmissionChannel(models.TextChoices):
-        STUB = "stub", "Stub"
-        MANUAL = "manual", "Manual"
-
-    claim = models.ForeignKey(
-        Claim, on_delete=models.CASCADE, related_name="preauth_requests"
-    )
-    agent_run = models.OneToOneField(
-        AgentRun,
+    top_factors = models.JSONField(default=list, blank=True)
+    missing_documents = models.JSONField(default=list, blank=True)
+    cited_rule = models.ForeignKey(
+        "rules.Rule",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="preauth_request",
+        db_column="cited_rule",
+        related_name="authorization_requests_cited",
     )
-    result = models.CharField(max_length=32, choices=Result.choices)
-    policy_pre_auth_required = models.CharField(
-        max_length=32,
-        blank=True,
-        default="",
-        help_text="Snapshot of PriorAuthPolicy resolution for this run.",
-    )
-    aggregate_action = models.CharField(
-        max_length=16,
-        choices=AggregateAction.choices,
-        blank=True,
-        default="",
-    )
-    confidence_score = models.FloatField(default=0.0)
-    approval_likelihood = models.FloatField(null=True, blank=True)
-    score_factors = models.JSONField(default=list, blank=True)
-    required_documents = models.JSONField(default=list, blank=True)
-    risk_flags = models.JSONField(default=list, blank=True)
-    # Legacy denormalized IDs — writers leave empty; API derives from RuleCitation.
-    cited_rule_ids = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="Deprecated storage; rule results live on RuleCitation for the agent_run.",
-    )
-    explanation = models.TextField(blank=True, default="")
-    external_ref = models.CharField(max_length=128, blank=True, default="")
-    auth_status = models.CharField(
-        max_length=32,
-        choices=AuthStatus.choices,
-        default=AuthStatus.NOT_SUBMITTED,
-    )
-    auth_id = models.CharField(max_length=128, blank=True, default="")
-    auth_effective_from = models.DateField(null=True, blank=True)
-    auth_effective_to = models.DateField(null=True, blank=True)
-    authorized_units = models.DecimalField(
-        max_digits=10, decimal_places=2, null=True, blank=True
-    )
-    submission_channel = models.CharField(
-        max_length=16,
-        choices=SubmissionChannel.choices,
-        blank=True,
-        default="",
-    )
-    dhpo_status = models.CharField(max_length=64, blank=True, default="")
-    nphies_status = models.CharField(max_length=64, blank=True, default="")
-    checked_at = models.DateTimeField(auto_now_add=True)
+    fhir_claimresponse_id = models.TextField(null=True, blank=True)
 
     class Meta:
-        db_table = "preauth_requests"
+        db_table = "authorization_request"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(approval_likelihood__isnull=True)
+                | models.Q(approval_likelihood__gte=0, approval_likelihood__lte=100),
+                name="chk_authorization_request_approval_likelihood_0_100",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "review_status"]),
+        ]
+
+
+# Back-compat alias during cutover.
+PreAuthRequest = AuthorizationRequest
+
+
+class DocumentRequirement(TenantScopedModel):
+    """Required document and its readiness for an authorization request."""
+
+    authorization_request = models.ForeignKey(
+        AuthorizationRequest,
+        on_delete=models.CASCADE,
+        related_name="document_requirements",
+        db_column="authorization_request_id",
+    )
+    label = models.TextField()
+    state = models.CharField(
+        max_length=32,
+        choices=DocumentState.choices,
+        default=DocumentState.MISSING,
+    )
+    note = models.TextField(null=True, blank=True)
+    supporting_doc = models.ForeignKey(
+        "claims.SupportingDoc",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="document_requirements",
+        db_column="supporting_doc_id",
+    )
+
+    class Meta:
+        db_table = "document_requirement"
+        indexes = [
+            models.Index(fields=["tenant", "authorization_request"]),
+        ]
+
+
+class PriorAuthPolicy(SoftDeleteModel):
+    """GLOBAL prior-auth requirement lookup (payer × service). No tenant_id."""
+
+    payer = models.TextField(null=True, blank=True)
+    service_code = models.ForeignKey(
+        "claims.DictCpt",
+        on_delete=models.PROTECT,
+        db_column="service_code",
+        to_field="code",
+        related_name="prior_auth_policies",
+    )
+    service_label = models.TextField()
+    requirement = models.CharField(
+        max_length=32, choices=PriorAuthRequirement.choices
+    )
+    condition = models.TextField(null=True, blank=True)
+    required_docs = models.JSONField(default=list, blank=True)
+    policy_ref = models.TextField()
+
+    class Meta:
+        db_table = "prior_auth_policy"
+        constraints = [
+            models.UniqueConstraint(
+                Coalesce("payer", Value("")),
+                "service_code",
+                name="uniq_prior_auth_policy_payer_service_code",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["service_code"]),
+        ]
+
+    def __str__(self):
+        payer = self.payer or "DEFAULT"
+        return f"{payer}:{self.service_code}={self.requirement}"

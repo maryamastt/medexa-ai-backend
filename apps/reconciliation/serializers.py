@@ -1,113 +1,97 @@
 from rest_framework import serializers
 
-from apps.reconciliation.models import (
-    DenialHandoff,
-    LedgerEntry,
-    ReconciliationReview,
-    Remittance,
-    RemittanceLine,
-)
+from apps.common.enums import ReconStatus
+from apps.reconciliation.models import RemitLine, Remittance, Reconciliation, Variance
 
 
-class RemittanceLineSerializer(serializers.ModelSerializer):
+class RemitLineSerializer(serializers.ModelSerializer):
+    billed_amount = serializers.DecimalField(
+        source="net_aed", max_digits=12, decimal_places=2, read_only=True
+    )
+    paid_amount = serializers.DecimalField(
+        source="payment_amount_aed", max_digits=12, decimal_places=2, read_only=True
+    )
+    cpt_code = serializers.CharField(source="code", read_only=True)
+    line_status = serializers.CharField(source="status", read_only=True)
+
     class Meta:
-        model = RemittanceLine
+        model = RemitLine
         fields = (
             "id",
-            "line_number",
+            "activity_id",
+            "code",
             "cpt_code",
+            "net_aed",
+            "payment_amount_aed",
             "billed_amount",
             "paid_amount",
-            "variance",
             "denial_code",
-            "adjustment_reason",
-            "inferred_reason",
+            "status",
             "line_status",
-            "claim_line",
+            "created_at",
         )
 
 
+RemittanceLineSerializer = RemitLineSerializer
+
+
 class RemittanceSerializer(serializers.ModelSerializer):
-    lines = RemittanceLineSerializer(many=True, read_only=True)
-    payment_status = serializers.CharField(source="status", read_only=True)
+    lines = RemitLineSerializer(many=True, read_only=True)
+    remittance_number = serializers.CharField(source="payment_reference", read_only=True)
+    paid_at = serializers.DateField(source="date_settlement", read_only=True)
 
     class Meta:
         model = Remittance
         fields = (
             "id",
+            "payment_reference",
             "remittance_number",
-            "claim_ref",
-            "claim",
-            "payer",
-            "status",
-            "payment_status",
-            "billed_amount",
-            "paid_amount",
-            "variance_amount",
-            "currency",
+            "claim_submission",
+            "id_payer",
+            "date_settlement",
             "paid_at",
-            "posted_at",
-            "notes",
-            "agent_run",
+            "xml_s3_key",
+            "received_at",
             "lines",
             "created_at",
         )
 
 
-class LedgerEntrySerializer(serializers.ModelSerializer):
+class ReconciliationSerializer(serializers.ModelSerializer):
     class Meta:
-        model = LedgerEntry
+        model = Reconciliation
         fields = (
             "id",
-            "claim",
-            "claim_line",
-            "remittance",
-            "amount",
-            "entry_type",
-            "recorded_by",
-            "note",
-            "created_at",
-        )
-
-
-class ReconciliationReviewSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ReconciliationReview
-        fields = (
-            "id",
-            "claim",
-            "remittance",
-            "agent_decision",
-            "reviewer",
-            "variance_reason",
-            "reasoning",
-            "agreed_with_agent",
-            "owner_name",
-            "due_date",
-            "case_status",
-            "resolved_amount",
-            "resolved_at",
-            "created_at",
-        )
-
-
-class DenialHandoffSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = DenialHandoff
-        fields = (
-            "id",
-            "claim",
-            "reconciliation_review",
-            "payload",
+            "case",
+            "claim_id",
+            "payer",
+            "billed_aed",
+            "paid_aed",
+            "variance_aed",
             "status",
+            "posted_at",
+            "created_at",
+        )
+
+
+class VarianceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Variance
+        fields = (
+            "id",
+            "reconciliation",
+            "remit_line",
+            "amount_aed",
+            "denial_code",
+            "reason",
+            "routed_to_appeal",
+            "appeal_id",
             "created_at",
         )
 
 
 class FlagVarianceSerializer(serializers.Serializer):
-    variance_reason = serializers.ChoiceField(
-        choices=ReconciliationReview.VarianceReason.choices
-    )
+    variance_reason = serializers.CharField()
     reasoning = serializers.CharField(required=False, allow_blank=True, default="")
     owner_name = serializers.CharField(required=False, allow_blank=True, default="")
     due_date = serializers.DateField(required=False, allow_null=True)
@@ -121,34 +105,30 @@ class ResolveVarianceSerializer(serializers.Serializer):
 
 
 class ReviewAgentDecisionSerializer(serializers.Serializer):
-    remittance_id = serializers.IntegerField(required=False)
-    action = serializers.ChoiceField(choices=("accept", "reject"))
-    human_decision = serializers.ChoiceField(
-        choices=ReconciliationReview.VarianceReason.choices,
-        required=False,
-        allow_blank=True,
-    )
-    rejection_reason = serializers.CharField(
-        required=False, allow_blank=True, default=""
-    )
-    owner_name = serializers.CharField(required=False, allow_blank=True, default="")
-    due_date = serializers.DateField(required=False, allow_null=True)
+    decision = serializers.ChoiceField(choices=("accept", "reject", "override"))
+    override_reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class PostPaymentSerializer(serializers.Serializer):
-    as_write_off = serializers.BooleanField(required=False, default=False)
     note = serializers.CharField(required=False, allow_blank=True, default="")
-    remittance_id = serializers.IntegerField(required=False)
+    remittance_id = serializers.UUIDField(required=False)
 
 
 class RemittanceWorklistSerializer(serializers.ModelSerializer):
-    """Org worklist row for FE Reconciliation table + agent decision."""
+    """Worklist row shaped for FE Reconciliation table."""
 
-    claim_id = serializers.IntegerField(read_only=True, allow_null=True)
+    remittance_number = serializers.CharField(source="payment_reference", read_only=True)
+    claim_id = serializers.SerializerMethodField()
     claim_number = serializers.SerializerMethodField()
     patient_name = serializers.SerializerMethodField()
     payer_name = serializers.SerializerMethodField()
+    billed_amount = serializers.SerializerMethodField()
+    paid_amount = serializers.SerializerMethodField()
+    variance_amount = serializers.SerializerMethodField()
+    status = serializers.SerializerMethodField()
     claim_status = serializers.SerializerMethodField()
+    paid_at = serializers.DateField(source="date_settlement", read_only=True)
+    posted_at = serializers.SerializerMethodField()
     decision = serializers.SerializerMethodField()
     confidence = serializers.SerializerMethodField()
     recommended_action = serializers.SerializerMethodField()
@@ -169,7 +149,6 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
             "remittance_number",
             "claim_id",
             "claim_number",
-            "claim_ref",
             "patient_name",
             "payer_name",
             "billed_amount",
@@ -194,124 +173,137 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
             "appeal_status",
         )
 
-    def _decision(self, obj: Remittance):
-        run = obj.agent_run
-        return getattr(run, "decision", None) if run else None
-
-    def get_claim_number(self, obj: Remittance) -> str:
-        if obj.claim_id:
-            return obj.claim.claim_number
-        return obj.claim_ref or ""
-
-    def get_patient_name(self, obj: Remittance) -> str:
-        if not obj.claim_id or not obj.claim.patient_id:
-            return ""
-        p = obj.claim.patient
-        return (getattr(p, "full_name", None) or f"{p.first_name} {p.last_name}").strip()
-
-    def get_payer_name(self, obj: Remittance) -> str:
-        return obj.payer.name if obj.payer_id else ""
-
-    def get_claim_status(self, obj: Remittance) -> str:
-        return obj.claim.status if obj.claim_id else ""
-
-    def get_decision(self, obj: Remittance):
-        d = self._decision(obj)
-        return d.decision if d else None
-
-    def get_confidence(self, obj: Remittance):
-        d = self._decision(obj)
-        return float(d.confidence_score) if d and d.confidence_score is not None else None
-
-    def get_recommended_action(self, obj: Remittance):
-        d = self._decision(obj)
-        return d.recommended_action if d else None
-
-    def get_explanation(self, obj: Remittance):
-        d = self._decision(obj)
-        return d.reasoning_text if d else None
-
-    def get_risk_flags(self, obj: Remittance):
-        d = self._decision(obj)
-        return list(d.risk_flags or []) if d else []
-
-    def get_cited_rule_ids(self, obj: Remittance):
-        run = obj.agent_run
-        if not run:
-            return []
-        from apps.rules.models import RuleCitation
-
-        return list(
-            RuleCitation.objects.filter(agent_run=run).values_list("rule_id", flat=True)
-        )
-
-    def get_variance_case(self, obj: Remittance):
-        review = obj.reviews.order_by("-id").first()
-        if review is None:
-            return None
-        return ReconciliationReviewSerializer(review).data
-
-    def get_human_review_status(self, obj: Remittance):
-        """
-        Remittance-level, not only the latest AgentDecision.
-        Re-run creates a new decision; if a variance case / prior human review
-        already exists, keep status so Accept/Reject stay hidden.
-        """
-        from apps.agents.models import HumanReview
-
-        rev = obj.reviews.order_by("-id").first()
-        if rev is not None:
-            return "accepted" if rev.agreed_with_agent else "rejected"
-
-        d = self._decision(obj)
-        if d is None:
-            return None
-        hr = (
-            HumanReview.objects.filter(agent_decision=d)
-            .order_by("-id")
-            .only("decision")
+    def _recon(self, obj: Remittance) -> Reconciliation | None:
+        cached = getattr(obj, "_wl_recon", ...)
+        if cached is not ...:
+            return cached
+        claim_id = obj.claim_submission.claim_id
+        recon = (
+            Reconciliation.objects.filter(tenant_id=obj.tenant_id, claim_id=claim_id)
+            .select_related("case", "payer", "case__patient")
+            .order_by("-created_at")
             .first()
         )
-        if hr is not None:
-            if hr.decision == HumanReview.Decision.ACCEPT:
-                return "accepted"
-            return "rejected"
-        return "pending"
+        obj._wl_recon = recon
+        return recon
 
-    def _latest_denial(self, obj: Remittance):
+    def get_claim_id(self, obj):
+        recon = self._recon(obj)
+        return str(recon.case_id) if recon else None
+
+    def get_claim_number(self, obj):
+        return obj.claim_submission.claim_id
+
+    def get_patient_name(self, obj):
+        recon = self._recon(obj)
+        if not recon or not recon.case_id or not recon.case.patient_id:
+            return ""
+        p = recon.case.patient
+        try:
+            return p.get_full_name() or ""
+        except Exception:
+            return p.mrn or ""
+
+    def get_payer_name(self, obj):
+        recon = self._recon(obj)
+        return recon.payer.name if recon and recon.payer_id else ""
+
+    def get_billed_amount(self, obj):
+        recon = self._recon(obj)
+        return recon.billed_aed if recon else 0
+
+    def get_paid_amount(self, obj):
+        recon = self._recon(obj)
+        return recon.paid_aed if recon else 0
+
+    def get_variance_amount(self, obj):
+        recon = self._recon(obj)
+        return recon.variance_aed if recon else 0
+
+    def get_status(self, obj):
+        recon = self._recon(obj)
+        return recon.status if recon else ReconStatus.UNMATCHED
+
+    def get_claim_status(self, obj):
+        recon = self._recon(obj)
+        return recon.case.status if recon and recon.case_id else ""
+
+    def get_posted_at(self, obj):
+        recon = self._recon(obj)
+        return recon.posted_at if recon else None
+
+    def get_decision(self, obj):
+        recon = self._recon(obj)
+        return recon.status if recon else None
+
+    def get_confidence(self, obj):
+        return None
+
+    def get_recommended_action(self, obj):
+        recon = self._recon(obj)
+        if recon is None:
+            return None
+        if recon.status == ReconStatus.MATCHED:
+            return "Post payment"
+        if recon.status in (ReconStatus.UNDERPAID, ReconStatus.SHORT_PAID):
+            return "Flag variance"
+        return "Investigate"
+
+    def get_explanation(self, obj):
+        recon = self._recon(obj)
+        if recon is None:
+            return None
+        return f"billed={recon.billed_aed} paid={recon.paid_aed} variance={recon.variance_aed}"
+
+    def get_risk_flags(self, obj):
+        return []
+
+    def get_cited_rule_ids(self, obj):
+        return []
+
+    def get_variance_case(self, obj):
+        recon = self._recon(obj)
+        if recon is None:
+            return None
+        v = Variance.objects.filter(reconciliation=recon).order_by("-created_at").first()
+        return VarianceSerializer(v).data if v else None
+
+    def get_human_review_status(self, obj):
+        return None
+
+    def _latest_denial(self, obj):
         cached = getattr(obj, "_wl_latest_denial", ...)
         if cached is not ...:
             return cached
-        if not obj.claim_id:
-            obj._wl_latest_denial = None
-            return None
-        from apps.denials.models import Denial
+        from apps.denials.models import DenialCase
 
         d = (
-            Denial.objects.filter(claim_id=obj.claim_id)
+            DenialCase.objects.filter(
+                tenant_id=obj.tenant_id,
+                claim_id=obj.claim_submission.claim_id,
+            )
             .prefetch_related("appeals")
-            .order_by("-id")
+            .order_by("-created_at")
             .first()
         )
         obj._wl_latest_denial = d
         return d
 
-
-    def get_denial_id(self, obj: Remittance):
+    def get_denial_id(self, obj):
         d = self._latest_denial(obj)
-        return d.id if d else None
+        return str(d.id) if d else None
 
-    def get_denial_number(self, obj: Remittance):
+    def get_denial_number(self, obj):
         d = self._latest_denial(obj)
-        return d.denial_number if d else None
+        return f"APL-{str(d.id)[:8]}" if d else None
 
-    def get_denial_status(self, obj: Remittance):
+    def get_denial_status(self, obj):
         d = self._latest_denial(obj)
         return d.status if d else None
 
-    def get_appeal_status(self, obj: Remittance):
+    def get_appeal_status(self, obj):
         d = self._latest_denial(obj)
         if d is None:
             return None
-        appeal = d.appeals.order_by("id").first()
+        appeal = d.appeals.order_by("created_at").first()
         return appeal.status if appeal else None

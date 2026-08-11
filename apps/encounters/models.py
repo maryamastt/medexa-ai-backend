@@ -1,222 +1,301 @@
+"""
+Encounter & Clinical Front Door — finalDatabaseStruct.txt §3.3.3, §3.3.18.
+"""
+from __future__ import annotations
+
 from django.conf import settings
 from django.db import models
 
-from apps.accounts.models import Facility, Organization, TimeStampedModel
-from apps.claims.models import Patient
+from apps.common.encryption import decrypt, encrypt, hash_value
+from apps.common.enums import *  # noqa: F403
+from apps.common.models import TenantScopedModel
 
 
-class DisplayCodeCounter(models.Model):
-    """Per-prefix counter for human-readable display codes (EN-1, AS-1, etc.)."""
+class Encounter(TenantScopedModel):
+    """Clinical encounter (the visit that generates a claim)."""
 
-    prefix = models.CharField(max_length=8, primary_key=True)
-    value = models.PositiveIntegerField(default=0)
-
-    class Meta:
-        db_table = "display_code_counters"
-
-    def __str__(self):
-        return f"{self.prefix}={self.value}"
-
-
-class Encounter(TimeStampedModel):
-    class Status(models.TextChoices):
-        SCHEDULED = "scheduled", "Scheduled"
-        IN_PROGRESS = "in_progress", "In Progress"
-        TRANSCRIBED = "transcribed", "Transcribed"
-        READY_FOR_ATTESTATION = "ready_for_attestation", "Ready for Attestation"
-        CODES_PROPOSED = "codes_proposed", "Codes Proposed"
-        ATTESTED = "attested", "Attested"
-        CLAIM_GENERATED = "claim_generated", "Claim Generated"
-        CANCELLED = "cancelled", "Cancelled"
-
-    class Language(models.TextChoices):
-        AR = "ar", "Arabic"
-        EN = "en", "English"
-        MIXED = "mixed", "Mixed"
-        UNKNOWN = "unknown", "Unknown"
-
-    class CareSetting(models.TextChoices):
-        OUTPATIENT = "outpatient", "Outpatient"
-        INPATIENT = "inpatient", "Inpatient"
-
-    DISPLAY_CODE_PREFIX = "EN"
-
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="encounters"
-    )
-    facility = models.ForeignKey(
-        Facility, on_delete=models.PROTECT, related_name="encounters"
-    )
     patient = models.ForeignKey(
-        Patient, on_delete=models.PROTECT, related_name="encounters"
-    )
-    clinician = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+        "claims.Patient",
         on_delete=models.PROTECT,
         related_name="encounters",
     )
-    care_setting = models.CharField(
-        max_length=32, choices=CareSetting.choices, default=CareSetting.OUTPATIENT
-    )
-    encounter_date = models.DateTimeField()
-    started_at = models.DateTimeField(null=True, blank=True)
-    ended_at = models.DateTimeField(null=True, blank=True)
-    status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.SCHEDULED
-    )
-    primary_language_hint = models.CharField(
-        max_length=10,
-        choices=Language.choices,
-        default=Language.UNKNOWN,
+    case = models.ForeignKey(
+        "claims.Case",
+        on_delete=models.SET_NULL,
+        null=True,
         blank=True,
+        related_name="encounters",
     )
-    sequence_id = models.PositiveIntegerField(unique=True, editable=False, null=True)
-    display_code = models.CharField(
-        max_length=32, unique=True, db_index=True, editable=False, null=True, blank=True
+    facility_id = models.TextField()
+    clinician_id = models.TextField()
+    encounter_type = models.CharField(
+        max_length=32,
+        choices=EncounterType.choices,
+        default=EncounterType.OUTPATIENT,
     )
-    transcript = models.TextField(blank=True)
-    # Speaker-labeled segments for recording UI: [{speaker, text, start, end}]
-    transcript_segments = models.JSONField(default=list, blank=True)
-    soap_note = models.TextField(blank=True)
-    chief_complaint = models.CharField(max_length=512, blank=True)
-    # Upcoming-session strip on /new-medexa
-    preauth_ref = models.CharField(max_length=64, blank=True)  # PA-2026-…
-    nphies_status = models.CharField(max_length=64, blank=True)
-    operational_notes = models.TextField(blank=True)
+    start_at = models.DateTimeField()
+    end_at = models.DateTimeField(null=True, blank=True)
+    presenting_complaint_enc = models.BinaryField(null=True, blank=True)
+    fhir_encounter_id = models.TextField(null=True, blank=True)
 
     class Meta:
-        db_table = "encounters"
+        db_table = "encounter"
 
-    def save(self, *args, **kwargs):
-        if self.sequence_id is None:
-            from apps.ambient_listening.ambient_listening.display_codes import (
-                allocate_sequence_id,
-            )
+    def set_presenting_complaint(self, plain: str | None) -> None:
+        self.presenting_complaint_enc = encrypt(plain) if plain else None
 
-            self.sequence_id = allocate_sequence_id(self.DISPLAY_CODE_PREFIX)
-        if not self.display_code and self.sequence_id is not None:
-            self.display_code = f"{self.DISPLAY_CODE_PREFIX}-{self.sequence_id}"
-        super().save(*args, **kwargs)
+    def get_presenting_complaint(self) -> str | None:
+        return decrypt(self.presenting_complaint_enc)
 
     def __str__(self):
-        return f"{self.display_code or f'ENC-{self.pk}'} {self.patient}"
+        return f"Encounter {self.pk}"
 
 
-class EncounterSession(TimeStampedModel):
-    """Ambient recording session (`/new-medexa/recording/session-*`)."""
+# ---------------------------------------------------------------------------
+# §3.3.18 Clinical Front Door & Documentation
+# ---------------------------------------------------------------------------
 
-    class Status(models.TextChoices):
-        SCHEDULED = "scheduled", "Scheduled"
-        RECORDING = "recording", "Recording"
-        PROCESSING = "processing", "Processing"
-        COMPLETED = "completed", "Completed"
-        FAILED = "failed", "Failed"
 
+class Visit(TenantScopedModel):
+    """One patient arrival at one department on one day (check-in)."""
+
+    patient = models.ForeignKey(
+        "claims.Patient",
+        on_delete=models.PROTECT,
+        related_name="visits",
+    )
+    facility_id = models.TextField()
+    department = models.TextField()
+    visit_type = models.CharField(max_length=32, choices=VisitType.choices)
+    emirates_id_enc = models.BinaryField(null=True, blank=True)
+    emirates_id_hash = models.TextField(null=True, blank=True)
+    coverage = models.ForeignKey(
+        "claims.Coverage",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="visits",
+    )
+    checked_in_at = models.DateTimeField()
+    checked_in_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="checked_in_visits",
+        db_column="checked_in_by",
+    )
+    eligibility_state = models.CharField(
+        max_length=32,
+        choices=EligibilityOutcome.choices,
+        default=EligibilityOutcome.PENDING,
+    )
+    bypass_reason = models.TextField(null=True, blank=True)
+    bypass_reconciled_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "visit"
+        indexes = [
+            models.Index(fields=["tenant", "patient", "-checked_in_at"]),
+            models.Index(fields=["tenant", "emirates_id_hash"]),
+        ]
+
+    def set_emirates_id(self, plain: str | None) -> None:
+        if plain:
+            self.emirates_id_enc = encrypt(plain)
+            self.emirates_id_hash = hash_value(plain)
+        else:
+            self.emirates_id_enc = None
+            self.emirates_id_hash = None
+
+    def get_emirates_id(self) -> str | None:
+        return decrypt(self.emirates_id_enc)
+
+
+class ConsultationNote(TenantScopedModel):
+    """Clinical record of one encounter; immutable once signed."""
+
+    visit = models.ForeignKey(
+        Visit, on_delete=models.CASCADE, related_name="consultation_notes"
+    )
     encounter = models.ForeignKey(
-        Encounter, on_delete=models.CASCADE, related_name="sessions"
+        Encounter, on_delete=models.CASCADE, related_name="consultation_notes"
     )
-    session_key = models.CharField(max_length=64, blank=True)  # session-1 style key
-    title = models.CharField(max_length=255, blank=True)
-    audio_url = models.URLField(blank=True)
-    duration_seconds = models.PositiveIntegerField(default=0)
-    transcript_text = models.TextField(blank=True)
+    case = models.ForeignKey(
+        "claims.Case",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="consultation_notes",
+    )
+    parent_note = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="addenda",
+    )
+    note_kind = models.CharField(
+        max_length=32,
+        choices=NoteKind.choices,
+        default=NoteKind.CONSULTATION,
+    )
     status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.SCHEDULED
+        max_length=32,
+        choices=NoteStatus.choices,
+        default=NoteStatus.DRAFT,
     )
+    signed_at = models.DateTimeField(null=True, blank=True)
+    signed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="signed_consultation_notes",
+        db_column="signed_by",
+    )
+    signer_licence_id = models.TextField(null=True, blank=True)
+    content_hash = models.BinaryField(null=True, blank=True)
+
+    class Meta:
+        db_table = "consultation_note"
+
+
+class NoteSection(TenantScopedModel):
+    """One of the five mandatory sections of a consultation note."""
+
+    note = models.ForeignKey(
+        ConsultationNote, on_delete=models.CASCADE, related_name="sections"
+    )
+    section = models.CharField(max_length=32, choices=NoteSectionKind.choices)
+    body_enc = models.BinaryField()
+    structured = models.JSONField(default=dict, blank=True)
+    authored_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="note_sections",
+        db_column="authored_by",
+    )
+    ai_assisted = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "note_section"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["note", "section"], name="uniq_note_section_note_section"
+            )
+        ]
+
+    def set_body(self, plain: str) -> None:
+        self.body_enc = encrypt(plain)
+
+    def get_body(self) -> str | None:
+        return decrypt(self.body_enc)
+
+
+class ServiceOrder(TenantScopedModel):
+    """Service ordered during a visit (distinct from billed service_line)."""
+
+    visit = models.ForeignKey(
+        Visit, on_delete=models.CASCADE, related_name="service_orders"
+    )
+    encounter = models.ForeignKey(
+        Encounter, on_delete=models.CASCADE, related_name="service_orders"
+    )
+    note = models.ForeignKey(
+        ConsultationNote,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_orders",
+    )
+    code = models.ForeignKey(
+        "claims.DictCpt",
+        on_delete=models.PROTECT,
+        db_column="code",
+        to_field="code",
+        related_name="service_orders",
+    )
+    description = models.TextField()
+    ordered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="service_orders",
+        db_column="ordered_by",
+    )
+    ordered_at = models.DateTimeField()
+    auth_requirement = models.CharField(
+        max_length=32,
+        choices=AuthRequirement.choices,
+        default=AuthRequirement.UNABLE_TO_DETERMINE,
+    )
+    auth_request = models.ForeignKey(
+        "preauth.AuthorizationRequest",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_column="auth_request_id",
+        related_name="service_orders",
+    )
+    authorization_number = models.TextField(null=True, blank=True)
+    release_state = models.CharField(
+        max_length=32,
+        choices=OrderReleaseState.choices,
+        default=OrderReleaseState.BLOCKED,
+    )
+    patient_notified_at = models.DateTimeField(null=True, blank=True)
+    patient_decision = models.CharField(
+        max_length=32,
+        choices=PatientDecision.choices,
+        null=True,
+        blank=True,
+    )
+    is_time_based = models.BooleanField(default=False)
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
+    measured_minutes = models.IntegerField(null=True, blank=True)
+    units = models.IntegerField(null=True, blank=True)
+    performed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        db_table = "encounter_sessions"
+        db_table = "service_order"
 
 
-class ClinicalFact(TimeStampedModel):
-    class FactType(models.TextChoices):
-        SYMPTOM = "symptom", "Symptom"
-        DIAGNOSIS_MENTION = "diagnosis_mention", "Diagnosis Mention"
-        PROCEDURE_MENTION = "procedure_mention", "Procedure Mention"
-        MEDICATION = "medication", "Medication"
-        HISTORY = "history", "History"
-        OTHER = "other", "Other"
+class DocumentationQuery(TenantScopedModel):
+    """Query against a signed note; blocks billing until answered."""
 
-    encounter = models.ForeignKey(
-        Encounter, on_delete=models.CASCADE, related_name="clinical_facts"
+    case = models.ForeignKey(
+        "claims.Case",
+        on_delete=models.CASCADE,
+        related_name="documentation_queries",
     )
-    fact_type = models.CharField(max_length=64, choices=FactType.choices)
-    text = models.TextField()
-    evidence_span = models.TextField(blank=True)
-    speaker = models.CharField(max_length=64, blank=True)
-    confidence = models.FloatField(default=0.0)
-    source = models.CharField(max_length=64, default="nlp")
-
-    class Meta:
-        db_table = "clinical_facts"
-
-
-class ProposedCode(TimeStampedModel):
-    class CodeSystem(models.TextChoices):
-        ICD10 = "ICD10", "ICD-10"
-        CPT = "CPT", "CPT"
-        EM = "EM", "E/M"
-        HCPCS = "HCPCS", "HCPCS"
-
-    class Status(models.TextChoices):
-        PROPOSED = "proposed", "Proposed"
-        CONFIRMED = "confirmed", "Confirmed"
-        REJECTED = "rejected", "Rejected"
-
-    encounter = models.ForeignKey(
-        Encounter, on_delete=models.CASCADE, related_name="proposed_codes"
+    note = models.ForeignKey(
+        ConsultationNote,
+        on_delete=models.CASCADE,
+        related_name="documentation_queries",
     )
-    session = models.ForeignKey(
-        EncounterSession,
+    reason = models.CharField(max_length=32, choices=QueryReason.choices)
+    question = models.TextField()
+    raised_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="documentation_queries_raised",
+        db_column="raised_by",
+    )
+    raised_at = models.DateTimeField()
+    status = models.CharField(
+        max_length=32,
+        choices=QueryStatus.choices,
+        default=QueryStatus.OPEN,
+    )
+    response_note = models.ForeignKey(
+        ConsultationNote,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="proposed_codes",
+        related_name="answered_queries",
     )
-    code_system = models.CharField(max_length=16, choices=CodeSystem.choices)
-    code = models.CharField(max_length=32)
-    description = models.CharField(max_length=512, blank=True)
-    evidence_text = models.TextField(blank=True)
-    start_time = models.CharField(max_length=32, blank=True)
-    end_time = models.CharField(max_length=32, blank=True)
-    confidence = models.FloatField(default=0.0)
-    proposed_by = models.CharField(max_length=64, default="system")
-    status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.PROPOSED
-    )
+    responded_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        db_table = "proposed_codes"
-
-
-class AttestedCode(TimeStampedModel):
-    class Status(models.TextChoices):
-        ACCEPTED = "accepted", "Accepted"
-        MODIFIED = "modified", "Modified"
-        REJECTED = "rejected", "Rejected"
-
-    encounter = models.ForeignKey(
-        Encounter, on_delete=models.CASCADE, related_name="attested_codes"
-    )
-    proposed_code = models.ForeignKey(
-        ProposedCode,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="attestations",
-    )
-    clinician = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="attested_codes"
-    )
-    code_system = models.CharField(max_length=16, choices=ProposedCode.CodeSystem.choices)
-    code = models.CharField(max_length=32)
-    description = models.CharField(max_length=512, blank=True)
-    status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.ACCEPTED
-    )
-    attested_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = "attested_codes"
+        db_table = "documentation_query"

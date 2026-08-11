@@ -5,22 +5,21 @@ from apps.preauth.models import PreAuthRequest, PriorAuthPolicy
 
 @admin.register(PriorAuthPolicy)
 class PriorAuthPolicyAdmin(admin.ModelAdmin):
-    list_display = ("id", "payer", "cpt_code", "pre_auth_required", "is_active")
-    list_filter = ("pre_auth_required", "is_active")
-    search_fields = ("cpt_code",)
-    raw_id_fields = ("payer",)
+    list_display = ("id", "payer", "service_code", "service_label", "requirement")
+    list_filter = ("requirement",)
+    search_fields = ("service_code", "service_label", "policy_ref", "payer")
 
 
 @admin.register(PreAuthRequest)
 class PreAuthRequestAdmin(admin.ModelAdmin):
     list_display = (
         "id",
-        "claim",
-        "result",
-        "auth_status",
-        "aggregate_action",
-        "confidence_score",
-        "checked_at",
+        "case",
+        "requirement",
+        "review_status",
+        "submission_status",
+        "payer_decision",
+        "approval_likelihood",
     )
-    list_filter = ("result", "aggregate_action", "auth_status", "policy_pre_auth_required")
-    raw_id_fields = ("claim", "agent_run")
+    list_filter = ("requirement", "review_status", "submission_status", "payer_decision")
+    raw_id_fields = ("tenant", "case")

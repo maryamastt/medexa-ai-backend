@@ -1,497 +1,868 @@
+"""
+Patients, Coverage, Case workflow, Payer intelligence, Inpatient — finalDatabaseStruct.txt
+§3.3.2, §3.3.3 (diagnosis/service_line/supporting_doc), §3.3.4, §3.3.12, §3.3.13.
+"""
+from __future__ import annotations
+
+import uuid
+
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
-from apps.accounts.models import Facility, Organization, TimeStampedModel
+from apps.common.encryption import decrypt, encrypt, hash_value
+from apps.common.enums import *  # noqa: F403
+from apps.common.fields import CIEmailField
+from apps.common.models import SoftDeleteModel, TenantScopedModel, TimestampedModel
 
 
-class Payer(TimeStampedModel):
-    """Insurance company (Daman, ENAYA, Sukoon, NEXTCARE, Neuron)."""
+# ---------------------------------------------------------------------------
+# §3.3.13 Reference dictionaries (global, no tenant_id) — structure only, not
+# seeded with code data in this pass.
+# ---------------------------------------------------------------------------
 
-    code = models.CharField(max_length=64, unique=True)
-    name = models.CharField(max_length=255)
-    country = models.CharField(max_length=64, default="AE")
-    logo_url = models.URLField(blank=True)
-    default_sla_minutes = models.PositiveIntegerField(default=240)
-    contact_email = models.EmailField(blank=True)
-    # Cached intelligence for /payers cards (refresh from analytics)
-    claims_last_7d = models.PositiveIntegerField(default=0)
-    approval_rate = models.FloatField(default=0.0)
-    denial_rate = models.FloatField(default=0.0)
-    inpatient_share = models.FloatField(default=0.0)
-    is_active = models.BooleanField(default=True)
+
+class DictCpt(models.Model):
+    """CPT / DHA-service activity code dictionary. Global."""
+
+    code = models.TextField(primary_key=True)
+    description = models.TextField()
+    group_name = models.TextField(null=True, blank=True)
+    active = models.BooleanField(default=True)
 
     class Meta:
-        db_table = "payers"
+        db_table = "dict_cpt"
 
     def __str__(self):
-        return self.name
+        return self.code
 
 
-class PayerPlaybookItem(TimeStampedModel):
-    """Learned bullets on /payers playbook cards."""
+class DictIcd10cm(models.Model):
+    """ICD-10-CM diagnosis code dictionary. Global."""
 
-    payer = models.ForeignKey(Payer, on_delete=models.CASCADE, related_name="playbook_items")
-    text = models.CharField(max_length=512)
-    sort_order = models.PositiveIntegerField(default=0)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = "payer_playbook_items"
-        ordering = ["sort_order", "id"]
-
-
-class SlaPolicy(TimeStampedModel):
-    """SLA minutes used for inbox / home strip countdowns."""
-
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="sla_policies"
-    )
-    payer = models.ForeignKey(
-        Payer, on_delete=models.CASCADE, null=True, blank=True, related_name="sla_policies"
-    )
-    workflow_step = models.CharField(max_length=64)  # eligibility|preauth|review|submission…
-    sla_minutes = models.PositiveIntegerField(default=240)
-    is_active = models.BooleanField(default=True)
+    code = models.TextField(primary_key=True)
+    description = models.TextField()
+    active = models.BooleanField(default=True)
 
     class Meta:
-        db_table = "sla_policies"
-        unique_together = ("organization", "payer", "workflow_step")
-
-
-class Patient(TimeStampedModel):
-    """ALP-67 — demographics for UAE payer matching + ijaza patient strip."""
-
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="patients"
-    )
-    facility = models.ForeignKey(
-        Facility,
-        on_delete=models.PROTECT,
-        related_name="patients",
-        null=True,
-        blank=True,
-    )
-    mrn = models.CharField(max_length=64)
-    first_name = models.CharField(max_length=128)
-    last_name = models.CharField(max_length=128)
-    date_of_birth = models.DateField(null=True, blank=True)
-    gender = models.CharField(max_length=32, blank=True)
-    emirates_id = models.CharField(
-        max_length=64,
-        blank=True,
-        db_index=True,
-        help_text="Required before claim generation (UAE payer demographic matching).",
-    )
-    phone = models.CharField(max_length=32, blank=True)
-    email = models.EmailField(blank=True)
-    nationality = models.CharField(max_length=64, blank=True)
-    preferred_language = models.CharField(max_length=32, blank=True, default="en")
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = "patients"
-        unique_together = ("organization", "mrn")
-        indexes = [
-            models.Index(fields=["organization", "emirates_id"]),
-        ]
+        db_table = "dict_icd10cm"
 
     def __str__(self):
-        return f"{self.first_name} {self.last_name} ({self.mrn})"
+        return self.code
+
+
+class DictDdc(models.Model):
+    """DHA Diagnosis/Denial Data Codes dictionary. Global."""
+
+    code = models.TextField(primary_key=True)
+    description = models.TextField()
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "dict_ddc"
+
+    def __str__(self):
+        return self.code
+
+
+class DictIrdrg(models.Model):
+    """IR-DRG code dictionary. Global."""
+
+    code = models.TextField(primary_key=True)
+    description = models.TextField()
+    kind = models.TextField(null=True, blank=True)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "dict_irdrg"
+
+    def __str__(self):
+        return self.code
+
+
+class DenialCode(models.Model):
+    """DHA denial-reason code dictionary. Global."""
+
+    code = models.TextField(primary_key=True)
+    description = models.TextField()
+    family = models.CharField(max_length=8, choices=DenialFamily.choices)
+
+    class Meta:
+        db_table = "denial_code"
+        indexes = [models.Index(fields=["family"])]
+
+    def __str__(self):
+        return self.code
+
+
+# ---------------------------------------------------------------------------
+# §3.3.13 Payer Intelligence (global + tenant-scoped)
+# ---------------------------------------------------------------------------
+
+
+class Payer(SoftDeleteModel):
+    """Insurer in the eClaimLink registry. Global (no tenant)."""
+
+    payer_code = models.TextField(unique=True)
+    name = models.TextField()
+    license = models.TextField(null=True, blank=True)
+    type = models.CharField(
+        max_length=32, choices=PayerType.choices, default=PayerType.INSURANCE
+    )
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "payer"
+
+    def __str__(self):
+        return f"{self.payer_code} — {self.name}"
 
     @property
-    def full_name(self):
-        return f"{self.first_name} {self.last_name}".strip()
+    def code(self):
+        return self.payer_code
 
 
-class Coverage(TimeStampedModel):
-    class Status(models.TextChoices):
-        ACTIVE = "active", "Active"
-        EXPIRED = "expired", "Expired"
-        SUSPENDED = "suspended", "Suspended"
+class Tpa(SoftDeleteModel):
+    """Third-Party Administrator channel. Global (no tenant)."""
+
+    tpa_code = models.TextField(unique=True)
+    name = models.TextField()
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "tpa"
+
+    def __str__(self):
+        return f"{self.tpa_code} — {self.name}"
+
+
+class PayerPlaybook(TenantScopedModel):
+    """Per-payer intelligence container (one per payer, per tenant)."""
+
+    payer = models.ForeignKey(
+        Payer, on_delete=models.CASCADE, related_name="playbooks"
+    )
+    summary = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "payer_playbook"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "payer"], name="uniq_payer_playbook_tenant_payer"
+            )
+        ]
+
+
+class PayerInsight(TenantScopedModel):
+    """Single learned fact about a payer."""
+
+    payer = models.ForeignKey(
+        Payer, on_delete=models.CASCADE, related_name="insights"
+    )
+    playbook = models.ForeignKey(
+        PayerPlaybook,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="insights",
+    )
+    text = models.TextField()
+    kind = models.CharField(max_length=32, choices=PayerInsightKind.choices)
+    learned_from = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "payer_insight"
+
+
+class PayerStats(models.Model):
+    """Rolled-up per-payer performance for a period (no soft-delete)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="payer_stats",
+        db_column="tenant_id",
+    )
+    payer = models.ForeignKey(
+        Payer, on_delete=models.CASCADE, related_name="stats"
+    )
+    period = models.TextField()
+    approval_rate = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    denial_rate = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    avg_turnaround_mins = models.IntegerField(null=True, blank=True)
+    computed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "payer_stats"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "payer", "period"],
+                name="uniq_payer_stats_tenant_payer_period",
+            )
+        ]
+
+
+# ---------------------------------------------------------------------------
+# §3.3.2 Patients & Coverage
+# ---------------------------------------------------------------------------
+
+
+class Patient(TenantScopedModel):
+    """Patient/member — PHI identifiers envelope-encrypted."""
+
+    emirates_id_enc = models.BinaryField()
+    emirates_id_hash = models.TextField()
+    mrn = models.TextField(null=True, blank=True)
+    full_name_enc = models.BinaryField()
+    date_of_birth = models.DateField(null=True, blank=True)
+    gender = models.CharField(
+        max_length=32, choices=Gender.choices, null=True, blank=True
+    )
+    nationality = models.TextField(null=True, blank=True)
+    contact_phone_enc = models.BinaryField(null=True, blank=True)
+    contact_email = CIEmailField(null=True, blank=True)
+    fhir_patient_id = models.TextField(null=True, blank=True)
+    source = models.CharField(
+        max_length=32, choices=PatientSource.choices, default=PatientSource.SCRIBE
+    )
+
+    class Meta:
+        db_table = "patient"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "emirates_id_hash"],
+                name="uniq_patient_tenant_emirates_id_hash",
+            )
+        ]
+
+    def set_emirates_id(self, plain: str) -> None:
+        self.emirates_id_enc = encrypt(plain)
+        self.emirates_id_hash = hash_value(plain)
+
+    def get_emirates_id(self) -> str | None:
+        return decrypt(self.emirates_id_enc)
+
+    def set_full_name(self, plain: str) -> None:
+        self.full_name_enc = encrypt(plain)
+
+    def get_full_name(self) -> str | None:
+        return decrypt(self.full_name_enc)
+
+    def __str__(self):
+        return f"Patient {self.mrn or self.pk}"
+
+
+class Coverage(TenantScopedModel):
+    """Patient insurance coverage with a payer."""
 
     patient = models.ForeignKey(
         Patient, on_delete=models.CASCADE, related_name="coverages"
     )
-    payer = models.ForeignKey(Payer, on_delete=models.PROTECT, related_name="coverages")
-    member_id = models.CharField(max_length=128)
-    policy_number = models.CharField(max_length=128, blank=True)
-    plan_name = models.CharField(max_length=255, blank=True)
-    network = models.CharField(max_length=128, blank=True)
+    payer = models.ForeignKey(
+        Payer, on_delete=models.PROTECT, related_name="coverages"
+    )
+    tpa = models.ForeignKey(
+        Tpa,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="coverages",
+    )
+    member_id_enc = models.BinaryField()
+    member_id_hash = models.TextField()
+    policy_number_enc = models.BinaryField(null=True, blank=True)
+    plan_name = models.TextField(null=True, blank=True)
+    coverage_type = models.TextField(null=True, blank=True)
+    network_status = models.CharField(
+        max_length=32,
+        choices=NetworkStatus.choices,
+        default=NetworkStatus.UNKNOWN,
+    )
     effective_from = models.DateField(null=True, blank=True)
     effective_to = models.DateField(null=True, blank=True)
-    status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.ACTIVE
+    deductible_aed = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
     )
-
-    class Meta:
-        db_table = "coverages"
-
-    def __str__(self):
-        return f"{self.payer.code}:{self.member_id}"
-
-
-class Claim(TimeStampedModel):
-    """ALP-69 — claim header. Status transitions only via ClaimStatusService."""
-
-    class Status(models.TextChoices):
-        # Ticket ALP-69 / ALP-71 lifecycle (lowercase_snake in DB)
-        READY_FOR_ELIGIBILITY = "ready_for_eligibility", "Ready for Eligibility"
-        ELIGIBILITY_FAILED = "eligibility_failed", "Eligibility Failed"
-        ELIGIBILITY_PENDING = "eligibility_pending", "Eligibility Pending"
-        ELIGIBILITY_DONE = "eligibility_done", "Eligibility Done"
-        READY_FOR_PREAUTH = "ready_for_preauth", "Ready for Pre-Auth"
-        PREAUTH_PENDING = "preauth_pending", "Pre-Auth Pending"
-        PREAUTH_DONE = "preauth_done", "Pre-Auth Done"
-        PENDING_HUMAN_REVIEW = "pending_human_review", "Pending Human Review"
-        UNDER_REVIEW = "under_review", "Under Review"
-        APPROVED = "approved", "Approved"
-        OVERRIDDEN = "overridden", "Overridden"
-        ESCALATED = "escalated", "Escalated"
-        SUBMITTED = "submitted", "Submitted"
-        SUBMISSION_FAILED = "submission_failed", "Submission Failed"
-        ADJUDICATED = "adjudicated", "Adjudicated"
-        RECONCILED = "reconciled", "Reconciled"
-        UNDERPAID = "underpaid", "Underpaid"
-        APPEAL_SUBMITTED = "appeal_submitted", "Appeal Submitted"
-        APPEAL_WON = "appeal_won", "Appeal Won"
-        APPEAL_LOST = "appeal_lost", "Appeal Lost"
-
-    class ClaimType(models.TextChoices):
-        OUTPATIENT = "outpatient", "Outpatient"
-        INPATIENT = "inpatient", "Inpatient"
-
-    class PipelineStage(models.TextChoices):
-        INTAKE = "intake", "Intake"
-        AI_AGENT = "ai_agent", "AI Agent"
-        HUMAN_REVIEW = "human_review", "Human Review"
-        SUBMISSION = "submission", "Submission"
-        PAYER = "payer", "Payer"
-        SETTLED = "settled", "Settled"
-
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="claims"
+    deductible_remaining_aed = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
     )
-    facility = models.ForeignKey(
-        Facility, on_delete=models.PROTECT, related_name="claims"
-    )
-    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="claims")
-    payer = models.ForeignKey(Payer, on_delete=models.PROTECT, related_name="claims")
-    coverage = models.ForeignKey(
-        Coverage,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="claims",
-    )
-    encounter = models.OneToOneField(
-        "encounters.Encounter",
-        on_delete=models.PROTECT,
-        related_name="claim",
-        null=True,
-        blank=True,
-    )
-    claim_number = models.CharField(max_length=64, unique=True)
-    claim_type = models.CharField(
-        max_length=32, choices=ClaimType.choices, default=ClaimType.OUTPATIENT
-    )
+    referral_required = models.BooleanField(null=True, blank=True)
     status = models.CharField(
         max_length=32,
-        choices=Status.choices,
-        default=Status.READY_FOR_ELIGIBILITY,
-        db_index=True,
+        choices=CoverageStatus.choices,
+        default=CoverageStatus.UNKNOWN,
     )
-    # Ticket "agent_stage" — kept separate from status for Journey / monitor UI
-    agent_stage = models.CharField(max_length=64, blank=True, default="eligibility")
-    pipeline_stage = models.CharField(
-        max_length=32, choices=PipelineStage.choices, default=PipelineStage.AI_AGENT
-    )
-    journey_percent = models.PositiveSmallIntegerField(default=0)
-    service_date = models.DateField(null=True, blank=True)
-    procedure_summary = models.CharField(max_length=512, blank=True)
-    sla_due_at = models.DateTimeField(null=True, blank=True)
-    assigned_to = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="assigned_claims",
-    )
-    # Claim detail / AI board cards
-    agent_recommendation = models.CharField(max_length=128, blank=True)
-    recommendation_score = models.FloatField(null=True, blank=True)
-    governing_rule_code = models.CharField(max_length=64, blank=True)
-    data_completeness_score = models.PositiveSmallIntegerField(default=0)
-    payment_likelihood = models.FloatField(null=True, blank=True)
-    denial_likelihood = models.FloatField(null=True, blank=True)
-    avg_payer_response_minutes = models.PositiveIntegerField(null=True, blank=True)
-    risk_flags = models.JSONField(default=list, blank=True)
-    improvement_levers = models.JSONField(default=list, blank=True)
-    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    currency = models.CharField(max_length=8, default="AED")
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="created_claims",
-    )
+    fhir_coverage_id = models.TextField(null=True, blank=True)
 
     class Meta:
-        db_table = "claims"
+        db_table = "coverage"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "payer", "member_id_hash"],
+                name="uniq_coverage_tenant_payer_member_hash",
+            )
+        ]
+
+    def set_member_id(self, plain: str) -> None:
+        self.member_id_enc = encrypt(plain)
+        self.member_id_hash = hash_value(plain)
+
+    def get_member_id(self) -> str | None:
+        return decrypt(self.member_id_enc)
+
+    def set_policy_number(self, plain: str | None) -> None:
+        self.policy_number_enc = encrypt(plain) if plain else None
+
+    def get_policy_number(self) -> str | None:
+        return decrypt(self.policy_number_enc)
+
+
+# ---------------------------------------------------------------------------
+# §3.3.4 Cases / Claims workflow
+# ---------------------------------------------------------------------------
+
+
+class Case(TenantScopedModel):
+    """Outpatient claim work-item — central aggregate."""
+
+    case_ref = models.TextField()
+    patient = models.ForeignKey(
+        Patient, on_delete=models.PROTECT, related_name="cases"
+    )
+    coverage = models.ForeignKey(
+        Coverage, on_delete=models.PROTECT, related_name="cases"
+    )
+    encounter = models.ForeignKey(
+        "encounters.Encounter",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="linked_cases",
+    )
+    visit = models.ForeignKey(
+        "encounters.Visit",
+        on_delete=models.PROTECT,
+        related_name="cases",
+        db_column="visit_id",
+    )
+    consultation_note = models.ForeignKey(
+        "encounters.ConsultationNote",
+        on_delete=models.PROTECT,
+        related_name="finalized_cases",
+        db_column="consultation_note_id",
+    )
+    payer = models.ForeignKey(
+        Payer, on_delete=models.PROTECT, related_name="cases"
+    )
+    service_summary = models.TextField()
+    workflow_step = models.CharField(
+        max_length=32,
+        choices=WorkflowStep.choices,
+        default=WorkflowStep.ELIGIBILITY,
+    )
+    risk_level = models.CharField(max_length=32, choices=RiskLevel.choices)
+    readiness_score = models.IntegerField(
+        validators=[MinValueValidator(0), MaxValueValidator(100)]
+    )
+    agent_decision = models.CharField(
+        max_length=32, choices=AgentDecisionValue.choices
+    )
+    agent_explanation = models.TextField()
+    rule_cited = models.ForeignKey(
+        "rules.Rule",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_column="rule_cited",
+        related_name="cases_cited",
+    )
+    sla_minutes_remaining = models.IntegerField()
+    near_breach = models.BooleanField(default=False)
+    shadow_mode = models.BooleanField(default=False)
+    review_status = models.CharField(
+        max_length=32,
+        choices=ReviewStatus.choices,
+        default=ReviewStatus.PENDING,
+    )
+    submission_status = models.CharField(
+        max_length=32,
+        choices=SubmissionStatus.choices,
+        default=SubmissionStatus.NOT_READY,
+    )
+    decision_status = models.CharField(
+        max_length=32,
+        choices=DecisionStatus.choices,
+        default=DecisionStatus.PENDING,
+    )
+    billing_status = models.CharField(
+        max_length=32,
+        choices=BillingStatus.choices,
+        default=BillingStatus.NOT_STARTED,
+    )
+    payment_status = models.CharField(
+        max_length=32,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.NOT_DUE,
+    )
+    status = models.CharField(
+        max_length=32, choices=CaseStatus.choices, default=CaseStatus.PENDING
+    )
+    override_reason = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        db_table = "case"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "case_ref"], name="uniq_case_tenant_case_ref"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(readiness_score__gte=0, readiness_score__lte=100),
+                name="chk_case_readiness_score_0_100",
+            ),
+        ]
         indexes = [
-            models.Index(fields=["organization", "status"]),
-            models.Index(fields=["sla_due_at"]),
+            models.Index(fields=["tenant", "patient"]),
+            models.Index(fields=["tenant", "workflow_step", "review_status"]),
+            models.Index(fields=["tenant", "near_breach"]),
         ]
 
     def __str__(self):
-        return self.claim_number
+        return self.case_ref
+
+    @property
+    def claim_number(self):
+        return self.case_ref
+
+    @property
+    def organization(self):
+        return self.tenant
+
+    @property
+    def organization_id(self):
+        return self.tenant_id
 
 
-# Historical query aliases not in Status.choices (ALP-69). Skip names already
-# on Status — TextChoices forbids reassignment.
-for _name, _value in (
-    ("DRAFT", "draft"),
-    ("CODES_ATTESTED", "codes_attested"),
-    ("REJECTED", "rejected"),
-    ("SETTLED", "settled"),
-    ("DENIED", "denied"),
-):
-    if not hasattr(Claim.Status, _name):
-        setattr(Claim.Status, _name, _value)
+# Temporary back-compat alias.
+Claim = Case
 
 
-class ClaimLine(TimeStampedModel):
-    """ALP-70 — one procedure/coding row per claim."""
+class CaseStatusHistory(models.Model):
+    """Append-only ledger of status-axis changes (no updated_at / deleted_at)."""
 
-    class LineStatus(models.TextChoices):
-        OPEN = "open", "Open"
-        MATCHED = "matched", "Matched"
-        UNDERPAID = "underpaid", "Underpaid"
-        UNMATCHED = "unmatched", "Unmatched"
-
-    claim = models.ForeignKey(Claim, on_delete=models.CASCADE, related_name="lines")
-    line_number = models.PositiveIntegerField()
-    cpt_code = models.CharField(max_length=32, blank=True)
-    modifier = models.CharField(max_length=16, blank=True)
-    icd10_code = models.CharField(max_length=32, blank=True)
-    icd_codes = models.JSONField(default=list, blank=True)
-    description = models.CharField(max_length=512, blank=True)
-    units = models.DecimalField(max_digits=10, decimal_places=2, default=1)
-    unit_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    billed_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    variance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    line_status = models.CharField(
-        max_length=32, choices=LineStatus.choices, default=LineStatus.OPEN
-    )
-    denial_code = models.CharField(max_length=64, blank=True)
-    attested_code = models.ForeignKey(
-        "encounters.AttestedCode",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="claim_lines",
-    )
-
-    class Meta:
-        db_table = "claim_lines"
-        unique_together = ("claim", "line_number")
-        ordering = ["line_number"]
-
-    def recalculate_variance(self):
-        self.variance = (self.billed_amount or 0) - (self.paid_amount or 0)
-        return self.variance
-
-
-class ClaimStatusHistory(TimeStampedModel):
-    """Journey tab + pipeline timeline."""
-
-    claim = models.ForeignKey(
-        Claim, on_delete=models.CASCADE, related_name="status_history"
-    )
-    from_status = models.CharField(max_length=32, blank=True)
-    to_status = models.CharField(max_length=32)
-    from_stage = models.CharField(max_length=32, blank=True)
-    to_stage = models.CharField(max_length=32, blank=True)
-    changed_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="claim_status_changes",
-    )
-    reason = models.TextField(blank=True)
-    source = models.CharField(max_length=64, default="system")
-
-    class Meta:
-        db_table = "claim_status_history"
-        ordering = ["-created_at"]
-
-
-class ClaimMissingInfoItem(TimeStampedModel):
-    """Claim detail missing-info checklist."""
-
-    class Status(models.TextChoices):
-        OPEN = "open", "Open"
-        REQUESTED = "requested", "Requested from clinician"
-        UPLOADED = "uploaded", "Uploaded"
-        UNAVAILABLE = "unavailable", "Marked unavailable"
-        RESOLVED = "resolved", "Resolved"
-
-    claim = models.ForeignKey(
-        Claim, on_delete=models.CASCADE, related_name="missing_info_items"
-    )
-    label = models.CharField(max_length=255)
-    status = models.CharField(max_length=32, choices=Status.choices, default=Status.OPEN)
-    points_if_resolved = models.PositiveSmallIntegerField(default=0)
-    notes = models.TextField(blank=True)
-    resolved_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        db_table = "claim_missing_info_items"
-
-
-class ClaimComment(TimeStampedModel):
-    """Comments tab on claim detail."""
-
-    claim = models.ForeignKey(Claim, on_delete=models.CASCADE, related_name="comments")
-    author = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="claim_comments",
-    )
-    body = models.TextField()
-    is_internal = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = "claim_comments"
-        ordering = ["-created_at"]
-
-
-class InboxItem(TimeStampedModel):
-    """Unified `/inbox` rows: CLAIM / STAY / DENIAL / DIVERGENCE."""
-
-    class ItemType(models.TextChoices):
-        CLAIM = "claim", "Claim"
-        STAY = "stay", "Stay"
-        DENIAL = "denial", "Denial"
-        DIVERGENCE = "divergence", "Divergence"
-        PREAUTH_REVIEW = "preauth_review", "Pre-Auth Review"
-        ELIGIBILITY_REVIEW = "eligibility_review", "Eligibility Review"
-
-    class Priority(models.TextChoices):
-        LOW = "low", "Low"
-        NORMAL = "normal", "Normal"
-        HIGH = "high", "High"
-        URGENT = "urgent", "Urgent"
-        CRITICAL = "critical", "Critical"
-
-    class Status(models.TextChoices):
-        OPEN = "open", "Open"
-        IN_PROGRESS = "in_progress", "In Progress"
-        DONE = "done", "Done"
-        CLOSED = "closed", "Closed"
-        DISMISSED = "dismissed", "Dismissed"
-
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="inbox_items"
-    )
-    item_type = models.CharField(max_length=32, choices=ItemType.choices)
-    title = models.CharField(max_length=255)
-    subtitle = models.CharField(max_length=255, blank=True)
-    claim = models.ForeignKey(
-        Claim, on_delete=models.CASCADE, null=True, blank=True, related_name="inbox_items"
-    )
-    stay = models.ForeignKey(
-        "claims.Stay",
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
         on_delete=models.CASCADE,
+        related_name="case_status_histories",
+        db_column="tenant_id",
+    )
+    case = models.ForeignKey(
+        Case, on_delete=models.CASCADE, related_name="status_history"
+    )
+    field_changed = models.CharField(
+        max_length=32, choices=CaseStatusField.choices
+    )
+    from_value = models.TextField(null=True, blank=True)
+    to_value = models.TextField()
+    actor = models.TextField()
+    reason_category = models.ForeignKey(
+        "rules.ResolutionCategory",
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
-        related_name="inbox_items",
+        db_column="reason_category",
+        to_field="key",
+        related_name="case_status_history",
     )
-    denial = models.ForeignKey(
-        "denials.Denial",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="inbox_items",
+    reason_notes = models.TextField(null=True, blank=True)
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "case_status_history"
+        indexes = [
+            models.Index(fields=["tenant", "case", "changed_at"]),
+        ]
+
+
+ClaimStatusHistory = CaseStatusHistory
+
+
+# ---------------------------------------------------------------------------
+# §3.3.3 Diagnosis, ServiceLine, SupportingDoc
+# ---------------------------------------------------------------------------
+
+
+class Diagnosis(TenantScopedModel):
+    case = models.ForeignKey(
+        Case, on_delete=models.CASCADE, related_name="diagnoses"
     )
-    divergence = models.ForeignKey(
-        "agents.Divergence",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="inbox_items",
-    )
-    payer = models.ForeignKey(
-        Payer, on_delete=models.SET_NULL, null=True, blank=True, related_name="inbox_items"
-    )
-    agent_recommendation = models.CharField(max_length=128, blank=True)
-    priority = models.CharField(
-        max_length=16, choices=Priority.choices, default=Priority.NORMAL
-    )
-    status = models.CharField(max_length=32, choices=Status.choices, default=Status.OPEN)
-    sla_due_at = models.DateTimeField(null=True, blank=True)
-    assigned_to = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
+    encounter = models.ForeignKey(
+        "encounters.Encounter",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="inbox_items",
+        related_name="diagnoses",
     )
-    tab_key = models.CharField(
-        max_length=64,
-        blank=True,
-        help_text="my_work|urgent_sla|missing_info|escalated|op_auth|ip_review|denials|divergences",
+    code = models.ForeignKey(
+        DictIcd10cm,
+        on_delete=models.PROTECT,
+        db_column="code",
+        to_field="code",
+        related_name="diagnoses",
+    )
+    description = models.TextField()
+    type = models.CharField(max_length=32, choices=DiagnosisType.choices)
+    is_primary = models.BooleanField(default=False)
+    ordinal = models.IntegerField()
+
+    class Meta:
+        db_table = "diagnosis"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["case", "ordinal"], name="uniq_diagnosis_case_ordinal"
+            ),
+            models.UniqueConstraint(
+                fields=["case"],
+                condition=models.Q(is_primary=True),
+                name="uniq_diagnosis_one_primary_per_case",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "code"]),
+        ]
+
+
+class ServiceLine(TenantScopedModel):
+    case = models.ForeignKey(
+        Case, on_delete=models.CASCADE, related_name="service_lines"
+    )
+    code = models.ForeignKey(
+        DictCpt,
+        on_delete=models.PROTECT,
+        db_column="code",
+        to_field="code",
+        related_name="service_lines",
+    )
+    code_system = models.CharField(
+        max_length=32,
+        choices=ActivityCodeSystem.choices,
+        default=ActivityCodeSystem.CPT,
+    )
+    description = models.TextField()
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=1)
+    modifier = models.TextField(null=True, blank=True)
+    net_aed = models.DecimalField(max_digits=12, decimal_places=2)
+    clinician_id = models.TextField()
+    diagnosis_refs = models.JSONField(default=list, blank=True)
+    auth_required = models.BooleanField(default=False)
+    auth_decision = models.CharField(
+        max_length=32,
+        choices=DecisionStatus.choices,
+        default=DecisionStatus.PENDING,
+    )
+    doc_ready = models.BooleanField(default=False)
+    requested_amount_aed = models.DecimalField(max_digits=12, decimal_places=2)
+    approved_amount_aed = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
     )
 
     class Meta:
-        db_table = "inbox_items"
-        ordering = ["sla_due_at", "-created_at"]
+        db_table = "service_line"
+        indexes = [
+            models.Index(fields=["tenant", "case"]),
+            models.Index(fields=["code"]),
+        ]
 
 
-class Stay(TimeStampedModel):
-    """Inpatient stay cards on `/inpatient` and inbox STAY rows."""
+ClaimLine = ServiceLine
 
-    class Status(models.TextChoices):
-        ACTIVE = "active", "Active"
-        CONCURRENT_REVIEW = "concurrent_review", "Concurrent Review"
-        DISCHARGED = "discharged", "Discharged"
-        AWAITING_CODING = "awaiting_coding", "Awaiting Coding"
-        CLOSED = "closed", "Closed"
 
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="stays"
+class SupportingDoc(TenantScopedModel):
+    case = models.ForeignKey(
+        Case, on_delete=models.CASCADE, related_name="supporting_docs"
     )
-    facility = models.ForeignKey(
-        Facility, on_delete=models.PROTECT, related_name="stays"
+    filename = models.TextField()
+    kind = models.TextField()
+    state = models.CharField(
+        max_length=32,
+        choices=DocumentState.choices,
+        default=DocumentState.PROVIDED,
     )
-    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="stays")
-    payer = models.ForeignKey(
-        Payer, on_delete=models.PROTECT, null=True, blank=True, related_name="stays"
-    )
-    stay_number = models.CharField(max_length=64, unique=True)
-    status = models.CharField(max_length=32, choices=Status.choices, default=Status.ACTIVE)
-    admitted_at = models.DateTimeField(null=True, blank=True)
-    discharged_at = models.DateTimeField(null=True, blank=True)
-    day_of_stay = models.PositiveIntegerField(default=1)
-    expected_los_days = models.PositiveIntegerField(null=True, blank=True)
-    admission_auth_status = models.CharField(max_length=64, blank=True)
-    concurrent_review_status = models.CharField(max_length=64, blank=True)
-    los_variance_days = models.IntegerField(default=0)
-    assigned_to = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="assigned_stays",
-    )
-    sla_due_at = models.DateTimeField(null=True, blank=True)
+    s3_key = models.TextField(null=True, blank=True)
+    mime_type = models.TextField(null=True, blank=True)
+    uploaded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        db_table = "stays"
+        db_table = "supporting_doc"
+
+
+# ---------------------------------------------------------------------------
+# §3.3.12 Inpatient
+# ---------------------------------------------------------------------------
+
+
+class DrgPricing(SoftDeleteModel):
+    """IR-DRG weight / base-rate reference. Global."""
+
+    irdrg_code = models.TextField(unique=True)
+    description = models.TextField()
+    base_price_aed = models.DecimalField(max_digits=12, decimal_places=2)
+    relative_weight = models.DecimalField(max_digits=6, decimal_places=3)
+    avg_los_days = models.IntegerField(null=True, blank=True)
+
+    class Meta:
+        db_table = "drg_pricing"
 
     def __str__(self):
-        return self.stay_number
+        return self.irdrg_code
+
+
+class Stay(TenantScopedModel):
+    """Inpatient admission work-item."""
+
+    patient = models.ForeignKey(
+        Patient, on_delete=models.PROTECT, related_name="stays"
+    )
+    coverage = models.ForeignKey(
+        Coverage, on_delete=models.PROTECT, related_name="stays"
+    )
+    payer = models.TextField()
+    admission_type = models.CharField(
+        max_length=32, choices=AdmissionType.choices
+    )
+    ward_type = models.CharField(max_length=32, choices=WardType.choices)
+    status = models.CharField(
+        max_length=32,
+        choices=StayStatus.choices,
+        default=StayStatus.PENDING_ADMISSION_AUTH,
+    )
+    risk_level = models.CharField(max_length=32, choices=RiskLevel.choices)
+    readiness_score = models.IntegerField(
+        validators=[MinValueValidator(0), MaxValueValidator(100)]
+    )
+    drg_code = models.ForeignKey(
+        "DrgPricing",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_column="drg_code",
+        to_field="irdrg_code",
+        related_name="stays",
+    )
+    drg_price_aed = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    los_days = models.IntegerField(null=True, blank=True)
+    admitted_at = models.DateTimeField(null=True, blank=True)
+    discharged_at = models.DateTimeField(null=True, blank=True)
+    agent_decision = models.CharField(
+        max_length=32, choices=StayDecision.choices
+    )
+    review_status = models.CharField(
+        max_length=32,
+        choices=ReviewStatus.choices,
+        default=ReviewStatus.PENDING,
+    )
+    submission_status = models.CharField(
+        max_length=32,
+        choices=SubmissionStatus.choices,
+        default=SubmissionStatus.NOT_READY,
+    )
+    payer_decision = models.CharField(
+        max_length=32,
+        choices=DecisionStatus.choices,
+        default=DecisionStatus.PENDING,
+    )
+    claim_adjudication = models.CharField(
+        max_length=32,
+        choices=DecisionStatus.choices,
+        default=DecisionStatus.PENDING,
+    )
+
+    class Meta:
+        db_table = "stay"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(readiness_score__gte=0, readiness_score__lte=100),
+                name="chk_stay_readiness_score_0_100",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "status"]),
+            models.Index(fields=["tenant", "patient"]),
+            models.Index(fields=["payer"]),
+        ]
+
+
+class AdmissionInfo(TimestampedModel):
+    """Clinical admission detail for a stay (1:1)."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="admission_infos",
+        db_column="tenant_id",
+    )
+    stay = models.OneToOneField(
+        Stay, on_delete=models.CASCADE, related_name="admission_info"
+    )
+    admission_type = models.CharField(
+        max_length=32, choices=AdmissionType.choices
+    )
+    ward_type = models.CharField(max_length=32, choices=WardType.choices)
+    admitting_diagnosis = models.TextField()
+    room_number = models.TextField(null=True, blank=True)
+    expected_los_days = models.IntegerField()
+    attending_clinician_id = models.TextField()
+    admission_date = models.DateTimeField()
+
+    class Meta:
+        db_table = "admission_info"
+
+
+class ConcurrentReview(TimestampedModel):
+    """Recurring continued-stay re-authorization checkpoint (0..n per stay)."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="concurrent_reviews",
+        db_column="tenant_id",
+    )
+    stay = models.ForeignKey(
+        Stay, on_delete=models.CASCADE, related_name="concurrent_reviews"
+    )
+    sequence = models.IntegerField()
+    due_date = models.DateField()
+    preparation_status = models.CharField(
+        max_length=32,
+        choices=ReviewPreparationStatus.choices,
+        default=ReviewPreparationStatus.DRAFT,
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=ConcurrentReviewStatus.choices,
+        default=ConcurrentReviewStatus.DUE,
+    )
+    submission_status = models.CharField(
+        max_length=32,
+        choices=SubmissionStatus.choices,
+        default=SubmissionStatus.NOT_READY,
+    )
+    decision = models.CharField(
+        max_length=32,
+        choices=StayDecision.choices,
+        null=True,
+        blank=True,
+    )
+    payer_decision = models.CharField(
+        max_length=32,
+        choices=DecisionStatus.choices,
+        default=DecisionStatus.PENDING,
+    )
+    medical_necessity = models.TextField(null=True, blank=True)
+    continued_stay_justification = models.TextField()
+    days_requested = models.IntegerField()
+    days_approved = models.IntegerField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="concurrent_reviews",
+    )
+
+    class Meta:
+        db_table = "concurrent_review"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["stay", "sequence"],
+                name="uniq_concurrent_review_stay_sequence",
+            )
+        ]
+
+
+class DischargeSummary(TimestampedModel):
+    """Discharge record for a stay (1:1)."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="discharge_summaries",
+        db_column="tenant_id",
+    )
+    stay = models.OneToOneField(
+        Stay, on_delete=models.CASCADE, related_name="discharge_summary"
+    )
+    discharge_diagnosis = models.TextField()
+    disposition = models.CharField(
+        max_length=32, choices=DischargeDisposition.choices
+    )
+    drg_code = models.ForeignKey(
+        "DrgPricing",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_column="drg_code",
+        to_field="irdrg_code",
+        related_name="discharge_summaries",
+    )
+    actual_los_days = models.IntegerField()
+    summary_text = models.TextField(null=True, blank=True)
+    recorded_at = models.DateTimeField()
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="discharge_summaries",
+        db_column="recorded_by",
+    )
+
+    class Meta:
+        db_table = "discharge_summary"
+
+
+class StayCoverage(TimestampedModel):
+    """Coverage snapshot displayed for a stay (1:1)."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="stay_coverages",
+        db_column="tenant_id",
+    )
+    stay = models.OneToOneField(
+        Stay, on_delete=models.CASCADE, related_name="stay_coverage"
+    )
+    member_id_enc = models.BinaryField()
+    policy_number_enc = models.BinaryField(null=True, blank=True)
+    plan_name = models.TextField(null=True, blank=True)
+    coverage_type = models.TextField(null=True, blank=True)
+    network_status = models.CharField(
+        max_length=32,
+        choices=NetworkStatus.choices,
+        default=NetworkStatus.UNKNOWN,
+    )
+
+    class Meta:
+        db_table = "stay_coverage"
+
+    def set_member_id(self, plain: str) -> None:
+        self.member_id_enc = encrypt(plain)
+
+    def get_member_id(self) -> str | None:
+        return decrypt(self.member_id_enc)
+
+    def set_policy_number(self, plain: str | None) -> None:
+        self.policy_number_enc = encrypt(plain) if plain else None
+
+    def get_policy_number(self) -> str | None:
+        return decrypt(self.policy_number_enc)

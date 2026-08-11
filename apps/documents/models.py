@@ -1,47 +1,70 @@
-from django.conf import settings
+"""
+Confidential Document Room — finalDatabaseStruct.txt §3.3.17.
+"""
+from __future__ import annotations
+
 from django.db import models
 
-from apps.accounts.models import Organization, TimeStampedModel
-from apps.claims.models import Claim
+from apps.common.enums import DocKind
+from apps.common.fields import CIEmailField
+from apps.common.models import UUIDPrimaryKeyModel
 
 
-class Document(TimeStampedModel):
-    class DocKind(models.TextChoices):
-        CLINICAL_NOTE = "clinical_note", "Clinical Note"
-        LAB_REPORT = "lab_report", "Lab Report"
-        IMAGING = "imaging", "Imaging"
-        REFERRAL = "referral", "Referral"
-        PAYER_DOC = "payer_doc", "Payer Document"
-        PREAUTH_SUPPORT = "preauth_support", "Pre-Auth Support"
-        OTHER = "other", "Other"
+class Document(UUIDPrimaryKeyModel):
+    """Document Room metadata + storage pointer — §3.3.17 document."""
 
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="documents"
-    )
-    claim = models.ForeignKey(
-        Claim,
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
         on_delete=models.CASCADE,
-        null=True,
-        blank=True,
         related_name="documents",
+        db_column="tenant_id",
     )
-    encounter = models.ForeignKey(
-        "encounters.Encounter",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="documents",
-    )
-    kind = models.CharField(max_length=64, choices=DocKind.choices, default=DocKind.OTHER)
-    title = models.CharField(max_length=255)
-    file = models.FileField(upload_to="documents/")
-    uploaded_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="uploaded_documents",
-    )
+    blob_key = models.TextField()
+    name = models.TextField()
+    kind = models.CharField(max_length=16, choices=DocKind.choices)
+    ext = models.TextField()
+    size_bytes = models.BigIntegerField(default=0)
+    folder = models.TextField(null=True, blank=True)
+    added_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = "documents"
+        db_table = "document"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "blob_key"], name="uniq_document_tenant_blob_key"
+            )
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "folder"]),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class DocumentAccessLog(UUIDPrimaryKeyModel):
+    """Cookie-gated Document Room access audit — §3.3.17."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="document_access_logs",
+        db_column="tenant_id",
+    )
+    document = models.ForeignKey(
+        Document,
+        on_delete=models.CASCADE,
+        related_name="access_logs",
+        db_column="document_id",
+    )
+    user_email = CIEmailField()
+    action = models.TextField(default="view")
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "document_access_log"
+        indexes = [
+            models.Index(fields=["tenant", "document", "occurred_at"]),
+            models.Index(fields=["user_email"]),
+        ]

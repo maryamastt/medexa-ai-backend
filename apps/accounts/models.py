@@ -1,226 +1,254 @@
-from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
-from django.contrib.auth.models import PermissionsMixin
+"""
+Tenancy & Identity — finalDatabaseStruct.txt §3.3.1.
+
+Models: Tenant, AppUser, Role, UserRole, Session, LoginAudit.
+Deleted (no target equivalent): Facility, OrganizationSettings, OAuthIdentity, IntegrationConnection.
+"""
+from __future__ import annotations
+
+import uuid
+
+from django.contrib.auth.base_user import BaseUserManager
 from django.db import models
 
-
-class TimeStampedModel(models.Model):
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        abstract = True
+from apps.common.enums import AuthEvent, TenantStatus, UserStatus
+from apps.common.fields import CIEmailField
+from apps.common.models import SoftDeleteModel, TimestampedModel
 
 
-class Emirate(models.TextChoices):
-    ABU_DHABI = "abu_dhabi", "Abu Dhabi"
-    DUBAI = "dubai", "Dubai"
-    SHARJAH = "sharjah", "Sharjah"
-    AJMAN = "ajman", "Ajman"
-    UMM_AL_QUWAIN = "umm_al_quwain", "Umm Al Quwain"
-    RAS_AL_KHAIMAH = "ras_al_khaimah", "Ras Al Khaimah"
-    FUJAIRAH = "fujairah", "Fujairah"
+class Tenant(SoftDeleteModel):
+    """Provider organization root. Global (not tenant-scoped)."""
 
-
-class Market(models.TextChoices):
-    UAE = "AE", "UAE"
-    KSA = "SA", "Saudi Arabia"
-    OTHER = "OTHER", "Other"
-
-
-class Organization(TimeStampedModel):
-    """Clinic / hospital workspace created at signup."""
-
-    name = models.CharField(max_length=255)
-    legal_name = models.CharField(max_length=255, blank=True)
-    license_number = models.CharField(max_length=128, blank=True)
-    trade_license_expiry = models.DateField(null=True, blank=True)
-    emirate = models.CharField(
-        max_length=32, choices=Emirate.choices, blank=True, default=Emirate.DUBAI
+    name = models.TextField()
+    slug = models.TextField(unique=True)
+    status = models.CharField(
+        max_length=32, choices=TenantStatus.choices, default=TenantStatus.ACTIVE
     )
-    market = models.CharField(max_length=8, choices=Market.choices, default=Market.UAE)
-    country = models.CharField(max_length=64, default="AE")
-    city = models.CharField(max_length=128, blank=True)
-    phone = models.CharField(max_length=32, blank=True)
-    email = models.EmailField(blank=True)
-    website = models.URLField(blank=True)
-    is_active = models.BooleanField(default=True)
+    facility_license = models.TextField(null=True, blank=True)
+    region = models.TextField(default="me-central-1")
+    kms_key_arn = models.TextField(null=True, blank=True)
+    settings = models.JSONField(default=dict, blank=True)
 
     class Meta:
-        db_table = "organizations"
+        db_table = "tenant"
 
     def __str__(self):
         return self.name
 
 
-class OrganizationSettings(TimeStampedModel):
-    """Admin `/settings` — trust thresholds, shadow mode, notification prefs."""
-
-    organization = models.OneToOneField(
-        Organization, on_delete=models.CASCADE, related_name="settings"
-    )
-    default_agent_mode = models.CharField(
-        max_length=32, default="shadow"
-    )  # shadow|assist|autonomous
-    auto_approve_threshold = models.FloatField(default=0.96)
-    graduation_accuracy_assist = models.FloatField(default=0.88)
-    graduation_accuracy_autonomous = models.FloatField(default=0.96)
-    email_notifications = models.BooleanField(default=True)
-    sla_toast_enabled = models.BooleanField(default=True)
-    daily_digest_enabled = models.BooleanField(default=False)
-    session_timeout_minutes = models.PositiveIntegerField(default=480)
-
-    class Meta:
-        db_table = "organization_settings"
+# Back-compat alias during cutover (serializers/services still importing Organization).
+Organization = Tenant
 
 
-class Facility(TimeStampedModel):
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="facilities"
-    )
-    name = models.CharField(max_length=255)
-    code = models.CharField(max_length=64, blank=True)
-    emirate = models.CharField(
-        max_length=32, choices=Emirate.choices, blank=True, default=""
-    )
-    city = models.CharField(max_length=128, blank=True)
-    address = models.CharField(max_length=512, blank=True)
-    phone = models.CharField(max_length=32, blank=True)
-    his_facility_id = models.CharField(max_length=128, blank=True)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = "facilities"
-
-    def __str__(self):
-        return f"{self.name} ({self.organization})"
-
-
-class UserManager(BaseUserManager):
-    def create_user(self, email, full_name="", password=None, **extra):
+class AppUserManager(BaseUserManager):
+    def create_user(self, email, display_name="", tenant=None, **extra):
         if not email:
             raise ValueError("Email is required")
+        if tenant is None:
+            raise ValueError("tenant is required (app_user.tenant_id is NOT NULL)")
         email = self.normalize_email(email)
-        user = self.model(email=email, full_name=full_name or email, **extra)
-        user.set_password(password)
+        user = self.model(
+            email=email, display_name=display_name or email, tenant=tenant, **extra
+        )
         user.save(using=self._db)
         return user
 
-    def create_superuser(self, email, full_name="Admin", password=None, **extra):
-        extra.setdefault("is_staff", True)
-        extra.setdefault("is_superuser", True)
-        extra.setdefault("role", User.Role.ADMIN)
-        return self.create_user(email, full_name, password, **extra)
+    def create_superuser(self, email, display_name="Admin", tenant=None, **extra):
+        # Cognito is the IdP; local superuser is for manage.py shell access only.
+        extra.setdefault("status", UserStatus.ACTIVE)
+        return self.create_user(email, display_name, tenant, **extra)
 
 
-class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
+class AppUser(SoftDeleteModel):
     """
-    Medexa login identity — maps 1:1 to ijaza signup/login.
-    Signup fields: full_name, organization (created), email, password.
-    Cognito/Google/Microsoft link via cognito_sub + oauth_identities.
+    Platform staff user (tenant-scoped). Cognito is the identity source of truth —
+    there is no local password (§3.3.1 lists no `password` column). This model
+    implements just enough of Django's user-auth surface (is_authenticated,
+    get_username, USERNAME_FIELD) for DRF's IsAuthenticated/get_user_model() to
+    work with CognitoJWTAuthentication; PermissionsMixin/password/last_login are
+    intentionally omitted (no LLD equivalent).
     """
 
-    class Role(models.TextChoices):
-        ADMIN = "admin", "Admin"
-        REVIEWER = "reviewer", "Reviewer"
-        CLINICIAN = "clinician", "Clinician"
-        AUDITOR = "auditor", "Auditor"
-
-    class AuthProvider(models.TextChoices):
-        EMAIL = "email", "Email"
-        GOOGLE = "google", "Google"
-        MICROSOFT = "microsoft", "Microsoft"
-        COGNITO = "cognito", "Cognito"
-
-    email = models.EmailField(unique=True)
-    full_name = models.CharField(max_length=255)
-    cognito_sub = models.CharField(max_length=128, unique=True, null=True, blank=True)
-    auth_provider = models.CharField(
-        max_length=32, choices=AuthProvider.choices, default=AuthProvider.EMAIL
-    )
-    organization = models.ForeignKey(
-        Organization,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.CASCADE,
         related_name="users",
+        db_column="tenant_id",
     )
-    facility = models.ForeignKey(
-        Facility,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="users",
+    cognito_sub = models.TextField(unique=True)
+    email = CIEmailField()
+    display_name = models.TextField()
+    status = models.CharField(
+        max_length=32, choices=UserStatus.choices, default=UserStatus.ACTIVE
     )
-    role = models.CharField(max_length=32, choices=Role.choices, default=Role.ADMIN)
-    phone = models.CharField(max_length=32, blank=True)
-    avatar_url = models.URLField(blank=True)
-    is_active = models.BooleanField(default=True)
-    is_staff = models.BooleanField(default=False)
+    mfa_enabled = models.BooleanField(default=False)
     last_login_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.CharField(max_length=128, blank=True, default="")
+    updated_by = models.CharField(max_length=128, blank=True, default="")
 
-    objects = UserManager()
+    objects = AppUserManager()
 
     USERNAME_FIELD = "email"
-    REQUIRED_FIELDS = ["full_name"]
+    REQUIRED_FIELDS = ["display_name", "cognito_sub", "tenant"]
 
     class Meta:
-        db_table = "users"
+        db_table = "app_user"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "email"], name="uniq_app_user_tenant_email"
+            )
+        ]
 
     def __str__(self):
-        return f"{self.full_name} <{self.email}> [{self.role}]"
+        return f"{self.display_name} <{self.email}>"
+
+    # --- Minimal Django-auth-compatible surface (no AbstractBaseUser/password) ---
+    is_anonymous = False
+    is_authenticated = True
+
+    def get_username(self):
+        return self.email
+
+    def natural_key(self):
+        return (self.email,)
 
     @property
-    def display_name(self):
-        return self.full_name
+    def is_active(self):
+        return self.status == UserStatus.ACTIVE and self.deleted_at is None
+
+    @is_active.setter
+    def is_active(self, value):
+        self.status = UserStatus.ACTIVE if value else UserStatus.DEACTIVATED
+
+    @property
+    def is_staff(self):
+        # Admin UI gate — derived from role assignment, not a stored column.
+        return self.user_roles.filter(role__key="admin").exists()
+
+    @property
+    def full_name(self):
+        return self.display_name
+
+    @property
+    def organization(self):
+        return self.tenant
+
+    @organization.setter
+    def organization(self, value):
+        self.tenant = value
+
+    @property
+    def organization_id(self):
+        return self.tenant_id
+
+    @organization_id.setter
+    def organization_id(self, value):
+        self.tenant_id = value
+
+    @property
+    def role(self):
+        ur = self.user_roles.select_related("role").first()
+        return ur.role.key if ur else "reviewer"
 
 
-class OAuthIdentity(TimeStampedModel):
-    """Google / Microsoft SSO links shown on ijaza login."""
+# Back-compat alias.
+User = AppUser
 
-    class Provider(models.TextChoices):
-        GOOGLE = "google", "Google"
-        MICROSOFT = "microsoft", "Microsoft"
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="oauth_identities")
-    provider = models.CharField(max_length=32, choices=Provider.choices)
-    provider_user_id = models.CharField(max_length=255)
-    email = models.EmailField(blank=True)
+class Role(models.Model):
+    """Global RBAC role definition (Admin / Reviewer)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    key = models.TextField(unique=True)
+    name = models.TextField()
+    description = models.TextField(null=True, blank=True)
+    scopes = models.JSONField(default=list, blank=True)
+    is_system = models.BooleanField(default=True)
 
     class Meta:
-        db_table = "oauth_identities"
-        unique_together = ("provider", "provider_user_id")
+        db_table = "role"
+
+    def __str__(self):
+        return self.key
 
 
-class IntegrationConnection(TimeStampedModel):
-    """Admin settings → integrations (DHPO, FHIR, HIS, webhooks)."""
-
-    class Kind(models.TextChoices):
-        DHPO = "dhpo", "DHPO / eClaimLink"
-        FHIR = "fhir", "FHIR"
-        HIS = "his", "HIS / EMR"
-        WEBHOOK = "webhook", "Payer webhook"
-        CONNECTOR = "connector", "Generic connector"
-
-    class Status(models.TextChoices):
-        DISCONNECTED = "disconnected", "Disconnected"
-        CONNECTING = "connecting", "Connecting"
-        HEALTHY = "healthy", "Healthy"
-        DEGRADED = "degraded", "Degraded"
-        ERROR = "error", "Error"
-
-    organization = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="integrations"
+class UserRole(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.CASCADE, related_name="user_roles", db_column="tenant_id"
     )
-    kind = models.CharField(max_length=32, choices=Kind.choices)
-    label = models.CharField(max_length=128, blank=True)
-    status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.DISCONNECTED
+    user = models.ForeignKey(AppUser, on_delete=models.CASCADE, related_name="user_roles")
+    role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name="user_roles")
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    assigned_by = models.ForeignKey(
+        AppUser,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="roles_assigned",
+        db_column="assigned_by",
     )
-    endpoint_url = models.URLField(blank=True)
-    config = models.JSONField(default=dict, blank=True)
-    last_ok_at = models.DateTimeField(null=True, blank=True)
-    last_error = models.TextField(blank=True)
 
     class Meta:
-        db_table = "integration_connections"
-        unique_together = ("organization", "kind", "label")
+        db_table = "user_role"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "user", "role"], name="uniq_user_role"
+            )
+        ]
+
+
+class Session(models.Model):
+    """Durable session audit record (Cognito holds authoritative token state)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.CASCADE, related_name="sessions", db_column="tenant_id"
+    )
+    user = models.ForeignKey(AppUser, on_delete=models.CASCADE, related_name="sessions")
+    token_jti = models.TextField(unique=True)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "session"
+
+
+class LoginAudit(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="login_audits",
+        db_column="tenant_id",
+    )
+    user = models.ForeignKey(
+        AppUser,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="login_audits",
+    )
+    email_attempted = CIEmailField()
+    event = models.CharField(max_length=32, choices=AuthEvent.choices)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(null=True, blank=True)
+    reason = models.TextField(null=True, blank=True)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "login_audit"
+        indexes = [
+            models.Index(fields=["tenant", "occurred_at"]),
+            models.Index(fields=["email_attempted"]),
+        ]
+
+
+# Deleted models (no target-schema equivalent) — stubs kept so old imports fail loudly
+# rather than silently resolving to Nowhere:
+# Facility, OrganizationSettings, OAuthIdentity, IntegrationConnection

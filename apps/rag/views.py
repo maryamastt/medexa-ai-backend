@@ -1,48 +1,45 @@
-from rest_framework import serializers, viewsets
+from rest_framework import serializers, status, viewsets
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from apps.rag.models import EmbeddingChunk, KnowledgeDocument
-
-
-class KnowledgeDocumentSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = KnowledgeDocument
-        fields = (
-            "id",
-            "organization",
-            "title",
-            "doc_type",
-            "source_name",
-            "file",
-            "raw_text",
-            "metadata",
-            "is_active",
-            "created_at",
-        )
+from apps.rag.models import EmbeddingChunk, RagEmbedding
 
 
 class EmbeddingChunkSerializer(serializers.ModelSerializer):
     class Meta:
-        model = EmbeddingChunk
+        model = RagEmbedding
         fields = (
             "id",
-            "document",
-            "chunk_index",
+            "tenant",
+            "source_type",
+            "source_id",
             "chunk_text",
-            "embedding_model",
             "metadata",
             "created_at",
         )
-        # embedding vector omitted from list responses by default
+        read_only_fields = fields
 
 
-class KnowledgeDocumentViewSet(viewsets.ModelViewSet):
-    queryset = KnowledgeDocument.objects.all()
-    serializer_class = KnowledgeDocumentSerializer
-    filterset_fields = ("doc_type", "organization", "is_active")
-    search_fields = ("title", "source_name")
+class KnowledgeDocumentViewSet(viewsets.ViewSet):
+    """KnowledgeDocument deleted — return empty / 410."""
+
+    def list(self, request, *args, **kwargs):
+        return Response([])
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response(
+            {"detail": "KnowledgeDocument was removed in the schema rewrite."},
+            status=status.HTTP_410_GONE,
+        )
+
+    def create(self, request, *args, **kwargs):
+        return Response(
+            {"detail": "KnowledgeDocument was removed in the schema rewrite."},
+            status=status.HTTP_410_GONE,
+        )
 
 
 class EmbeddingChunkViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = EmbeddingChunk.objects.select_related("document")
+    queryset = RagEmbedding.objects.all()
     serializer_class = EmbeddingChunkSerializer
-    filterset_fields = ("document",)
+    filterset_fields = ("tenant", "source_type", "source_id")

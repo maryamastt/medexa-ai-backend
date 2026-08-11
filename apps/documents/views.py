@@ -4,31 +4,27 @@ from apps.documents.models import Document
 
 
 class DocumentSerializer(serializers.ModelSerializer):
+    organization = serializers.UUIDField(source="tenant_id", read_only=True)
+
     class Meta:
         model = Document
         fields = (
             "id",
+            "tenant",
             "organization",
-            "claim",
-            "encounter",
+            "blob_key",
+            "name",
             "kind",
-            "title",
-            "file",
-            "uploaded_by",
-            "created_at",
+            "ext",
+            "size_bytes",
+            "folder",
+            "added_at",
         )
-        read_only_fields = ("uploaded_by",)
+        read_only_fields = ("added_at",)
 
 
 class DocumentViewSet(viewsets.ModelViewSet):
-    queryset = Document.objects.select_related("organization", "claim", "encounter")
+    queryset = Document.objects.select_related("tenant")
     serializer_class = DocumentSerializer
-    filterset_fields = ("organization", "claim", "encounter", "kind")
-
-    def perform_create(self, serializer):
-        actor = (
-            self.request.user
-            if getattr(self.request.user, "is_authenticated", False)
-            else None
-        )
-        serializer.save(uploaded_by=actor)
+    filterset_fields = ("tenant", "kind", "folder")
+    search_fields = ("name", "blob_key")

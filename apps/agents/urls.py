@@ -3,52 +3,44 @@ from rest_framework.routers import DefaultRouter
 
 from apps.agents.views import (
     AgentDecisionViewSet,
-    AgentRunViewSet,
-    AgentViewSet,
     DivergenceViewSet,
-    HumanReviewViewSet,
+    GoneView,
     TrustGraduationViewSet,
 )
 
 router = DefaultRouter()
-router.register("agents", AgentViewSet)
-router.register("agent-runs", AgentRunViewSet)
-router.register("agent-decisions", AgentDecisionViewSet)
-router.register("human-reviews", HumanReviewViewSet)
-router.register("divergences", DivergenceViewSet)
-router.register("trust-graduation", TrustGraduationViewSet)
+router.register("agent-decisions", AgentDecisionViewSet, basename="agent-decision")
+router.register("divergences", DivergenceViewSet, basename="divergence")
+router.register("trust-graduation", TrustGraduationViewSet, basename="trust-graduation")
 
 urlpatterns = [path("", include(router.urls))]
 
-# Claim-scoped (mounted at /api/claim/<claim_id>/) — aarib nested surface
-agent_run_list = AgentRunViewSet.as_view({"get": "list"})
-agent_run_detail = AgentRunViewSet.as_view({"get": "retrieve"})
-agent_decision_list = AgentDecisionViewSet.as_view({"get": "list"})
-agent_decision_detail = AgentDecisionViewSet.as_view({"get": "retrieve"})
-human_review_list = HumanReviewViewSet.as_view({"get": "list", "post": "create"})
-human_review_detail = HumanReviewViewSet.as_view({"get": "retrieve"})
-divergence_list = DivergenceViewSet.as_view({"get": "list"})
-divergence_detail = DivergenceViewSet.as_view(
-    {"get": "retrieve", "patch": "partial_update"}
-)
-divergence_resolve = DivergenceViewSet.as_view({"post": "resolve"})
+# Deleted AgentRun / HumanReview — claim-scoped routes return 410.
+gone = GoneView.as_view()
 
 claim_scoped_urlpatterns = [
-    path("agent-run/", agent_run_list, name="agent-run-list"),
-    path("agent-run/<int:pk>/", agent_run_detail, name="agent-run-detail"),
-    path("agent-decision/", agent_decision_list, name="agent-decision-list"),
+    path("agent-run/", gone, name="agent-run-list"),
+    path("agent-run/<uuid:pk>/", gone, name="agent-run-detail"),
     path(
-        "agent-decision/<int:pk>/",
-        agent_decision_detail,
+        "agent-decision/",
+        AgentDecisionViewSet.as_view({"get": "list"}),
+        name="agent-decision-list",
+    ),
+    path(
+        "agent-decision/<uuid:pk>/",
+        AgentDecisionViewSet.as_view({"get": "retrieve"}),
         name="agent-decision-detail",
     ),
-    path("human-review/", human_review_list, name="human-review-list"),
-    path("human-review/<int:pk>/", human_review_detail, name="human-review-detail"),
-    path("divergence/", divergence_list, name="divergence-list"),
-    path("divergence/<int:pk>/", divergence_detail, name="divergence-detail"),
+    path("human-review/", gone, name="human-review-list"),
+    path("human-review/<uuid:pk>/", gone, name="human-review-detail"),
     path(
-        "divergence/<int:pk>/resolve/",
-        divergence_resolve,
-        name="divergence-resolve",
+        "divergence/",
+        DivergenceViewSet.as_view({"get": "list"}),
+        name="divergence-list",
+    ),
+    path(
+        "divergence/<uuid:pk>/",
+        DivergenceViewSet.as_view({"get": "retrieve"}),
+        name="divergence-detail",
     ),
 ]

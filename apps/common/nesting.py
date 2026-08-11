@@ -1,4 +1,4 @@
-"""Helpers for parent-scoped nested DRF viewsets."""
+"""Helpers for parent-scoped nested DRF viewsets (AppUser + UUID Case PKs)."""
 
 from rest_framework.exceptions import NotFound
 
@@ -8,7 +8,7 @@ class NestedViewMixin:
     Filter queryset by URL kwargs and inject parent FKs on create.
 
     Subclasses set:
-      parent_lookups = {"org_id": "organization_id", ...}
+      parent_lookups = {"claim_id": "case_id", ...}
     """
 
     parent_lookups: dict[str, str] = {}
@@ -44,6 +44,7 @@ class NestedViewMixin:
 
 
 def get_current_user(request):
+    """Return authenticated AppUser (or None)."""
     if not request or not getattr(request, "user", None):
         return None
     if not request.user.is_authenticated:
@@ -51,12 +52,13 @@ def get_current_user(request):
     return request.user
 
 
-# Back-compat
+# Back-compat alias used across views/services.
 get_profile = get_current_user
 
 
 def require_parent(model, pk, **filters):
+    """Fetch parent by UUID/str PK or raise NotFound."""
     try:
         return model.objects.get(pk=pk, **filters)
-    except model.DoesNotExist as exc:
+    except (model.DoesNotExist, ValueError, TypeError) as exc:
         raise NotFound(f"{model.__name__} not found.") from exc

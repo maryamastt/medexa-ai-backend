@@ -1,16 +1,11 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from apps.accounts.views import (
-    FacilityViewSet,
-    MeView,
-    OrganizationViewSet,
-    WorkspaceSignupView,
-)
+from apps.accounts.views import MeView, TenantViewSet, WorkspaceSignupView
 
 router = DefaultRouter()
-router.register("organizations", OrganizationViewSet, basename="organization")
-router.register("facilities", FacilityViewSet, basename="facility")
+router.register("organizations", TenantViewSet, basename="organization")
+router.register("tenants", TenantViewSet, basename="tenant")
 
 urlpatterns = [
     path("auth/signup/", WorkspaceSignupView.as_view(), name="workspace-signup"),

@@ -3,27 +3,25 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.claims.exceptions import InvalidClaimTransition
 from apps.claims.models import Claim
 from apps.common.nesting import get_profile, require_parent
 from apps.reconciliation.models import Remittance
 from apps.reconciliation.services import (
     flag_variance,
+    ingest_remittance,
     post_payment,
     resolve_variance,
     review_agent_decision,
     run_reconciliation,
 )
 from apps.reconciliation.serializers import (
-    DenialHandoffSerializer,
     FlagVarianceSerializer,
-    LedgerEntrySerializer,
     PostPaymentSerializer,
-    ReconciliationReviewSerializer,
     RemittanceSerializer,
     RemittanceWorklistSerializer,
     ResolveVarianceSerializer,
     ReviewAgentDecisionSerializer,
+    VarianceSerializer,
 )
 
 
@@ -32,69 +30,59 @@ def _ensure_reviewer(request):
     if profile is not None:
         return profile
     from django.contrib.auth import get_user_model
+    import uuid
 
     User = get_user_model()
     profile, _ = User.objects.get_or_create(
         email="system@medexa.local",
         defaults={
-            "full_name": "System Reviewer",
-            "role": "reviewer",
-            "is_staff": True,
+            "display_name": "System Reviewer",
+            "cognito_sub": f"local:system-{uuid.uuid4()}",
         },
     )
     return profile
 
 
-class RemittanceWorklistView(APIView):
-    """GET org remittance worklist for FE /reconciliation."""
+def _remittance_for_claim(claim):
+    return (
+        Remittance.objects.filter(claim_submission__claim_id=claim.case_ref)
+        .prefetch_related("lines")
+        .select_related("claim_submission")
+        .order_by("-received_at")
+        .first()
+    )
 
+
+class RemittanceWorklistView(APIView):
     @extend_schema(tags=["reconciliation"], responses={200: RemittanceWorklistSerializer(many=True)})
     def get(self, request):
         qs = (
-            Remittance.objects.select_related(
-                "claim",
-                "claim__patient",
-                "payer",
-                "agent_run",
-                "agent_run__decision",
-            )
-            .prefetch_related("reviews")
-            .order_by("-id")
+            Remittance.objects.select_related("claim_submission", "claim_submission__case", "claim_submission__payer")
+            .prefetch_related("lines")
+            .order_by("-received_at")
         )
-        org = getattr(request.user, "organization_id", None) if request.user else None
-        if org:
-            qs = qs.filter(organization_id=org)
+        tenant_id = getattr(request.user, "tenant_id", None) or getattr(
+            request.user, "organization_id", None
+        )
+        if tenant_id:
+            qs = qs.filter(tenant_id=tenant_id)
         return Response(RemittanceWorklistSerializer(qs[:200], many=True).data)
 
 
 class ReconciliationDetailView(APIView):
-    """GET latest remittance + lines + payment_status for a claim."""
-
     @extend_schema(tags=["reconciliation"], responses={200: RemittanceSerializer})
     def get(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        remittance = (
-            Remittance.objects.filter(claim=claim)
-            .prefetch_related("lines", "reviews")
-            .select_related("agent_run", "agent_run__decision")
-            .order_by("-id")
-            .first()
-        )
+        remittance = _remittance_for_claim(claim)
         if remittance is None:
             return Response(
-                {"detail": "No remittance for claim.", "claim_id": claim.id},
+                {"detail": "No remittance for claim.", "claim_id": str(claim.id)},
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(RemittanceSerializer(remittance).data)
 
 
 class ReconciliationRunView(APIView):
-    """
-    POST body (optional ERA JSON):
-      remittance_number, claim_ref, payer_code, paid_at, lines[...]
-    Or {\"remittance_id\": N} to re-run an existing remittance.
-    """
-
     @extend_schema(tags=["reconciliation"], request=None)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
@@ -103,26 +91,18 @@ class ReconciliationRunView(APIView):
         try:
             if data.get("remittance_id"):
                 remittance = Remittance.objects.get(pk=data["remittance_id"])
-                result = run_reconciliation(
-                    claim=claim, remittance=remittance, actor=profile
-                )
             else:
-                payload = dict(data) if data else None
-                if payload is None or not payload.get("remittance_number"):
+                payload = dict(data) if data else {}
+                if not payload.get("payment_reference") and not payload.get("remittance_number"):
                     return Response(
-                        {
-                            "detail": "Provide ERA payload (remittance_number, payer_code, lines) "
-                            "or remittance_id."
-                        },
+                        {"detail": "Provide ERA payload or remittance_id."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                if not payload.get("claim_ref"):
-                    payload["claim_ref"] = claim.claim_number
-                result = run_reconciliation(claim=claim, payload=payload, actor=profile)
-        except ValueError as exc:
+                payload.setdefault("claim_ref", claim.case_ref)
+                remittance = ingest_remittance(payload, tenant=claim.tenant)
+            result = run_reconciliation(remittance, actor=profile)
+        except (ValueError, Remittance.DoesNotExist) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        except InvalidClaimTransition as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(result, status=status.HTTP_201_CREATED)
 
 
@@ -136,39 +116,21 @@ class ReconciliationPostPaymentView(APIView):
         data = ser.validated_data
         remittance = None
         if data.get("remittance_id"):
-            remittance = Remittance.objects.filter(
-                pk=data["remittance_id"], claim=claim
-            ).first()
+            remittance = Remittance.objects.filter(pk=data["remittance_id"]).first()
         if remittance is None:
-            remittance = (
-                Remittance.objects.filter(claim=claim).order_by("-id").first()
-            )
+            remittance = _remittance_for_claim(claim)
         if remittance is None:
-            return Response(
-                {"detail": "No remittance for claim."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": "No remittance for claim."}, status=404)
         try:
-            entries = post_payment(
-                remittance,
-                actor=profile,
-                as_write_off=data.get("as_write_off", False),
-                note=data.get("note") or "",
-            )
-        except (ValueError, InvalidClaimTransition) as exc:
-            code = (
-                status.HTTP_409_CONFLICT
-                if isinstance(exc, InvalidClaimTransition)
-                else status.HTTP_400_BAD_REQUEST
-            )
-            return Response({"detail": str(exc)}, status=code)
+            recon = post_payment(remittance, reviewer=profile, note=data.get("note") or "")
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
         claim.refresh_from_db()
-        remittance.refresh_from_db()
         return Response(
             {
                 "claim_status": claim.status,
-                "posted_at": remittance.posted_at,
-                "entries": LedgerEntrySerializer(entries, many=True).data,
+                "posted_at": recon.posted_at,
+                "reconciliation_id": str(recon.id),
             }
         )
 
@@ -180,14 +142,11 @@ class ReconciliationFlagVarianceView(APIView):
         profile = _ensure_reviewer(request)
         ser = FlagVarianceSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        remittance = Remittance.objects.filter(claim=claim).order_by("-id").first()
+        remittance = _remittance_for_claim(claim)
         if remittance is None:
-            return Response(
-                {"detail": "No remittance for claim."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": "No remittance for claim."}, status=404)
         try:
-            review, handoff, learning, denial_info = flag_variance(
+            variance = flag_variance(
                 remittance,
                 variance_reason=ser.validated_data["variance_reason"],
                 reasoning=ser.validated_data.get("reasoning") or "",
@@ -195,24 +154,17 @@ class ReconciliationFlagVarianceView(APIView):
                 owner_name=ser.validated_data.get("owner_name") or "",
                 due_date=ser.validated_data.get("due_date"),
             )
-        except (ValueError, InvalidClaimTransition) as exc:
-            code = (
-                status.HTTP_409_CONFLICT
-                if isinstance(exc, InvalidClaimTransition)
-                else status.HTTP_400_BAD_REQUEST
-            )
-            return Response({"detail": str(exc)}, status=code)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
         claim.refresh_from_db()
-        remittance.refresh_from_db()
-        out = {
-            "claim_status": claim.status,
-            "remittance_status": remittance.status,
-            "review": ReconciliationReviewSerializer(review).data,
-            "handoff": DenialHandoffSerializer(handoff).data if handoff else None,
-            "learning": learning,
-            "denial": denial_info,
-        }
-        return Response(out)
+        return Response(
+            {
+                "claim_status": claim.status,
+                "variance": VarianceSerializer(variance).data,
+                "denial_routed": variance.routed_to_appeal,
+                "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+            }
+        )
 
 
 class ReconciliationReviewDecisionView(APIView):
@@ -222,56 +174,16 @@ class ReconciliationReviewDecisionView(APIView):
         profile = _ensure_reviewer(request)
         ser = ReviewAgentDecisionSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        data = ser.validated_data
-        remittance = None
-        if data.get("remittance_id"):
-            remittance = Remittance.objects.filter(
-                pk=data["remittance_id"], claim=claim
-            ).first()
+        remittance = _remittance_for_claim(claim)
         if remittance is None:
-            remittance = (
-                Remittance.objects.filter(claim=claim).order_by("-id").first()
-            )
-        if remittance is None:
-            return Response(
-                {"detail": "No remittance for claim."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        try:
-            result = review_agent_decision(
-                remittance,
-                action=data["action"],
-                reviewer=profile,
-                human_decision=data.get("human_decision") or "",
-                rejection_reason=data.get("rejection_reason") or "",
-                owner_name=data.get("owner_name") or "",
-                due_date=data.get("due_date"),
-            )
-        except (ValueError, InvalidClaimTransition) as exc:
-            code = (
-                status.HTTP_409_CONFLICT
-                if isinstance(exc, InvalidClaimTransition)
-                else status.HTTP_400_BAD_REQUEST
-            )
-            return Response({"detail": str(exc)}, status=code)
-        review = result.get("review")
-        handoff = result.get("handoff")
-        return Response(
-            {
-                "action": result["action"],
-                "human_review_status": result["human_review_status"],
-                "claim_status": result["claim_status"],
-                "remittance_status": result["remittance_status"],
-                "review": (
-                    ReconciliationReviewSerializer(review).data if review else None
-                ),
-                "handoff": (
-                    DenialHandoffSerializer(handoff).data if handoff else None
-                ),
-                "learning": result.get("learning"),
-                "denial": result.get("denial"),
-            }
+            return Response({"detail": "No remittance for claim."}, status=404)
+        result = review_agent_decision(
+            remittance,
+            decision=ser.validated_data["decision"],
+            reviewer=profile,
+            override_reason=ser.validated_data.get("override_reason") or "",
         )
+        return Response(result)
 
 
 class ReconciliationResolveVarianceView(APIView):
@@ -281,33 +193,23 @@ class ReconciliationResolveVarianceView(APIView):
         profile = _ensure_reviewer(request)
         ser = ResolveVarianceSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        remittance = Remittance.objects.filter(claim=claim).order_by("-id").first()
+        remittance = _remittance_for_claim(claim)
         if remittance is None:
-            return Response(
-                {"detail": "No remittance for claim."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return Response({"detail": "No remittance for claim."}, status=404)
         try:
-            review = resolve_variance(
+            variance = resolve_variance(
                 remittance,
                 outcome=ser.validated_data["outcome"],
                 reviewer=profile,
                 resolved_amount=ser.validated_data.get("resolved_amount"),
             )
-        except (ValueError, InvalidClaimTransition) as exc:
-            code = (
-                status.HTTP_409_CONFLICT
-                if isinstance(exc, InvalidClaimTransition)
-                else status.HTTP_400_BAD_REQUEST
-            )
-            return Response({"detail": str(exc)}, status=code)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=400)
         claim.refresh_from_db()
-        remittance.refresh_from_db()
         return Response(
             {
                 "claim_status": claim.status,
-                "remittance_status": remittance.status,
-                "posted_at": remittance.posted_at,
-                "review": ReconciliationReviewSerializer(review).data,
+                "variance": VarianceSerializer(variance).data,
+                "outcome": getattr(variance, "case_status", None),
             }
         )

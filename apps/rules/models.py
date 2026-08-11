@@ -1,179 +1,208 @@
-from django.conf import settings
+"""
+Rules & Exceptions Engine — finalDatabaseStruct.txt §3.3.10.
+
+Deleted (no target equivalent): RuleCitation.
+"""
+from __future__ import annotations
+
 from django.db import models
 
-from apps.accounts.models import Organization, TimeStampedModel
-from apps.claims.models import Payer
+from apps.common.enums import (
+    RegulatoryAuthority,
+    RegulatoryCategory,
+    RuleSource,
+    RuleStatus,
+    WorkflowStep,
+)
+from apps.common.models import SoftDeleteModel, UUIDPrimaryKeyModel
 
 
-class Rule(TimeStampedModel):
-    """Knowledge rule: layer (rule_type) × workflow step (which agent)."""
+class Rule(SoftDeleteModel):
+    """
+    Rules Engine entry. tenant NULL = Medexa-global; non-null = tenant-scoped.
+    SoftDeleteModel + nullable tenant (not TenantScopedModel) — §3.3.10.
+    """
 
-    class RuleType(models.TextChoices):
-        MEDEXA = "MEDEXA", "Medexa"
-        REGULATORY = "REGULATORY", "Regulatory"
-
-    class WorkflowStep(models.TextChoices):
-        ELIGIBILITY = "eligibility", "Eligibility"
-        PREAUTH = "preauth", "Pre-Authorization"
-        SUBMISSION = "submission", "Claim Submission"
-        RECONCILIATION = "reconciliation", "Reconciliation"
-        DENIAL = "denial", "Denial"
-
-    class CodeSystem(models.TextChoices):
-        ICD10 = "ICD10", "ICD-10"
-        CPT = "CPT", "CPT"
-        HCPCS = "HCPCS", "HCPCS"
-
-    class Action(models.TextChoices):
-        BLOCK = "BLOCK", "Block"
-        FLAG = "FLAG", "Flag"
-        WARN = "WARN", "Warn"
-
-    class Severity(models.TextChoices):
-        CRITICAL = "CRITICAL", "Critical"
-        HIGH = "HIGH", "High"
-        MEDIUM = "MEDIUM", "Medium"
-        LOW = "LOW", "Low"
-
-    class Source(models.TextChoices):
-        MANUAL = "manual", "Manual"
-        ECLAIMLINK = "eClaimLink", "eClaimLink"
-        DIVERGENCE = "divergence", "Divergence"
-
-    class Status(models.TextChoices):
-        PENDING = "pending", "Pending"  # learned: awaiting activate/decline/modify
-        ACTIVE = "active", "Active"
-        REPLACED = "replaced", "Replaced"
-        RETIRED = "retired", "Retired"
-        DECLINED = "declined", "Declined"  # learned: human declined
-
-    rule_id = models.BigAutoField(primary_key=True)
-    organization = models.ForeignKey(
-        Organization,
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
         related_name="rules",
+        db_column="tenant_id",
     )
-    # Not globally unique: history rows share rule_code; one live row (effective_to null).
-    rule_code = models.CharField(max_length=64, db_index=True)
-    name = models.CharField(max_length=255)
-    rule_type = models.CharField(max_length=32, choices=RuleType.choices)
-    workflow_step = models.CharField(
-        max_length=32,
-        choices=WorkflowStep.choices,
-        null=True,
-        blank=True,
-    )
-    payer = models.ForeignKey(
-        Payer,
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="rules",
-    )
-    code_system = models.CharField(
-        max_length=16,
-        choices=CodeSystem.choices,
-        blank=True,
-        default="",
-    )
-    code = models.CharField(max_length=32, null=True, blank=True)
-    condition_json = models.JSONField(default=dict)
-    action = models.CharField(
-        max_length=16, choices=Action.choices, default=Action.FLAG
-    )
-    severity = models.CharField(
-        max_length=16, choices=Severity.choices, default=Severity.MEDIUM
-    )
+    code = models.TextField()
     source = models.CharField(
-        max_length=32, choices=Source.choices, default=Source.MANUAL
+        max_length=32, choices=RuleSource.choices, default=RuleSource.MEDEXA
     )
+    payer = models.TextField(null=True, blank=True)
+    workflow_step = models.CharField(max_length=32, choices=WorkflowStep.choices)
+    scope = models.TextField()
+    condition = models.TextField()
+    handling = models.TextField()
+    provenance = models.TextField()
     status = models.CharField(
-        max_length=16, choices=Status.choices, default=Status.ACTIVE
+        max_length=32, choices=RuleStatus.choices, default=RuleStatus.ACTIVE
     )
-    # null effective_to = currently live version
+    added_from = models.TextField(null=True, blank=True)
     effective_from = models.DateField(null=True, blank=True)
     effective_to = models.DateField(null=True, blank=True)
-    is_active = models.BooleanField(default=True)
-    # Learned-rule provenance + support
-    scenario_key = models.CharField(max_length=255, blank=True, default="", db_index=True)
-    support_count = models.PositiveIntegerField(default=0)
-    source_divergence = models.ForeignKey(
-        "agents.Divergence",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="triggered_learned_rules",
-    )
-    superseded_by = models.ForeignKey(
-        "self",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="supersedes",
-    )
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="created_rules",
-    )
+    created_by = models.CharField(max_length=128, blank=True, default="")
+    updated_by = models.CharField(max_length=128, blank=True, default="")
 
     class Meta:
-        db_table = "rules"
+        db_table = "rule"
         constraints = [
             models.UniqueConstraint(
-                fields=["rule_code"],
-                condition=models.Q(effective_to__isnull=True),
-                name="uniq_live_rule_code",
+                fields=["tenant", "code"], name="uniq_rule_tenant_code"
             )
+        ]
+        indexes = [
+            models.Index(fields=["payer", "workflow_step"]),
+            models.Index(fields=["status"]),
         ]
 
     def __str__(self):
-        return f"{self.rule_code}: {self.name} [{self.status}]"
+        return self.code
+
+    @property
+    def rule_code(self):
+        return self.code
 
 
-class RuleCitation(TimeStampedModel):
-    """
-    Per agent-run evaluation record for Claim Room.
-    One row per rule evaluated on a run (PASS or FAIL + detail).
-    """
+class RuleVersion(UUIDPrimaryKeyModel):
+    """Immutable versioned rule definition — §3.3.10 rule_version."""
 
-    class Result(models.TextChoices):
-        PASS = "PASS", "Pass"
-        FAIL = "FAIL", "Fail"
-
-    citation_id = models.BigAutoField(primary_key=True)
-    agent_run = models.ForeignKey(
-        "agents.AgentRun",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="rule_citations",
-    )
     rule = models.ForeignKey(
         Rule,
         on_delete=models.CASCADE,
-        related_name="run_citations",
+        related_name="versions",
+        db_column="rule_id",
     )
-    result = models.CharField(
-        max_length=8, choices=Result.choices, blank=True, default=""
-    )
-    detail = models.TextField(blank=True, default="")
-    title = models.CharField(max_length=255, blank=True, default="")
-    reference = models.CharField(max_length=255, blank=True, default="")
-    url = models.URLField(blank=True, default="")
-    excerpt = models.TextField(blank=True, default="")
+    version = models.IntegerField()
+    ruleset_version = models.TextField()
+    effective_date = models.DateField()
+    definition = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = "rule_citations"
-        ordering = ["-created_at", "citation_id"]
+        db_table = "rule_version"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["rule", "version"], name="uniq_rule_version"
+            )
+        ]
         indexes = [
-            models.Index(fields=["agent_run", "result"]),
-            models.Index(fields=["rule"]),
+            models.Index(fields=["rule", "effective_date"]),
+        ]
+
+
+class BrvrRule(SoftDeleteModel):
+    """eClaimLink BRVR register row (global) — §3.3.10."""
+
+    ecl_vr_id = models.TextField(unique=True)
+    object = models.TextField()
+    element = models.TextField()
+    rule = models.TextField()
+    transactions = models.JSONField(default=list, blank=True)
+    local = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "brvr_rule"
+        indexes = [
+            models.Index(fields=["object", "element"]),
         ]
 
     def __str__(self):
-        return f"Citation {self.citation_id}: {self.rule_id} {self.result or self.title}"
+        return self.ecl_vr_id
+
+
+class RegulatoryRule(SoftDeleteModel):
+    """DHA/DHIC regulatory ruleset (global) — §3.3.10."""
+
+    key = models.TextField(unique=True)
+    category = models.CharField(max_length=32, choices=RegulatoryCategory.choices)
+    title = models.TextField()
+    short_label = models.TextField(null=True, blank=True)
+    citation = models.TextField()
+    summary = models.TextField()
+    full_text = models.TextField()
+    deadline_days = models.IntegerField(null=True, blank=True)
+    stages = models.JSONField(null=True, blank=True)
+    penalty_aed = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    penalty_note = models.TextField(null=True, blank=True)
+    authority = models.CharField(
+        max_length=16,
+        choices=RegulatoryAuthority.choices,
+        default=RegulatoryAuthority.DHA,
+    )
+    custom = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "regulatory_rule"
+        indexes = [
+            models.Index(fields=["category"]),
+        ]
+
+    def __str__(self):
+        return self.key
+
+
+class AdmissionRule(SoftDeleteModel):
+    """Inpatient admission / continued-stay rule — §3.3.10 (nullable tenant)."""
+
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="admission_rules",
+        db_column="tenant_id",
+    )
+    code = models.TextField()
+    payer = models.TextField()
+    scope = models.TextField()
+    condition = models.TextField()
+    handling = models.TextField()
+    provenance = models.TextField()
+    status = models.CharField(
+        max_length=32, choices=RuleStatus.choices, default=RuleStatus.ACTIVE
+    )
+    added_from = models.TextField(null=True, blank=True)
+    created_by = models.CharField(max_length=128, blank=True, default="")
+    updated_by = models.CharField(max_length=128, blank=True, default="")
+
+    class Meta:
+        db_table = "admission_rule"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "code"], name="uniq_admission_rule_tenant_code"
+            )
+        ]
+        indexes = [
+            models.Index(fields=["payer"]),
+        ]
+
+    def __str__(self):
+        return self.code
+
+
+class ResolutionCategory(UUIDPrimaryKeyModel):
+    """WP-66 override / divergence-resolution category lookup (global) — §3.3.10."""
+
+    key = models.TextField(unique=True)
+    label = models.TextField()
+    rules_engine_change = models.BooleanField(default=False)
+    sort_order = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = "resolution_category"
+        ordering = ["sort_order", "key"]
+
+    def __str__(self):
+        return self.key
+
+
+# Deleted models (no target-schema equivalent): RuleCitation

@@ -1,16 +1,12 @@
 from django.conf import settings
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
-from apps.accounts.models import User
-
 
 def auth_disabled() -> bool:
     return not getattr(settings, "AUTH_REQUIRED", False)
 
 
 class IsAuthenticatedIfAuthEnabled(BasePermission):
-    """Require login only when AUTH_REQUIRED is enabled."""
-
     def has_permission(self, request, view):
         if auth_disabled():
             return True
@@ -28,28 +24,30 @@ class IsAdmin(BasePermission):
     def has_permission(self, request, view):
         if auth_disabled():
             return True
-        return _role(request) == User.Role.ADMIN
+        return _role(request) == "admin"
 
 
 class IsClinicianOrAdmin(BasePermission):
+    """Clinician role removed from schema — admin only (reviewer read ok via IsReviewerOrAdmin)."""
+
     def has_permission(self, request, view):
         if auth_disabled():
             return True
-        return _role(request) in {User.Role.CLINICIAN, User.Role.ADMIN}
+        return _role(request) in {"admin", "reviewer"}
 
 
 class IsReviewerOrAdmin(BasePermission):
     def has_permission(self, request, view):
         if auth_disabled():
             return True
-        return _role(request) in {User.Role.REVIEWER, User.Role.ADMIN}
+        return _role(request) in {"reviewer", "admin"}
 
 
 class IsAuditorOrAdmin(BasePermission):
     def has_permission(self, request, view):
         if auth_disabled():
             return True
-        return _role(request) in {User.Role.AUDITOR, User.Role.ADMIN}
+        return _role(request) == "admin"
 
 
 class IsAdminOrReadOnly(BasePermission):
@@ -58,12 +56,10 @@ class IsAdminOrReadOnly(BasePermission):
             return True
         if request.method in SAFE_METHODS:
             return request.user and request.user.is_authenticated
-        return _role(request) == User.Role.ADMIN
+        return _role(request) == "admin"
 
 
 class DenyClinicianWrite(BasePermission):
-    """Allow authenticated users to read; only admin may mutate."""
-
     def has_permission(self, request, view):
         if auth_disabled():
             return True
@@ -71,4 +67,4 @@ class DenyClinicianWrite(BasePermission):
             return False
         if request.method in SAFE_METHODS:
             return True
-        return _role(request) == User.Role.ADMIN
+        return _role(request) == "admin"

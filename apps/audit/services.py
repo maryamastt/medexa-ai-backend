@@ -1,27 +1,51 @@
-from apps.accounts.models import User
+"""Append-only audit helper for LLD §3.3.14 audit_event."""
+from __future__ import annotations
+
 from apps.audit.models import AuditEvent
+from apps.common.enums import AuditAction
 
 
 def log_event(
     *,
     action: str,
-    entity_type: str,
-    entity_id: str = "",
+    detail: str = "",
+    tenant=None,
     organization=None,
-    actor: User | None = None,
+    case=None,
+    actor=None,
+    reason_category: str | None = None,
+    reason_notes: str | None = None,
+    # Legacy kwargs ignored during cutover:
+    entity_type: str = "",
+    entity_id: str = "",
     actor_type: str = "user",
     claim_id: str = "",
     payload: dict | None = None,
-    encounter=None,  # ignored: AuditEvent has no encounter FK
+    encounter=None,
 ) -> AuditEvent:
-    """Append-only audit helper used by mutating endpoints."""
+    tenant = tenant or organization
+    if tenant is None:
+        raise ValueError("tenant required for audit_event")
+
+    actor_text = actor
+    if actor is not None and not isinstance(actor, str):
+        actor_text = getattr(actor, "email", None) or getattr(actor, "display_name", None) or str(actor)
+
+    # Map free-text action onto enum when possible.
+    action_value = action
+    for choice in AuditAction.values:
+        if choice.lower() == str(action).lower() or choice == action:
+            action_value = choice
+            break
+
+    # sequence/prev_hash/hash are computed by the trg_audit_event_chain DB
+    # trigger (BEFORE INSERT) — see apps/audit/migrations — not here.
     return AuditEvent.objects.create(
-        organization=organization,
-        actor=actor,
-        actor_type=actor_type,
-        action=action,
-        entity_type=entity_type,
-        entity_id=str(entity_id) if entity_id else "",
-        claim_id=claim_id or "",
-        payload=payload or {},
+        tenant=tenant,
+        case=case,
+        actor=str(actor_text or "system"),
+        action=action_value,
+        detail=detail or entity_type or action,
+        reason_category_id=reason_category,
+        reason_notes=reason_notes,
     )
