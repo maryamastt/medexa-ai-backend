@@ -184,6 +184,18 @@ class AuthRequirement(models.TextChoices):
 
 
 class PriorAuthRequirement(models.TextChoices):
+    """
+    prior_auth_policy.requirement — LLD §3.3.6. Deliberately a separate,
+    narrower 4-value enum from AuthRequirement (5 values): this table is the
+    GLOBAL, static payer x service policy lookup (WP-62's reference data),
+    and a static policy row is never itself "ManualVerification" — that's a
+    per-case runtime outcome the Pre-Auth agent reaches when a *specific*
+    request can't be resolved (missing docs, ambiguous context, etc.), not a
+    value anyone would pre-populate a policy table with. Collapsing the two
+    enums into one (as a prior pass here did) let a policy row silently claim
+    an outcome the table was never meant to hold — kept apart instead.
+    """
+
     REQUIRED = "Required", "Required"
     CONDITIONAL = "Conditional", "Conditional"
     NOT_REQUIRED = "NotRequired", "NotRequired"
@@ -384,8 +396,26 @@ class HicalStatus(models.TextChoices):
 
 
 class RuleSource(models.TextChoices):
+    """WP-63/64/65/70: the three (now four) rule layers a Rule row can belong to."""
+
     MEDEXA = "Medexa", "Medexa"
+    REGULATORY = "Regulatory", "Regulatory"
     LEARNED = "Learned", "Learned"
+    INPATIENT = "Inpatient", "Inpatient"
+
+
+class RuleLayer(models.TextChoices):
+    """authorization_request rule-layer citation — WP-63/64/65."""
+
+    MEDEXA_BUSINESS = "MedexaBusiness", "MedexaBusiness"
+    REGULATORY = "Regulatory", "Regulatory"
+    LEARNED = "Learned", "Learned"
+
+
+class RuleLayerOutcome(models.TextChoices):
+    PASS = "Pass", "Pass"
+    FAIL = "Fail", "Fail"
+    WARNING = "Warning", "Warning"
 
 
 class RuleStatus(models.TextChoices):

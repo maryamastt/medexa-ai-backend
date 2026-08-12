@@ -85,6 +85,13 @@ def publish_or_replace_rule(*, rule_code: str, **data) -> Rule:
         source=data.get("source") or "medexa",
         effective_from=data.get("effective_from"),
         created_by=str(data.get("created_by") or ""),
+        # Structured selector (API spec §5.10) — WP-105's matcher filters on
+        # these, so a newly-created rule needs them from day one, not just on
+        # a later edit (the `existing` branch above already picks up any key
+        # via setattr/hasattr; create() needs each field named explicitly).
+        procedure_codes=data.get("procedure_codes") or [],
+        encounter_class=data.get("encounter_class"),
+        facility_id=data.get("facility_id"),
     )
 
 

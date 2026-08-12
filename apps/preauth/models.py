@@ -16,19 +16,41 @@ from apps.common.enums import (
     DocumentState,
     PriorAuthRequirement,
     ReviewStatus,
+    RuleLayer,
+    RuleLayerOutcome,
     SubmissionStatus,
 )
 from apps.common.models import SoftDeleteModel, TenantScopedModel
 
 
 class AuthorizationRequest(TenantScopedModel):
-    """One prior-authorization transaction for a case."""
+    """
+    One prior-authorization transaction — WP-173 re-times pre-auth onto the
+    service_order (the thing being gated), not the case (which may not exist
+    yet: a case is only created after a signed consultation note, per Group R).
 
-    case = models.OneToOneField(
-        "claims.Case",
+    FK is deliberately non-unique (was OneToOneField(Case)): re-assessment
+    (POST .../authorization/assess again) creates a new versioned row per the
+    API spec ("a re-assessment creates a new version; history is preserved"),
+    so one service_order can have many AuthorizationRequest rows over time.
+    ServiceOrder.auth_request keeps pointing at whichever one is "current".
+
+    Nullable (not the hard NOT NULL the old `case` column had): the row that
+    represents an inpatient/continued-stay pre-auth (WP-70) or an in-flight
+    intake parse (WP-61) can legitimately exist for a beat before the
+    service_order it belongs to has been resolved/persisted. Enforce
+    "must have a service_order before it leaves Draft" at the service layer,
+    not with a DB NOT NULL that would block safely landing this migration on
+    top of any pre-existing rows.
+    """
+
+    service_order = models.ForeignKey(
+        "encounters.ServiceOrder",
         on_delete=models.CASCADE,
-        related_name="authorization_request",
-        db_column="case_id",
+        related_name="authorization_requests",
+        db_column="service_order_id",
+        null=True,
+        blank=True,
     )
     requirement = models.CharField(max_length=32, choices=AuthRequirement.choices)
     review_status = models.CharField(
@@ -54,14 +76,6 @@ class AuthorizationRequest(TenantScopedModel):
     )
     top_factors = models.JSONField(default=list, blank=True)
     missing_documents = models.JSONField(default=list, blank=True)
-    cited_rule = models.ForeignKey(
-        "rules.Rule",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        db_column="cited_rule",
-        related_name="authorization_requests_cited",
-    )
     fhir_claimresponse_id = models.TextField(null=True, blank=True)
 
     class Meta:
@@ -75,11 +89,67 @@ class AuthorizationRequest(TenantScopedModel):
         ]
         indexes = [
             models.Index(fields=["tenant", "review_status"]),
+            models.Index(fields=["tenant", "service_order"]),
         ]
 
 
 # Back-compat alias during cutover.
 PreAuthRequest = AuthorizationRequest
+
+
+class RuleLayerResult(TenantScopedModel):
+    """
+    One rule-layer verdict cited by an authorization request — replaces the
+    single authorization_request.cited_rule FK, which could only name one rule
+    even though WP-63/64/65 always run three separate deterministic layers
+    (Medexa business rules, DHA/NABIDH regulatory rules, AI-learned rules) and
+    each layer can itself cite more than one rule.
+
+    Row-per-citation (rather than a JSON array on AuthorizationRequest) keeps
+    every citation queryable/indexable and FK-checked against a real
+    rule_version, so a retired or edited rule can never silently orphan a
+    past decision's evidence trail (LLD append-only audit requirement).
+    """
+
+    authorization_request = models.ForeignKey(
+        AuthorizationRequest,
+        on_delete=models.CASCADE,
+        related_name="rule_layer_results",
+        db_column="authorization_request_id",
+    )
+    layer = models.CharField(max_length=32, choices=RuleLayer.choices)
+    outcome = models.CharField(max_length=32, choices=RuleLayerOutcome.choices)
+    rule = models.ForeignKey(
+        "rules.Rule",
+        on_delete=models.PROTECT,
+        related_name="layer_results",
+        db_column="rule_id",
+    )
+    rule_version = models.ForeignKey(
+        "rules.RuleVersion",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="layer_results",
+        db_column="rule_version_id",
+    )
+    reason = models.TextField(blank=True, default="")
+    evaluated_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "rule_layer_result"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["authorization_request", "layer", "rule"],
+                name="uniq_rule_layer_result_request_layer_rule",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["authorization_request", "layer"]),
+        ]
+
+    def __str__(self):
+        return f"{self.authorization_request_id}:{self.layer}:{self.rule_id}"
 
 
 class DocumentRequirement(TenantScopedModel):
@@ -126,9 +196,7 @@ class PriorAuthPolicy(SoftDeleteModel):
         related_name="prior_auth_policies",
     )
     service_label = models.TextField()
-    requirement = models.CharField(
-        max_length=32, choices=PriorAuthRequirement.choices
-    )
+    requirement = models.CharField(max_length=32, choices=PriorAuthRequirement.choices)
     condition = models.TextField(null=True, blank=True)
     required_docs = models.JSONField(default=list, blank=True)
     policy_ref = models.TextField()

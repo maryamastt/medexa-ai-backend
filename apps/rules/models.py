@@ -6,10 +6,12 @@ Deleted (no target equivalent): RuleCitation.
 from __future__ import annotations
 
 from django.db import models
+from django.utils import timezone
 
 from apps.common.enums import (
     RegulatoryAuthority,
     RegulatoryCategory,
+    RuleLayerOutcome,
     RuleSource,
     RuleStatus,
     WorkflowStep,
@@ -38,6 +40,23 @@ class Rule(SoftDeleteModel):
     payer = models.TextField(null=True, blank=True)
     workflow_step = models.CharField(max_length=32, choices=WorkflowStep.choices)
     scope = models.TextField()
+    # Structured selector (API spec §5.10 RuleSelector) — what WP-105's matcher
+    # actually filters/ranks on. `scope` above stays as the human-readable
+    # description for the authoring UI; these are the queryable dimensions.
+    # An absent value means "any" (matches everything), per RuleSelector's own
+    # contract; a present, more-specific value beats an absent one at matching
+    # time (payer-specific over All-payers is the same rule applied here).
+    procedure_codes = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="[{system, code}, ...]; empty = applies to any procedure.",
+    )
+    encounter_class = models.TextField(null=True, blank=True)
+    facility_id = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Free-text for now — no facility directory model exists yet; promote to an FK once one does.",
+    )
     condition = models.TextField()
     handling = models.TextField()
     provenance = models.TextField()
@@ -71,7 +90,16 @@ class Rule(SoftDeleteModel):
 
 
 class RuleVersion(UUIDPrimaryKeyModel):
-    """Immutable versioned rule definition — §3.3.10 rule_version."""
+    """
+    Immutable versioned rule definition — §3.3.10 rule_version, extended with
+    the flat fields the API spec's RuleVersion actually documents (§5.10):
+    condition/outcome/reason_code/text/published_by/published_at, plus
+    effective_to so a version's own window is explicit rather than only
+    inferred from "the next version's effective_date". No PATCH exists on
+    rule logic anywhere in the API — a row here is never edited once created,
+    only superseded by a new version, which is what makes every past decision
+    replayable against the exact text that produced it.
+    """
 
     rule = models.ForeignKey(
         Rule,
@@ -82,7 +110,44 @@ class RuleVersion(UUIDPrimaryKeyModel):
     version = models.IntegerField()
     ruleset_version = models.TextField()
     effective_date = models.DateField()
-    definition = models.JSONField()
+    effective_to = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Set automatically when the next version is published; NULL = open-ended (the current version).",
+    )
+    # Machine-evaluable condition as a single small expression string, e.g.
+    # "documents.imaging == null" (API spec §5.10 example) — parsed by
+    # engine/conditions.py via a restricted-AST walk, never eval()'d.
+    condition = models.TextField(
+        blank=True,
+        default="",
+        help_text="Restricted boolean expression over the evaluation context, e.g. 'documents.imaging == null'.",
+    )
+    outcome = models.CharField(
+        max_length=32, choices=RuleLayerOutcome.choices, blank=True, default=""
+    )
+    reason_code = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="Short machine code for the outcome, e.g. 'MISSING_IMAGING' — not a fixed enum, free-form per rule.",
+    )
+    text = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Human-readable rule text, quoted verbatim where the source is an external register.",
+    )
+    published_by = models.CharField(max_length=128, blank=True, default="")
+    # Plain default=now rather than auto_now_add: same "set once at creation,
+    # never touched again" semantics, but a static default doesn't force an
+    # interactive one-off-default prompt when this field lands on a table
+    # that may already have rows (auto_now_add does, since Django can't
+    # assume "now" is right for backfilling history).
+    published_at = models.DateTimeField(default=timezone.now)
+    # Escape hatch for the rare predicate a single condition string can't
+    # express (multi-branch logic, nested aggregates, etc.) — optional by
+    # design, not the primary mechanism (API spec has no jsonb condition).
+    definition = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -94,6 +159,7 @@ class RuleVersion(UUIDPrimaryKeyModel):
         ]
         indexes = [
             models.Index(fields=["rule", "effective_date"]),
+            models.Index(fields=["rule", "effective_to"]),
         ]
 
 
@@ -139,6 +205,21 @@ class RegulatoryRule(SoftDeleteModel):
         default=RegulatoryAuthority.DHA,
     )
     custom = models.BooleanField(default=False)
+    rule = models.ForeignKey(
+        Rule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_column="rule_id",
+        related_name="regulatory_detail",
+        help_text=(
+            "Set when this regulation is also evaluated as an executable "
+            "Layer-2 (DHA/NABIDH) rule, linking it to the versioned "
+            "rule/rule_version pair used by RuleLayerResult. Left null for "
+            "citation-only regulatory content (e.g. grievance/complaint text) "
+            "that never fires as a rule."
+        ),
+    )
 
     class Meta:
         db_table = "regulatory_rule"
@@ -173,6 +254,15 @@ class AdmissionRule(SoftDeleteModel):
     added_from = models.TextField(null=True, blank=True)
     created_by = models.CharField(max_length=128, blank=True, default="")
     updated_by = models.CharField(max_length=128, blank=True, default="")
+    rule = models.ForeignKey(
+        Rule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        db_column="rule_id",
+        related_name="admission_detail",
+        help_text="Links this inpatient rule to its rule/rule_version pair for RuleLayerResult citation.",
+    )
 
     class Meta:
         db_table = "admission_rule"

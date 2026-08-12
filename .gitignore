@@ -9,7 +9,7 @@ build/
 htmlcov/
 .pytest_cache/
 .mypy_cache/
-
+Medexa-FE-AST-TEAM/
 # Virtual envs
 .venv/
 venv/
