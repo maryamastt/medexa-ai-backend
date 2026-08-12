@@ -1,7 +1,7 @@
 -- validated_schema.sql
 -- DOCUMENTATION ONLY — end-state Group D/H relational shape AFTER Phase 0 corrections.
 -- Do NOT use this file to DROP/recreate a live database.
--- Authoritative incremental fixes live in migrations/schema_fixes/*.sql
+-- Authoritative schema changes are applied via Django migrations (manage.py migrate).
 
 -- Global reference (no tenant_id / no RLS)
 -- payer, tpa, dict_cpt(+time_unit_minutes,time_minimum_minutes), dict_icd10cm,

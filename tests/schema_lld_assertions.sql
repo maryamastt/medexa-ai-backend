@@ -1,5 +1,5 @@
 -- tests/schema_lld_assertions.sql
--- Run against a DB that has Django migrations + migrations/schema_fixes applied.
+-- Run against a DB that has Django migrations applied (including claims 0005, claim_submission 0004).
 -- Exits with RAISE if a required LLD Group D/H object is missing.
 
 DO $$
