@@ -198,8 +198,21 @@ class ClaimSubmissionStatus(models.TextChoices):
 
 
 class EclaimTransactionType(models.TextChoices):
+    """LLD §3.3.7 + §3.9.3 — all six eClaimLink transactions."""
+
     CLAIM_SUBMISSION = "Claim.Submission", "Claim.Submission"
     PRIOR_REQUEST = "Prior.Request", "Prior.Request"
+    REMITTANCE_ADVICE = "Remittance.Advice", "Remittance.Advice"
+    PERSON_REGISTER = "Person.Register", "Person.Register"
+    ELECTRONIC_REFERRAL = "Electronic.Referral", "Electronic.Referral"
+    ERX_REQUEST = "eRx.Request", "eRx.Request"
+
+
+class ResubmissionType(models.TextChoices):
+    """LLD §3.9.3 Resubmission.Type (correction | internal complaint)."""
+
+    CORRECTION = "Correction", "Correction"
+    INTERNAL_COMPLAINT = "InternalComplaint", "InternalComplaint"
 
 
 class ScrubSeverity(models.TextChoices):

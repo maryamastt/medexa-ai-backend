@@ -29,6 +29,9 @@ class DictCpt(models.Model):
     description = models.TextField()
     group_name = models.TextField(null=True, blank=True)
     active = models.BooleanField(default=True)
+    # LLD §3.3.18 p63 — time-based billing metadata (data-driven, not hard-coded).
+    time_unit_minutes = models.IntegerField(null=True, blank=True)
+    time_minimum_minutes = models.IntegerField(null=True, blank=True)
 
     class Meta:
         db_table = "dict_cpt"
@@ -90,6 +93,39 @@ class DenialCode(models.Model):
     class Meta:
         db_table = "denial_code"
         indexes = [models.Index(fields=["family"])]
+
+    def __str__(self):
+        return self.code
+
+
+class RefBenefitPackage(models.Model):
+    """LLD §3.9.4 Benefit Packages — global reference for coverage.package_name."""
+
+    code = models.TextField(primary_key=True)
+    description = models.TextField()
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ref_benefit_package"
+
+    def __str__(self):
+        return self.code
+
+
+class RefObservationCode(models.Model):
+    """LLD §3.9.4 Observation Values — global reference for activity_observation.code."""
+
+    code = models.TextField(primary_key=True)
+    description = models.TextField()
+    value_type = models.TextField(null=True, blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "ref_observation_code"
 
     def __str__(self):
         return self.code
@@ -226,6 +262,9 @@ class Patient(TenantScopedModel):
     nationality = models.TextField(null=True, blank=True)
     contact_phone_enc = models.BinaryField(null=True, blank=True)
     contact_email = CIEmailField(null=True, blank=True)
+    # LLD §3.9.3 Person.Register demographics
+    passport_number_enc = models.BinaryField(null=True, blank=True)
+    city = models.TextField(null=True, blank=True)
     fhir_patient_id = models.TextField(null=True, blank=True)
     source = models.CharField(
         max_length=32, choices=PatientSource.choices, default=PatientSource.SCRIBE
@@ -238,6 +277,9 @@ class Patient(TenantScopedModel):
                 fields=["tenant", "emirates_id_hash"],
                 name="uniq_patient_tenant_emirates_id_hash",
             )
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "mrn"], name="idx_patient_tenant_mrn"),
         ]
 
     def set_emirates_id(self, plain: str) -> None:
@@ -298,6 +340,27 @@ class Coverage(TenantScopedModel):
         default=CoverageStatus.UNKNOWN,
     )
     fhir_coverage_id = models.TextField(null=True, blank=True)
+    # LLD §3.9.3 Person.Register.Member
+    contract = models.TextField(null=True, blank=True)
+    package_name = models.ForeignKey(
+        RefBenefitPackage,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        db_column="package_name",
+        to_field="code",
+        related_name="coverages",
+    )
+    policy_start_date = models.DateField(null=True, blank=True)
+    renewal_date = models.DateField(null=True, blank=True)
+    expiry_date = models.DateField(null=True, blank=True)
+    gross_premium_aed = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    policy_holder = models.TextField(null=True, blank=True)
+    company_id = models.TextField(null=True, blank=True)
+    relation = models.TextField(null=True, blank=True)
+    relation_to = models.TextField(null=True, blank=True)
 
     class Meta:
         db_table = "coverage"
@@ -575,6 +638,8 @@ class ServiceLine(TenantScopedModel):
     approved_amount_aed = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True
     )
+    # LLD §3.9.3 Activity.PriorAuthorizationID
+    prior_authorization_id = models.TextField(null=True, blank=True)
 
     class Meta:
         db_table = "service_line"
@@ -617,6 +682,100 @@ class SupportingDoc(TenantScopedModel):
 
     class Meta:
         db_table = "supporting_doc"
+
+
+class Referral(TenantScopedModel):
+    """LLD §3.9.2 Electronic.Referral — schema support for activity_observation.referral_id."""
+
+    patient = models.ForeignKey(
+        Patient, on_delete=models.PROTECT, related_name="referrals"
+    )
+    referral_ref = models.TextField()
+    referral_type = models.TextField()
+    payer = models.ForeignKey(
+        Payer,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="referrals",
+    )
+    start_at = models.DateTimeField(null=True, blank=True)
+    end_at = models.DateTimeField(null=True, blank=True)
+    clinician_id = models.TextField(null=True, blank=True)
+    specialty_code = models.TextField(null=True, blank=True)
+    previous_referral_ref = models.TextField(null=True, blank=True)
+    diagnosis_code = models.ForeignKey(
+        DictIcd10cm,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        db_column="diagnosis_code",
+        to_field="code",
+        related_name="referrals",
+    )
+    fhir_servicerequest_id = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "referral"
+        indexes = [
+            models.Index(fields=["tenant", "patient"]),
+        ]
+
+
+class ActivityObservation(models.Model):
+    """LLD §3.9.2 Observation on claim/prior/referral activities."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        "accounts.Tenant",
+        on_delete=models.CASCADE,
+        related_name="activity_observations",
+        db_column="tenant_id",
+    )
+    service_line = models.ForeignKey(
+        ServiceLine,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="observations",
+        db_column="service_line_id",
+    )
+    referral = models.ForeignKey(
+        Referral,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="observations",
+        db_column="referral_id",
+    )
+    obs_type = models.TextField()
+    code = models.ForeignKey(
+        RefObservationCode,
+        on_delete=models.PROTECT,
+        db_column="code",
+        to_field="code",
+        related_name="observations",
+    )
+    value = models.TextField(null=True, blank=True)
+    value_type = models.TextField(null=True, blank=True)
+    file_s3_key = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "activity_observation"
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(service_line_id__isnull=False)
+                    | models.Q(referral_id__isnull=False)
+                ),
+                name="chk_activity_observation_owner",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "service_line"]),
+            models.Index(fields=["referral"]),
+        ]
 
 
 # ---------------------------------------------------------------------------
