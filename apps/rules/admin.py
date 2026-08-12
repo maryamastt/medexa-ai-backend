@@ -19,8 +19,7 @@ class RuleAdmin(admin.ModelAdmin):
         "status",
         "source",
         "payer",
-        "encounter_class",
-        "facility_id",
+        "tenant",
     )
     search_fields = ("code", "scope", "condition", "payer")
     list_filter = ("workflow_step", "status", "source")
@@ -49,18 +48,17 @@ admin.site.register(BrvrRule)
 
 @admin.register(RegulatoryRule)
 class RegulatoryRuleAdmin(admin.ModelAdmin):
-    list_display = ("id", "key", "category", "authority", "rule")
-    list_filter = ("category", "authority")
+    list_display = ("id", "key", "category", "authority", "custom")
+    list_filter = ("category", "authority", "custom")
     search_fields = ("key", "title", "citation")
-    raw_id_fields = ("rule",)
 
 
 @admin.register(AdmissionRule)
 class AdmissionRuleAdmin(admin.ModelAdmin):
-    list_display = ("id", "code", "payer", "status", "rule")
+    list_display = ("id", "code", "payer", "status", "tenant")
     list_filter = ("status",)
     search_fields = ("code", "payer")
-    raw_id_fields = ("tenant", "rule")
+    raw_id_fields = ("tenant",)
 
 
 admin.site.register(ResolutionCategory)

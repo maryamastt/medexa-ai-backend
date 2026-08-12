@@ -396,12 +396,37 @@ class HicalStatus(models.TextChoices):
 
 
 class RuleSource(models.TextChoices):
-    """WP-63/64/65/70: the three (now four) rule layers a Rule row can belong to."""
+    """
+    rule.source — LLD §3.3.10 (p.41-42). The PHYSICAL enum on the `rule`
+    table itself has only two values: a row is either authored directly
+    (Medexa) or minted by WP-106's divergence-resolution pipeline
+    (Learned, with `added_from` naming the source divergence). Regulatory
+    and Inpatient are NOT values of this field — they are the separate
+    `regulatory_rule` / `admission_rule` tables (LLD pp.43-44), each with
+    their own shape. Do not add them back here; that conflates the LLD's
+    "four sources" narrative (a conceptual grouping across four tables)
+    with this one table's actual two-value column.
+    """
 
     MEDEXA = "Medexa", "Medexa"
-    REGULATORY = "Regulatory", "Regulatory"
     LEARNED = "Learned", "Learned"
-    INPATIENT = "Inpatient", "Inpatient"
+
+
+class CitationSource(models.TextChoices):
+    """
+    RuleCitation.source — API Spec §4.8/§5.10 (pp.26-27, 73). This is the
+    API-facing enum attached to a fired-rule citation, distinct from
+    RuleSource above: a citation can point at any of the four rule-holding
+    tables (rule via Medexa/Learned, regulatory_rule, admission_rule) plus
+    the BRVR register, so it needs all five values even though no single
+    table's own `source`/type column does.
+    """
+
+    MEDEXA = "MEDEXA", "MEDEXA"
+    REGULATORY = "REGULATORY", "REGULATORY"
+    INPATIENT = "INPATIENT", "INPATIENT"
+    LEARNED = "LEARNED", "LEARNED"
+    BRVR = "BRVR", "BRVR"
 
 
 class RuleLayer(models.TextChoices):
@@ -413,15 +438,50 @@ class RuleLayer(models.TextChoices):
 
 
 class RuleLayerOutcome(models.TextChoices):
+    """RuleVersion.outcome / RuleCitation.outcome — API Spec §4.8/§5.10."""
+
     PASS = "Pass", "Pass"
     FAIL = "Fail", "Fail"
     WARNING = "Warning", "Warning"
 
 
 class RuleStatus(models.TextChoices):
+    """rule.status / admission_rule.status — LLD §3.3.10, §3.5."""
+
     ACTIVE = "Active", "Active"
     UNDER_REVIEW = "Under review", "Under review"
     RETIRED = "Retired", "Retired"
+
+
+class ResolutionCategoryId(models.TextChoices):
+    """
+    The 8 fixed resolution_category.key values — LLD §3.3.10/§3.3.11
+    (pp.44-45), WP-66/WP-106. NOT used as a model field's `choices=`:
+    the LLD is explicit that this is "modelled as a lookup table (not an
+    ENUM) because rows carry the rules_engine_change flag" — see the
+    ResolutionCategory model + its seed migration. This class exists only
+    so Python code (e.g. learned.py's WP-106 promotion check) can refer
+    to the two rule-engine-changing keys by name instead of by bare
+    string, without duplicating the lookup table as a second source of
+    truth.
+    """
+
+    AGENT_GAP = "agent-gap", "Agent gap"
+    NEW_PAYER_RULE = "new-payer-rule", "New payer rule"
+    PROVIDER_WORKFLOW_ISSUE = "provider-workflow-issue", "Provider workflow issue"
+    CODING_DATA_ISSUE = "coding-data-issue", "Coding data issue"
+    MISSING_DOCUMENT_ISSUE = "missing-document-issue", "Missing document issue"
+    HUMAN_REVIEWER_CORRECTION = "human-reviewer-correction", "Human reviewer correction"
+    PAYER_CLEARINGHOUSE_AMBIGUITY = (
+        "payer-clearinghouse-ambiguity",
+        "Payer/clearinghouse ambiguity",
+    )
+    NO_ACTION_REQUIRED = "no-action-required", "No action required"
+
+    @classmethod
+    def rules_engine_change_keys(cls) -> frozenset[str]:
+        """The only two categories WP-106 allows to mint a new Rule row."""
+        return frozenset({cls.AGENT_GAP.value, cls.NEW_PAYER_RULE.value})
 
 
 class DivergenceStatus(models.TextChoices):

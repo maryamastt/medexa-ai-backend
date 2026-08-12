@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Q, QuerySet,Max
 from django.utils import timezone
 
 from apps.common.enums import RuleStatus, WorkflowStep
