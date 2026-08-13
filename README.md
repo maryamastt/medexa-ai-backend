@@ -1,3 +1,16 @@
+---
+title: Medexa Billing Engine
+emoji: 🏥
+colorFrom: teal
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+license: other
+short_description: Medexa RCM Django API (reconciliation + agents)
+startup_duration_timeout: 1h
+---
+
 #We are Testiing
 # Medexa AI Backend
 
