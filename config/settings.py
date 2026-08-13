@@ -45,6 +45,8 @@ INSTALLED_APPS = [
     "apps.reconciliation",
     "apps.denials",
     "apps.analytics",
+    # Group D — canonical FHIR R4 resource models (Medexa-GROUP-D-CANONICAL-FHIR-REFERENCE.md).
+    "apps.group_d.apps.GroupDConfig",
     # Ambient listening models deleted in schema conformance (Clinical Front Door replaces them).
 ]
 

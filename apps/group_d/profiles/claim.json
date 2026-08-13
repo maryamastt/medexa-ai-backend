@@ -1,0 +1,71 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "medexa-claim",
+  "url": "https://fhir.medexa.ai/StructureDefinition/medexa-claim",
+  "version": "1.0.0",
+  "name": "MedexaClaim",
+  "title": "Medexa Claim",
+  "status": "active",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Claim",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Claim",
+  "derivation": "constraint",
+  "description": "Medexa canonical Claim profile (WP-35). Composite: `case` + patient + coverage + encounter + diagnosis[] (WP-37 Condition) + service_line[] (WP-37 Procedure) + activity_observation[] (Claim.supportingInfo). Read-only: assembled from case's related rows, no FHIR->DB reverse mapper (case creation is owned by intake/workflow agents, not by an inbound Claim payload).",
+  "medexa": {
+    "sourceTable": "case",
+    "workPackage": "WP-35",
+    "requiredElements": [
+      "patient",
+      "type",
+      "use",
+      "status",
+      "created"
+    ],
+    "identifierBindings": [
+      {
+        "system": "https://fhir.medexa.ai/identifier/case-ref",
+        "description": "Tenant-scoped case reference (case.case_ref).",
+        "cardinality": "1..1"
+      }
+    ],
+    "terminologyBindings": [
+      {
+        "path": "status",
+        "system": "http://hl7.org/fhir/fm-status",
+        "codes": ["active", "cancelled", "draft", "entered-in-error"],
+        "required": true
+      },
+      {
+        "path": "use",
+        "system": "http://hl7.org/fhir/claim-use",
+        "codes": ["claim", "preauthorization", "predetermination"],
+        "required": true
+      }
+    ],
+    "references": [
+      {
+        "path": "patient",
+        "resourceType": "Patient",
+        "required": true
+      }
+    ],
+    "invariants": [
+      {
+        "key": "claim-1",
+        "severity": "error",
+        "description": "Claim.insurance must contain exactly one focal Coverage reference."
+      },
+      {
+        "key": "claim-2",
+        "severity": "error",
+        "description": "Claim must reference at least one diagnosis."
+      },
+      {
+        "key": "claim-3",
+        "severity": "error",
+        "description": "Claim must contain at least one line item."
+      }
+    ]
+  }
+}

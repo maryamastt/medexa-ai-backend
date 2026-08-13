@@ -1,0 +1,66 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "medexa-patient",
+  "url": "https://fhir.medexa.ai/StructureDefinition/medexa-patient",
+  "version": "1.0.0",
+  "name": "MedexaPatient",
+  "title": "Medexa Patient",
+  "status": "active",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Patient",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Patient",
+  "derivation": "constraint",
+  "description": "Medexa canonical Patient profile (WP-32). Sourced from the `patient` table (LLD §3.3.2). Content: Emirates ID / MRN / passport identifiers, name, gender, birth date, contact, city, nationality.",
+  "medexa": {
+    "sourceTable": "patient",
+    "workPackage": "WP-32",
+    "requiredElements": [
+      "identifier",
+      "gender"
+    ],
+    "identifierBindings": [
+      {
+        "system": "https://fhir.medexa.ai/identifier/emirates-id",
+        "description": "UAE Emirates ID (patient.emirates_id_hash / emirates_id_enc).",
+        "cardinality": "0..1"
+      },
+      {
+        "system": "https://fhir.medexa.ai/identifier/mrn",
+        "description": "Facility medical record number (patient.mrn).",
+        "cardinality": "0..1"
+      },
+      {
+        "system": "https://fhir.medexa.ai/identifier/passport",
+        "description": "Passport number (patient.passport_number_enc).",
+        "cardinality": "0..1"
+      },
+      {
+        "system": "https://fhir.medexa.ai/identifier/patient-id",
+        "description": "Internal tenant-scoped patient row id (patient.id).",
+        "cardinality": "1..1"
+      }
+    ],
+    "terminologyBindings": [
+      {
+        "path": "gender",
+        "system": "http://hl7.org/fhir/administrative-gender",
+        "codes": ["male", "female", "other", "unknown"],
+        "required": false
+      }
+    ],
+    "references": [],
+    "invariants": [
+      {
+        "key": "pat-1",
+        "severity": "error",
+        "description": "Patient must carry at least one of Emirates ID or MRN as a valued identifier."
+      },
+      {
+        "key": "pat-2",
+        "severity": "error",
+        "description": "An identifier system must not appear more than once."
+      }
+    ]
+  }
+}

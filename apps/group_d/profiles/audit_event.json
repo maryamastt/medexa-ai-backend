@@ -1,0 +1,54 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "medexa-audit-event",
+  "url": "https://fhir.medexa.ai/StructureDefinition/medexa-audit-event",
+  "version": "1.0.0",
+  "name": "MedexaAuditEvent",
+  "title": "Medexa AuditEvent",
+  "status": "active",
+  "kind": "resource",
+  "abstract": false,
+  "type": "AuditEvent",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/AuditEvent",
+  "derivation": "constraint",
+  "description": "Medexa canonical AuditEvent profile (WP-39). Sourced from the append-only, hash-chained `audit_event` table (LLD §3.3.14). Read-only: no FHIR->DB reverse mapper (the row is immutable once written).",
+  "medexa": {
+    "sourceTable": "audit_event",
+    "workPackage": "WP-39",
+    "requiredElements": [
+      "type",
+      "recorded",
+      "agent",
+      "source"
+    ],
+    "identifierBindings": [
+      {
+        "system": "https://fhir.medexa.ai/identifier/audit-event-id",
+        "description": "Internal tenant-scoped audit_event row id (audit_event.id).",
+        "cardinality": "1..1"
+      }
+    ],
+    "terminologyBindings": [
+      {
+        "path": "type.code",
+        "system": "https://fhir.medexa.ai/CodeSystem/audit-action",
+        "codes": [
+          "Agent Decision", "Approve", "Override", "Escalate",
+          "Divergence Resolution", "User Created", "User Deactivated",
+          "Login", "Payment Posted", "Variance Flagged", "Variance Resolved",
+          "Recon Exception Opened", "Recon Exception Resolved",
+          "Resubmission", "Rule Created"
+        ],
+        "required": true
+      }
+    ],
+    "references": [],
+    "invariants": [
+      {
+        "key": "audit-1",
+        "severity": "error",
+        "description": "AuditEvent must carry at least one agent."
+      }
+    ]
+  }
+}

@@ -13,6 +13,7 @@ from apps.common.enums import (
     EclaimTransactionType,
     PreAuthDecision,
     ResubmissionStatus,
+    ResubmissionType,
     ScrubSeverity,
 )
 from apps.common.models import TenantScopedModel, UUIDPrimaryKeyModel
@@ -160,6 +161,15 @@ class Resubmission(TenantScopedModel):
         max_length=32, choices=PreAuthDecision.choices
     )
     notes = models.TextField(null=True, blank=True)
+    # LLD §3.9.3 Resubmission element
+    resubmission_type = models.CharField(
+        max_length=32,
+        choices=ResubmissionType.choices,
+        null=True,
+        blank=True,
+    )
+    comment = models.TextField(null=True, blank=True)
+    attachment_s3_key = models.TextField(null=True, blank=True)
     submitted_at = models.DateTimeField(default=timezone.now)
     resolved_at = models.DateTimeField(null=True, blank=True)
 
