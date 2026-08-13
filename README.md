@@ -5,9 +5,7 @@ colorFrom: blue
 colorTo: indigo
 sdk: docker
 app_port: 7860
-pinned: false
-license: other
-short_description: Medexa RCM Django API (reconciliation + agents)
+short_description: Medexa RCM Django API
 startup_duration_timeout: 1h
 ---
 
