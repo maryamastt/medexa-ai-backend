@@ -201,6 +201,19 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+# --- Reconciliation (API Specification §5.8, LLD §6.5) ----------------------
+# "Materiality tolerances are configuration, not hard-coded — a facility
+# defines what counts as a material variance." Per-tenant overrides live in
+# tenant.settings; these are the platform defaults.
+RECON_MATERIALITY_TOLERANCE_AED = os.getenv("RECON_MATERIALITY_TOLERANCE_AED", "0.00")
+
+# --- Appeals (API Specification §5.9 AppealScore) ---------------------------
+# Days from settlement in which an appeal may still be filed, and the value
+# band the 30%-weighted `value` component is scaled against.
+APPEAL_WINDOW_DAYS = int(os.getenv("APPEAL_WINDOW_DAYS", "30"))
+APPEAL_VALUE_CEILING_AED = os.getenv("APPEAL_VALUE_CEILING_AED", "10000.00")
+APPEAL_DEFAULT_WINNABILITY = os.getenv("APPEAL_DEFAULT_WINNABILITY", "50.00")
+
 SPECTACULAR_SETTINGS = {
     "TITLE": "Medexa API — ijaza-fe",
     "DESCRIPTION": (
@@ -256,6 +269,18 @@ SPECTACULAR_SETTINGS = {
         {"name": "ambient", "description": "Ambient listening (audio, transcripts, facts, coding)"},
     ],
 }
+
+# Run tasks inline unless a broker is explicitly configured. Without this a
+# local `runserver` with no Redis would block on .delay() and the async
+# endpoints would appear to hang; with CELERY_BROKER_URL set, dispatch is real.
+CELERY_TASK_ALWAYS_EAGER = (
+    os.getenv("CELERY_TASK_ALWAYS_EAGER", "").lower() in ("1", "true", "yes")
+    or not os.getenv("CELERY_BROKER_URL")
+    # The test database is rolled back per test, so a task dispatched to a real
+    # worker would look for rows that only exist inside the test transaction.
+    or "test" in sys.argv
+)
+CELERY_TASK_EAGER_PROPAGATES = False
 
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/0")

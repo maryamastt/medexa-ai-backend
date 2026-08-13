@@ -1,3 +1,4 @@
+from django.db.models import Count
 from rest_framework import serializers
 
 from apps.common.enums import ReconExceptionResolution, ReconStatus
@@ -38,9 +39,6 @@ class RemitLineSerializer(serializers.ModelSerializer):
             "line_status",
             "created_at",
         )
-
-
-RemittanceLineSerializer = RemitLineSerializer
 
 
 class RemittanceSerializer(serializers.ModelSerializer):
@@ -166,8 +164,69 @@ class PostPaymentSerializer(serializers.Serializer):
     remittance_id = serializers.UUIDField(required=False)
 
 
+def attach_worklist_context(remittances: list[Remittance]) -> list[Remittance]:
+    """Batch-load everything RemittanceWorklistSerializer would otherwise fetch per row.
+
+    The serializer reads each row's reconciliation, latest denial, latest
+    variance and open-exception count. Left to resolve themselves that is four
+    queries per row — several hundred for one worklist request. Loading them
+    in four queries total and priming the per-instance caches keeps the
+    serializer unchanged and the request flat.
+    """
+    from apps.denials.models import DenialCase
+
+    if not remittances:
+        return remittances
+
+    claim_ids = {r.claim_submission.claim_id for r in remittances}
+    tenant_ids = {r.tenant_id for r in remittances}
+
+    recons = {
+        (r.tenant_id, r.claim_id): r
+        for r in Reconciliation.objects.filter(
+            tenant_id__in=tenant_ids, claim_id__in=claim_ids
+        )
+        .select_related("case", "payer", "case__patient")
+        .order_by("created_at")
+    }
+    denials = {
+        (d.tenant_id, d.claim_id): d
+        for d in DenialCase.objects.filter(
+            tenant_id__in=tenant_ids, claim_id__in=claim_ids
+        )
+        .prefetch_related("appeals")
+        .order_by("created_at")
+    }
+
+    recon_ids = [r.id for r in recons.values()]
+    variances: dict = {}
+    for v in Variance.objects.filter(reconciliation_id__in=recon_ids).order_by("created_at"):
+        variances[v.reconciliation_id] = v
+
+    open_counts: dict = {}
+    for row in (
+        ReconException.objects.filter(reconciliation_id__in=recon_ids, status="Open")
+        .values("reconciliation_id")
+        .annotate(n=Count("id"))
+    ):
+        open_counts[row["reconciliation_id"]] = row["n"]
+
+    for remittance in remittances:
+        key = (remittance.tenant_id, remittance.claim_submission.claim_id)
+        recon = recons.get(key)
+        remittance._wl_recon = recon
+        remittance._wl_latest_denial = denials.get(key)
+        remittance._wl_variance = variances.get(recon.id) if recon else None
+        remittance._wl_open_exceptions = open_counts.get(recon.id, 0) if recon else 0
+    return remittances
+
+
 class RemittanceWorklistSerializer(serializers.ModelSerializer):
-    """Worklist row shaped for FE Reconciliation table."""
+    """Worklist row shaped for FE Reconciliation table.
+
+    Call attach_worklist_context() on the page before serializing, otherwise
+    every SerializerMethodField below resolves its own queries.
+    """
 
     remittance_number = serializers.CharField(source="payment_reference", read_only=True)
     claim_id = serializers.SerializerMethodField()
@@ -193,6 +252,8 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
     denial_number = serializers.SerializerMethodField()
     denial_status = serializers.SerializerMethodField()
     appeal_status = serializers.SerializerMethodField()
+    investigation_status = serializers.SerializerMethodField()
+    open_exception_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Remittance
@@ -223,6 +284,8 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
             "denial_number",
             "denial_status",
             "appeal_status",
+            "investigation_status",
+            "open_exception_count",
         )
 
     def _recon(self, obj: Remittance) -> Reconciliation | None:
@@ -314,6 +377,9 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
         return []
 
     def get_variance_case(self, obj):
+        cached = getattr(obj, "_wl_variance", ...)
+        if cached is not ...:
+            return VarianceSerializer(cached).data if cached else None
         recon = self._recon(obj)
         if recon is None:
             return None
@@ -359,3 +425,16 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
             return None
         appeal = d.appeals.order_by("created_at").first()
         return appeal.status if appeal else None
+
+    def get_investigation_status(self, obj):
+        recon = self._recon(obj)
+        return recon.investigation_status if recon else None
+
+    def get_open_exception_count(self, obj):
+        cached = getattr(obj, "_wl_open_exceptions", ...)
+        if cached is not ...:
+            return cached
+        recon = self._recon(obj)
+        if recon is None:
+            return 0
+        return ReconException.objects.filter(reconciliation=recon, status="Open").count()

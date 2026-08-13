@@ -36,9 +36,6 @@ class Tenant(SoftDeleteModel):
         return self.name
 
 
-# Back-compat alias during cutover (serializers/services still importing Organization).
-Organization = Tenant
-
 
 class AppUserManager(BaseUserManager):
     def create_user(self, email, display_name="", tenant=None, **extra):
