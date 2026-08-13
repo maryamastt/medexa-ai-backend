@@ -239,6 +239,20 @@ class IngestRequestSerializer(serializers.Serializer):
     source = serializers.ChoiceField(choices=["MANUAL", "REPLAY"], default="MANUAL")
     note = serializers.CharField(required=False, allow_blank=True, default="")
 
+    def validate_payload(self, value):
+        """Decode here so a malformed body is a 400 against the `payload` field.
+
+        Left to the view it surfaced as a 422 DOMAIN_RULE_VIOLATION, which says
+        the request was understood and refused by a business rule — the opposite
+        of what happened (§3.12).
+        """
+        from apps.reconciliation.tasks import decode_era_payload
+
+        try:
+            return decode_era_payload(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
 
 class ResolveVarianceRequestSerializer(serializers.Serializer):
     """§5.8 POST /api/variances/{varianceId}/resolve request body."""

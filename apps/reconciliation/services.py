@@ -130,6 +130,20 @@ def _actor_label(actor) -> str:
     return getattr(actor, "email", None) or str(getattr(actor, "pk", actor))
 
 
+def _deadline(value):
+    """Coerce a due/deadline date to the aware datetime the column stores.
+
+    `variance.due_at` and `denial_case.deadline_at` are DateTimeFields, but a
+    filing deadline is quoted as a day ("appeal by 2026-09-01"). It has to land
+    at the *end* of that day in the facility's timezone: taking midnight would
+    time-bar work submitted at 10am on the final day. Assigning the bare date
+    is not an option either — Django calls utcoffset() on it and raises.
+    """
+    if value is None or isinstance(value, datetime):
+        return value
+    return timezone.make_aware(datetime.combine(value, time.max))
+
+
 # ---------------------------------------------------------------------------
 # WP-79 — Ingest
 # ---------------------------------------------------------------------------
@@ -724,7 +738,7 @@ def flag_variance(
         reason_code=resolved_reason_code,
         status=VarianceStatus.INVESTIGATING,
         owner=owner,
-        due_at=due_date,
+        due_at=_deadline(due_date),
     )
 
     if resolved_reason_code != VarianceReasonCode.CONTRACTUAL_WRITE_OFF:
@@ -789,16 +803,11 @@ def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
         category = DenialCategory.BENEFIT_LIMIT
 
     # The appeal window runs from settlement — the date the payer's decision
-    # was communicated — not from whenever the agent happened to run. The
-    # deadline is the *last date an appeal may be filed* (§5.9), so it lands at
-    # the end of that day in the facility's timezone; taking midnight would
-    # time-bar an appeal filed at 10am on the final day.
+    # was communicated — not from whenever the agent happened to run.
     window_days = scoring.appeal_window_days(variance.tenant)
     settled = recon.remittance.date_settlement if recon.remittance_id else None
     settled = settled or timezone.localdate()
-    deadline = timezone.make_aware(
-        datetime.combine(settled + timedelta(days=window_days), time.max)
-    )
+    deadline = _deadline(settled + timedelta(days=window_days))
     days_remaining = (deadline - timezone.now()).days
 
     score = scoring.appeal_score(
