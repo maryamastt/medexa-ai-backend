@@ -11,3 +11,4 @@ celery>=5.4
 redis>=5.0
 gunicorn>=22.0
 pgvector>=0.3.0
+pydantic>=2.7,<3.0

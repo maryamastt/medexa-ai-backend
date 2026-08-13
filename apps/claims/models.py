@@ -295,6 +295,18 @@ class Patient(TenantScopedModel):
     def get_full_name(self) -> str | None:
         return decrypt(self.full_name_enc)
 
+    def set_passport_number(self, plain: str | None) -> None:
+        self.passport_number_enc = encrypt(plain) if plain else None
+
+    def get_passport_number(self) -> str | None:
+        return decrypt(self.passport_number_enc)
+
+    def set_contact_phone(self, plain: str | None) -> None:
+        self.contact_phone_enc = encrypt(plain) if plain else None
+
+    def get_contact_phone(self) -> str | None:
+        return decrypt(self.contact_phone_enc)
+
     def __str__(self):
         return f"Patient {self.mrn or self.pk}"
 

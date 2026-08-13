@@ -1,0 +1,55 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "medexa-procedure",
+  "url": "https://fhir.medexa.ai/StructureDefinition/medexa-procedure",
+  "version": "1.0.0",
+  "name": "MedexaProcedure",
+  "title": "Medexa Procedure",
+  "status": "active",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Procedure",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Procedure",
+  "derivation": "constraint",
+  "description": "Medexa canonical Procedure profile (WP-37). Sourced from the `service_line` table (LLD §3.3.3, §3.3.18) — the billed line, distinct from `service_order` (ordered/performed service). Billing/auth-workflow fields with no core Procedure element (quantity, modifier, net/requested/approved amount, auth_required, auth_decision, doc_ready, prior_authorization_id) are carried as extensions.",
+  "medexa": {
+    "sourceTable": "service_line",
+    "workPackage": "WP-37",
+    "requiredElements": [
+      "subject",
+      "code"
+    ],
+    "identifierBindings": [
+      {
+        "system": "https://fhir.medexa.ai/identifier/procedure-id",
+        "description": "Internal tenant-scoped service_line row id (service_line.id).",
+        "cardinality": "1..1"
+      },
+      {
+        "system": "https://fhir.medexa.ai/identifier/prior-authorization-id",
+        "description": "Prior authorization reference (service_line.prior_authorization_id).",
+        "cardinality": "0..1"
+      }
+    ],
+    "terminologyBindings": [],
+    "references": [
+      {
+        "path": "subject",
+        "resourceType": "Patient",
+        "required": true
+      },
+      {
+        "path": "encounter",
+        "resourceType": "Encounter",
+        "required": false
+      }
+    ],
+    "invariants": [
+      {
+        "key": "proc-1",
+        "severity": "error",
+        "description": "Procedure.code must carry at least one coding."
+      }
+    ]
+  }
+}
