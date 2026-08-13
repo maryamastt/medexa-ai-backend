@@ -1,0 +1,21 @@
+name: Sync to Hugging Face Hub
+
+on:
+  push:
+    branches: [master]
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: master
+
+      - uses: huggingface/hub-sync@v0.1.0
+        with:
+          github_repo_id: samsidd/medexa-ai-backend
+          huggingface_repo_id: allstartech-AST/BillingEngine
+          hf_token: ${{ secrets.HF_TOKEN }}
+          repo_type: space
+          space_sdk: docker
