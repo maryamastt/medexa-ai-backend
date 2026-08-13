@@ -50,7 +50,11 @@ class Rule(models.Model):
     payer = models.TextField(null=True, blank=True)
     workflow_step = models.CharField(max_length=32, choices=WorkflowStep.choices)
     scope = models.TextField()
-    condition = models.TextField()
+    # blank=True matches AdmissionRule.condition (LLD p.44) and the domain
+    # meaning of an empty condition: "no extra boolean gate beyond
+    # scope/payer/workflow_step matching". evaluate_condition("") returns True,
+    # so a blank condition is a legitimate always-applies rule, not missing data.
+    condition = models.TextField(blank=True, default="")
     handling = models.TextField()
     provenance = models.TextField()
     status = models.CharField(

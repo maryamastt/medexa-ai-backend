@@ -65,6 +65,29 @@ class ConditionEvaluationError(ConditionError):
 _LOOKUP_NODES = (ast.Name, ast.Attribute)
 
 
+def _reject_dunder(name: str) -> str:
+    """
+    Refuse any path segment that looks like a Python internal.
+
+    _lookup() below is already safe against these — it walks dict keys and
+    never calls getattr(), so `age.__class__` resolves to
+    context["age"]["__class__"] and simply is not there. This is the second
+    layer, and it buys two things the first cannot. A rule naming __class__ or
+    __globals__ is rejected before it can ever be stored, instead of being
+    accepted at authoring time and then failing on every case forever. And it
+    surfaces as ConditionSecurityError — the error worth alerting on — rather
+    than as a ConditionEvaluationError lost among ordinary missing-field noise.
+
+    No legitimate evaluation-context key is named __anything__, so nothing real
+    is lost.
+    """
+    if name.startswith("__") and name.endswith("__"):
+        raise ConditionSecurityError(
+            f"'{name}' is a Python internal, not an allowed field name"
+        )
+    return name
+
+
 def _dotted_path(node: ast.AST) -> list[str]:
     """
     Turn a chain of ast.Name / ast.Attribute nodes into a plain list of
@@ -73,9 +96,9 @@ def _dotted_path(node: ast.AST) -> list[str]:
     never touches a real Python object.
     """
     if isinstance(node, ast.Name):
-        return [node.id]
+        return [_reject_dunder(node.id)]
     if isinstance(node, ast.Attribute):
-        return _dotted_path(node.value) + [node.attr]
+        return _dotted_path(node.value) + [_reject_dunder(node.attr)]
     raise ConditionSecurityError(f"{ast.dump(node)} is not a plain field reference")
 
 
@@ -186,3 +209,61 @@ def evaluate_condition(condition: str, context: Mapping[str, Any]) -> bool:
     result = _eval_node(tree.body, context)
     return bool(result)
 
+_ALLOWED_NODES: tuple[type[ast.AST], ...] = (
+    ast.Expression,
+    ast.Constant,
+    ast.Name,
+    ast.Attribute,
+    ast.List,
+    ast.Tuple,
+    ast.Load,
+    ast.Compare,
+    ast.BoolOp,
+    ast.And,
+    ast.Or,
+    ast.UnaryOp,
+    ast.Not,
+) + tuple(_COMPARE_OPS)
+
+
+def validate_condition(condition: str) -> None:
+    """
+    Static safety check on condition text — returns silently or raises.
+
+    Needed because evaluate_condition() is NOT a validator. Evaluation
+    short-circuits: `and` stops at the first false operand, `or` at the first
+    true one. So in
+
+        1 == 2 and __import__("os").system("rm -rf /")
+
+    the left side is false, all() stops, and the Call node is never visited —
+    evaluate_condition() would raise nothing at all and the text would look
+    safe. Short-circuiting is correct for evaluation (a branch that was never
+    needed should not error over a missing field) and wrong for validation.
+
+    So this walks EVERY node in the tree, unconditionally, and evaluates none
+    of them. ast.walk() visits the whole tree breadth-first, which is exactly
+    the exhaustive traversal the allowlist needs to mean anything.
+
+    Called at authoring time — once per rule, by learned.py before a WP-106
+    rule is stored and by services.py before a hand-written rule is published.
+    Never on the hot path.
+    """
+    condition = condition.strip()
+    if not condition:
+        return
+
+    try:
+        tree = ast.parse(condition, mode="eval")
+    except SyntaxError as exc:
+        raise ConditionSyntaxError(f"cannot parse condition: {exc}") from exc
+
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED_NODES):
+            raise ConditionSecurityError(
+                f"{type(node).__name__} is not an allowed condition construct"
+            )
+        # Both Name and Attribute, not just Attribute: a bare `__globals__` is
+        # an ast.Name, so checking only attribute chains would let it through.
+        if isinstance(node, _LOOKUP_NODES):
+            _dotted_path(node)
