@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.test import TestCase
@@ -681,6 +681,84 @@ class ReconciliationResourceApiTests(ReconFixtureMixin, TestCase):
         )
         self.assertEqual(duplicate.status_code, 409)
         self.assertEqual(duplicate.json()["error"]["code"], "DUPLICATE_RESOURCE")
+
+    def test_idempotency_key_is_bound_to_the_resource_not_the_route(self):
+        """Reusing a key against a different case must not replay case A's post.
+
+        Both requests have the same (empty) body, so a key scoped to the route
+        template alone matched, replayed the first case's 200, and case B was
+        never posted at all.
+        """
+        case_a, _ = self._matched_case()
+        case_b, _ = self._matched_case()
+        etag_a = self.client.get(f"/api/cases/{case_a.case_ref}/reconciliation")["ETag"]
+        etag_b = self.client.get(f"/api/cases/{case_b.case_ref}/reconciliation")["ETag"]
+
+        first = self.client.post(
+            f"/api/cases/{case_a.case_ref}/reconciliation/post",
+            {},
+            format="json",
+            HTTP_IF_MATCH=etag_a,
+            HTTP_IDEMPOTENCY_KEY="shared-key",
+        )
+        self.assertEqual(first.status_code, 200)
+
+        second = self.client.post(
+            f"/api/cases/{case_b.case_ref}/reconciliation/post",
+            {},
+            format="json",
+            HTTP_IF_MATCH=etag_b,
+            HTTP_IDEMPOTENCY_KEY="shared-key",
+        )
+        self.assertEqual(second.status_code, 422)
+        self.assertEqual(second.json()["error"]["code"], "IDEMPOTENCY_KEY_REUSED")
+
+        case_b.refresh_from_db()
+        self.assertNotEqual(case_b.payment_status, PaymentStatus.PAID)
+
+    def test_unknown_case_reference_is_404_not_500(self):
+        """A non-UUID reference must not reach the UUID column and blow up."""
+        response = self.client.get("/api/cases/NO-SUCH-CASE/reconciliation")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"]["code"], "NOT_FOUND")
+
+    def test_unparseable_ingest_payload_is_a_field_validation_error(self):
+        """§3.12: a body we could not read is 400, not a 422 domain rule."""
+        response = self.client.post(
+            "/api/remittances/ingest",
+            {"payload": "%%not-json%%"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="bad-payload-1",
+        )
+        self.assertEqual(response.status_code, 400)
+        body = response.json()["error"]
+        self.assertEqual(body["code"], "VALIDATION_FAILED")
+        self.assertEqual(body["details"][0]["field"], "payload")
+
+    def test_flagging_a_variance_with_a_due_date_stores_end_of_day(self):
+        """`due_date` arrives as a date but `due_at` is a datetime column."""
+        case, lines, submission = self._make_case(net_aed="250.00")
+        remittance = self._ingest(
+            submission,
+            era_lines=[
+                {
+                    "activity_id": lines[0].activity_id,
+                    "net_aed": "250.00",
+                    "payment_amount_aed": "200.00",
+                    "denial_code": "CO-151",
+                }
+            ],
+        )
+        run_reconciliation(remittance)
+        variance = flag_variance(
+            remittance, reviewer=self.reviewer, due_date=date(2026, 9, 1)
+        )
+        variance.refresh_from_db()
+        due = timezone.localtime(variance.due_at)
+        self.assertEqual(due.date(), date(2026, 9, 1))
+        # End of the day, not midnight: work filed at 10am on the due date is
+        # not late.
+        self.assertEqual(due.hour, 23)
 
     def test_unauthenticated_write_is_refused_not_attributed_to_a_system_user(self):
         case, _ = self._matched_case()

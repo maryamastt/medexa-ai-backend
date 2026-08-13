@@ -15,6 +15,9 @@ Every response goes out through SpecApiView, so it is camelCase, errors use the
 """
 from __future__ import annotations
 
+import logging
+import uuid
+
 from django.db.models import Q
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -39,7 +42,7 @@ from apps.reconciliation.services import (
     resolve_variance,
     route_to_appeal,
 )
-from apps.reconciliation.tasks import decode_era_payload, ingest_remittance_task
+from apps.reconciliation.tasks import ingest_remittance_task
 from apps.reconciliation.api_serializers import (
     IngestRequestSerializer,
     ReconciliationSerializer,
@@ -48,6 +51,8 @@ from apps.reconciliation.api_serializers import (
     VarianceSerializer,
 )
 
+logger = logging.getLogger(__name__)
+
 READ = "reconciliation:read"
 WRITE = "reconciliation:write"
 
@@ -55,6 +60,14 @@ WRITE = "reconciliation:write"
 def _tenant_id(request):
     user = getattr(request, "user", None)
     return getattr(user, "tenant_id", None)
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return True
 
 
 def _scoped(model, request):
@@ -69,11 +82,11 @@ def _case_for(request, case_id):
     """Resolve by the human case_ref the spec uses ("CLM-1042"), else by pk."""
     qs = _scoped(Case, request)
     case = qs.filter(case_ref=case_id).first()
-    if case is None:
-        try:
-            case = qs.filter(pk=case_id).first()
-        except (ValueError, TypeError):
-            case = None
+    if case is None and _is_uuid(case_id):
+        # Guarded rather than caught: filtering a UUID column by a non-UUID
+        # string raises Django's ValidationError at queryset evaluation, which
+        # escaped as a 500 for every unknown case reference.
+        case = qs.filter(pk=case_id).first()
     if case is None:
         raise ApiError(ErrorCode.NOT_FOUND, f"No case {case_id}.")
     return case
@@ -218,7 +231,6 @@ class RemittanceIngestView(SpecApiView, APIView):
         # §5.8: "Idempotency-Key required."
         return idempotent_call(
             request,
-            endpoint="POST /api/remittances/ingest",
             tenant_id=tenant_id,
             operation=lambda: self._ingest(request, tenant_id),
         )
@@ -226,7 +238,7 @@ class RemittanceIngestView(SpecApiView, APIView):
     def _ingest(self, request, tenant_id):
         body = IngestRequestSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        payload = decode_era_payload(body.validated_data["payload"])
+        payload = body.validated_data["payload"]
         replay_requested = body.validated_data["source"] == "REPLAY"
 
         if not replay_requested:
@@ -245,9 +257,21 @@ class RemittanceIngestView(SpecApiView, APIView):
             resource_url="/api/remittances",
             status_path="/api/remittances/ingest/status",
         )
-        ingest_remittance_task.delay(
-            str(operation.id), str(tenant_id), payload, replay=replay_requested
-        )
+        try:
+            ingest_remittance_task.delay(
+                str(operation.id), str(tenant_id), payload, replay=replay_requested
+            )
+        except Exception as exc:  # noqa: BLE001 — kombu/celery raise many types
+            # An unreachable broker is a dependency being down (§3.13
+            # DEPENDENCY_UNAVAILABLE), not a bug in the request. Returning a
+            # 500 stack trace told the caller nothing and left the operation
+            # sitting at PENDING forever, so nothing would ever reconcile it.
+            logger.exception("Could not enqueue remittance ingest %s", operation.operation_ref)
+            operation.fail("DEPENDENCY_UNAVAILABLE", str(exc))
+            raise ApiError(
+                ErrorCode.DEPENDENCY_UNAVAILABLE,
+                "The ingestion queue is unavailable. The advice was not accepted; retry.",
+            ) from exc
         operation.refresh_from_db()
         return accepted(operation)
 
@@ -286,7 +310,6 @@ class CaseReconciliationPostView(SpecApiView, APIView):
         actor = require_actor(request)
         return idempotent_call(
             request,
-            endpoint="POST /api/cases/{caseId}/reconciliation/post",
             tenant_id=_tenant_id(request),
             operation=lambda: self._post(request, case_id, actor),
         )
@@ -389,7 +412,6 @@ class VarianceResolveView(SpecApiView, APIView):
         # so the header is honoured but not demanded.
         return idempotent_call(
             request,
-            endpoint="POST /api/variances/{varianceId}/resolve",
             tenant_id=_tenant_id(request),
             operation=lambda: self._resolve(request, variance_id, actor),
             required=False,

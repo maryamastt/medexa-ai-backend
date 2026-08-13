@@ -308,13 +308,18 @@ def request_fingerprint(request) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def idempotent(request, *, endpoint: str, tenant_id, required: bool = False):
+def idempotent(request, *, tenant_id, required: bool = False):
     """Look up (or claim) the Idempotency-Key for this request.
 
     Returns `(record, replayed_response)`. When `replayed_response` is not None
     the caller must return it verbatim; otherwise it runs the operation and
     calls `record.complete(...)`. Keys are persisted (not cached) so one
     survives a restart, per §3.6.
+
+    The key is bound to the *concrete* request path, not the route template.
+    Binding it to the template let one key posted against two different cases
+    with the same (empty) body replay the first case's response, so the second
+    payment silently never happened.
     """
     from apps.common.models import IdempotencyRecord
 
@@ -336,12 +341,12 @@ def idempotent(request, *, endpoint: str, tenant_id, required: bool = False):
     return IdempotencyRecord.claim(
         key=key,
         tenant_id=tenant_id,
-        endpoint=endpoint,
+        endpoint=f"{request.method} {request.path}",
         fingerprint=request_fingerprint(request),
     )
 
 
-def idempotent_call(request, *, endpoint: str, tenant_id, operation, required: bool = True):
+def idempotent_call(request, *, tenant_id, operation, required: bool = True):
     """Run `operation` under an Idempotency-Key, or replay its earlier result.
 
     Resolving the key before the operation matters for endpoints that also
@@ -349,7 +354,7 @@ def idempotent_call(request, *, endpoint: str, tenant_id, operation, required: b
     the precondition first would reject it with VERSION_CONFLICT, because the
     original attempt already bumped the row the caller's ETag came from.
     """
-    record, replay = idempotent(request, endpoint=endpoint, tenant_id=tenant_id, required=required)
+    record, replay = idempotent(request, tenant_id=tenant_id, required=required)
     if replay is not None:
         return replay
     if record is None:
