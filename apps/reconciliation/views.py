@@ -4,7 +4,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.claims.models import Claim
-from apps.common.nesting import get_profile, require_parent
+from apps.common.api import ApiError, ErrorCode
+from apps.common.nesting import get_profile, require_actor, require_parent
 from apps.reconciliation.models import ReconException, Remittance
 from apps.reconciliation.services import (
     flag_variance,
@@ -16,6 +17,7 @@ from apps.reconciliation.services import (
     run_reconciliation,
 )
 from apps.reconciliation.serializers import (
+    attach_worklist_context,
     FlagVarianceSerializer,
     PostPaymentSerializer,
     ReconExceptionSerializer,
@@ -26,24 +28,6 @@ from apps.reconciliation.serializers import (
     ReviewAgentDecisionSerializer,
     VarianceSerializer,
 )
-
-
-def _ensure_reviewer(request):
-    profile = get_profile(request)
-    if profile is not None:
-        return profile
-    from django.contrib.auth import get_user_model
-    import uuid
-
-    User = get_user_model()
-    profile, _ = User.objects.get_or_create(
-        email="system@medexa.local",
-        defaults={
-            "display_name": "System Reviewer",
-            "cognito_sub": f"local:system-{uuid.uuid4()}",
-        },
-    )
-    return profile
 
 
 def _remittance_for_claim(claim):
@@ -57,6 +41,32 @@ def _remittance_for_claim(claim):
 
 
 class RemittanceWorklistView(APIView):
+    """Legacy worklist feed for the reconciliation table.
+
+    Returns a bare array, unlike the spec's CollectionResponse — shipped
+    clients read it that way, and the §3.4-conformant listings live at
+    GET /api/remittances and GET /api/variances. The page size is a
+    caller-supplied `limit` (default 100, max 500) rather than a hard-coded
+    slice that silently truncated a longer worklist.
+    """
+
+    DEFAULT_LIMIT = 100
+    MAX_LIMIT = 500
+
+    def _limit(self, request) -> int:
+        raw = request.query_params.get("limit")
+        if raw is None:
+            return self.DEFAULT_LIMIT
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            raise ApiError(ErrorCode.INVALID_PARAMETER, "limit must be an integer.") from None
+        if value < 1 or value > self.MAX_LIMIT:
+            raise ApiError(
+                ErrorCode.INVALID_PARAMETER, f"limit must be between 1 and {self.MAX_LIMIT}."
+            )
+        return value
+
     @extend_schema(tags=["reconciliation"], responses={200: RemittanceWorklistSerializer(many=True)})
     def get(self, request):
         qs = (
@@ -64,12 +74,11 @@ class RemittanceWorklistView(APIView):
             .prefetch_related("lines")
             .order_by("-received_at")
         )
-        tenant_id = getattr(request.user, "tenant_id", None) or getattr(
-            request.user, "organization_id", None
-        )
+        tenant_id = getattr(request.user, "tenant_id", None)
         if tenant_id:
             qs = qs.filter(tenant_id=tenant_id)
-        return Response(RemittanceWorklistSerializer(qs[:200], many=True).data)
+        page = attach_worklist_context(list(qs[: self._limit(request)]))
+        return Response(RemittanceWorklistSerializer(page, many=True).data)
 
 
 class ReconciliationDetailView(APIView):
@@ -113,7 +122,7 @@ class ReconciliationPostPaymentView(APIView):
     @extend_schema(tags=["reconciliation"], request=PostPaymentSerializer)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        profile = get_profile(request)
+        profile = require_actor(request)
         ser = PostPaymentSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         data = ser.validated_data
@@ -142,7 +151,7 @@ class ReconciliationFlagVarianceView(APIView):
     @extend_schema(tags=["reconciliation"], request=FlagVarianceSerializer)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        profile = require_actor(request)
         ser = FlagVarianceSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         remittance = _remittance_for_claim(claim)
@@ -174,7 +183,7 @@ class ReconciliationReviewDecisionView(APIView):
     @extend_schema(tags=["reconciliation"], request=ReviewAgentDecisionSerializer)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        profile = require_actor(request)
         ser = ReviewAgentDecisionSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         remittance = _remittance_for_claim(claim)
@@ -193,7 +202,7 @@ class ReconciliationResolveVarianceView(APIView):
     @extend_schema(tags=["reconciliation"], request=ResolveVarianceSerializer)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        profile = require_actor(request)
         ser = ResolveVarianceSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         remittance = _remittance_for_claim(claim)
@@ -237,7 +246,7 @@ class ReconciliationResolveExceptionView(APIView):
     @extend_schema(tags=["reconciliation"], request=ResolveExceptionSerializer)
     def post(self, request, claim_id=None, exception_id=None):
         require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        profile = require_actor(request)
         ser = ResolveExceptionSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         exception = ReconException.objects.filter(

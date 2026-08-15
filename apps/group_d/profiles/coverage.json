@@ -1,0 +1,78 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "medexa-coverage",
+  "url": "https://fhir.medexa.ai/StructureDefinition/medexa-coverage",
+  "version": "1.0.0",
+  "name": "MedexaCoverage",
+  "title": "Medexa Coverage",
+  "status": "active",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Coverage",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Coverage",
+  "derivation": "constraint",
+  "description": "Medexa canonical Coverage profile (WP-33). Sourced from the `coverage` table (LLD §3.3.2), resolving `payer` / `tpa` (LLD §3.3.13). Person.Register.Member attributes without a core Coverage element (contract, package_name, policy_start_date, renewal_date, expiry_date, gross_premium_aed, policy_holder, company_id) are carried as extensions.",
+  "medexa": {
+    "sourceTable": "coverage",
+    "workPackage": "WP-33",
+    "requiredElements": [
+      "beneficiary",
+      "payor",
+      "status"
+    ],
+    "identifierBindings": [
+      {
+        "system": "https://fhir.medexa.ai/identifier/member-id",
+        "description": "Payer member number (coverage.member_id_hash / member_id_enc).",
+        "cardinality": "1..1"
+      },
+      {
+        "system": "https://fhir.medexa.ai/identifier/policy-number",
+        "description": "Policy number (coverage.policy_number_enc).",
+        "cardinality": "0..1"
+      },
+      {
+        "system": "https://fhir.medexa.ai/identifier/coverage-id",
+        "description": "Internal tenant-scoped coverage row id (coverage.id).",
+        "cardinality": "1..1"
+      }
+    ],
+    "terminologyBindings": [
+      {
+        "path": "status",
+        "system": "http://hl7.org/fhir/fm-status",
+        "codes": ["active", "cancelled", "draft", "entered-in-error"],
+        "required": true
+      }
+    ],
+    "references": [
+      {
+        "path": "beneficiary",
+        "resourceType": "Patient",
+        "required": true
+      },
+      {
+        "path": "subscriber",
+        "resourceType": "Patient",
+        "required": false
+      },
+      {
+        "path": "payor",
+        "resourceType": "Payer",
+        "required": true
+      }
+    ],
+    "invariants": [
+      {
+        "key": "cov-1",
+        "severity": "error",
+        "description": "Coverage must carry a valued member-id identifier."
+      },
+      {
+        "key": "cov-2",
+        "severity": "error",
+        "description": "Coverage must reference exactly one beneficiary and at least one payor."
+      }
+    ]
+  }
+}

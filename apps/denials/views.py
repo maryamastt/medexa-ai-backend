@@ -6,8 +6,8 @@ from rest_framework.views import APIView
 from apps.claims.exceptions import InvalidClaimTransition
 from apps.denials.models import Denial
 from apps.denials.serializers import DenialSerializer, ResolveDenialSerializer
+from apps.common.nesting import require_actor
 from apps.denials.services import resolve_denial
-from apps.reconciliation.views import _ensure_reviewer
 
 
 class DenialListView(APIView):
@@ -45,7 +45,7 @@ class DenialResolveView(APIView):
             result = resolve_denial(
                 denial,
                 outcome=ser.validated_data["outcome"],
-                actor=_ensure_reviewer(request),
+                actor=require_actor(request),
             )
         except (ValueError, InvalidClaimTransition) as exc:
             code = (

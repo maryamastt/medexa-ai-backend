@@ -1,0 +1,27 @@
+# Git / IDE
+.git
+.github
+.cursor
+.vscode
+**/.DS_Store
+
+# Secrets
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/venv
+**/.venv
+staticfiles
+media
+
+# Local artefacts
+**/postman/smoke*.txt
+**/*.pdf
+**/*.zip

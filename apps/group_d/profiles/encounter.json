@@ -1,0 +1,47 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "medexa-encounter",
+  "url": "https://fhir.medexa.ai/StructureDefinition/medexa-encounter",
+  "version": "1.0.0",
+  "name": "MedexaEncounter",
+  "title": "Medexa Encounter",
+  "status": "active",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Encounter",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Encounter",
+  "derivation": "constraint",
+  "description": "Medexa canonical Encounter profile (WP-37). Sourced from the `encounter` table (LLD §3.3.3). facility_id/clinician_id have no canonical Organization/Practitioner resource yet and are carried as logical references.",
+  "medexa": {
+    "sourceTable": "encounter",
+    "workPackage": "WP-37",
+    "requiredElements": [
+      "subject",
+      "class",
+      "status"
+    ],
+    "identifierBindings": [
+      {
+        "system": "https://fhir.medexa.ai/identifier/encounter-id",
+        "description": "Internal tenant-scoped encounter row id (encounter.id).",
+        "cardinality": "1..1"
+      }
+    ],
+    "terminologyBindings": [
+      {
+        "path": "class.code",
+        "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+        "codes": ["AMB", "IMP", "EMER", "SS"],
+        "required": true
+      }
+    ],
+    "references": [
+      {
+        "path": "subject",
+        "resourceType": "Patient",
+        "required": true
+      }
+    ],
+    "invariants": []
+  }
+}

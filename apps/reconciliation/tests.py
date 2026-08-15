@@ -5,10 +5,14 @@ Shadow/Assist/Autonomous graduation modes.
 """
 from __future__ import annotations
 
+import base64
+import json
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.test import TestCase
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from apps.accounts.models import AppUser, Tenant
 from apps.agents.models import AgentDecision, Divergence, GraduationCell, ShadowComparison
@@ -22,6 +26,7 @@ from apps.common.enums import (
     DenialFamily,
     InvestigationStatus,
     PaymentStatus,
+    RemitLineStatus,
     RiskLevel,
     SubmissionStatus,
     VarianceReasonCode,
@@ -32,6 +37,7 @@ from apps.denials.models import Appeal, DenialCase
 from apps.encounters.models import ConsultationNote, Encounter, Visit
 from apps.reconciliation.models import ReconException, Reconciliation, Variance
 from apps.reconciliation.services import (
+    DuplicateRemittance,
     flag_variance,
     ingest_remittance,
     post_payment,
@@ -42,7 +48,9 @@ from apps.reconciliation.services import (
 )
 
 
-class ReconciliationAgentTests(TestCase):
+class ReconFixtureMixin:
+    """Tenant + patient + coverage + case builders shared by the agent and API suites."""
+
     def setUp(self):
         self.tenant = Tenant.objects.create(name="Recon Test Tenant", slug="recon-test")
         # RLS (§3.8.3) enforces tenant_id = current_setting('app.tenant_id') on every
@@ -145,6 +153,8 @@ class ReconciliationAgentTests(TestCase):
         }
         return ingest_remittance(payload, tenant=self.tenant)
 
+
+class ReconciliationAgentTests(ReconFixtureMixin, TestCase):
     # -- WP-80/81/82: match, classify, rollup ------------------------------
 
     def test_full_match_runs_and_posts_payment(self):
@@ -261,7 +271,14 @@ class ReconciliationAgentTests(TestCase):
 
     # -- WP-84/85: variance flagging + appeal routing ------------------------
 
-    def test_short_paid_no_reason_flags_and_routes_to_appeal(self):
+    def test_short_paid_no_reason_flags_but_does_not_route_to_appeal(self):
+        """A shortfall the payer never explained has nothing to appeal against.
+
+        API Specification §5.8 makes SHORT_PAID distinct from UNDERPAID for
+        exactly this reason, and WP-85 routes *denial-coded* shortfalls. The
+        variance is still opened and tracked — the money stays recoverable —
+        but no appeal is drafted until the payer states a reason.
+        """
         case, lines, submission = self._make_case(net_aed="150.00")
         remittance = self._ingest(
             submission, era_lines=[{"activity_id": lines[0].activity_id, "net_aed": "150.00", "payment_amount_aed": "100.00"}]
@@ -271,9 +288,9 @@ class ReconciliationAgentTests(TestCase):
 
         self.assertEqual(variance.amount_aed, Decimal("50.00"))
         self.assertEqual(variance.status, VarianceStatus.INVESTIGATING)
-        self.assertTrue(variance.routed_to_appeal)
-        self.assertIsNotNone(variance.appeal_id)
-        self.assertTrue(DenialCase.objects.filter(claim_id=submission.claim_id).exists())
+        self.assertFalse(variance.routed_to_appeal)
+        self.assertIsNone(variance.appeal_id)
+        self.assertFalse(DenialCase.objects.filter(claim_id=submission.claim_id).exists())
 
         case.refresh_from_db()
         self.assertEqual(case.payment_status, PaymentStatus.PARTIALLY_PAID)
@@ -398,7 +415,8 @@ class ReconciliationAgentTests(TestCase):
         self.assertTrue(comparison.is_divergence)
         self.assertTrue(Divergence.objects.filter(shadow_comparison=comparison).exists())
 
-    def test_route_to_appeal_without_denial_code_self_registers_placeholder(self):
+    def test_route_to_appeal_without_denial_code_is_a_no_op(self):
+        """No denial code, no appeal — and no invented dictionary row either."""
         case, lines, submission = self._make_case(net_aed="150.00")
         recon = Reconciliation.objects.create(
             tenant=self.tenant, case=case, claim_id=submission.claim_id, payer=self.payer, billed_aed=Decimal("150.00")
@@ -411,6 +429,348 @@ class ReconciliationAgentTests(TestCase):
         )
         route_to_appeal(variance)
         variance.refresh_from_db()
-        self.assertTrue(variance.routed_to_appeal)
-        self.assertTrue(DenialCode.objects.filter(code="UNSPECIFIED").exists())
-        self.assertTrue(Appeal.objects.filter(pk=variance.appeal_id).exists())
+        self.assertFalse(variance.routed_to_appeal)
+        self.assertIsNone(variance.appeal_id)
+        self.assertFalse(DenialCode.objects.filter(code="UNSPECIFIED").exists())
+
+    def test_appeal_score_uses_specification_weighting(self):
+        """§5.9: urgency 50%, value 30%, winnability 20%, components exposed."""
+        case, lines, submission = self._make_case(net_aed="250.00")
+        remittance = self._ingest(
+            submission,
+            era_lines=[
+                {
+                    "activity_id": lines[0].activity_id,
+                    "net_aed": "250.00",
+                    "payment_amount_aed": "200.00",
+                    "denial_code": "CO-151",
+                }
+            ],
+        )
+        run_reconciliation(remittance)
+        variance = flag_variance(remittance, reviewer=self.reviewer)
+        appeal = Appeal.objects.get(pk=variance.appeal_id)
+
+        expected_total = (
+            appeal.urgency_score * Decimal("0.50")
+            + appeal.value_score * Decimal("0.30")
+            + appeal.winnability_score * Decimal("0.20")
+        ).quantize(Decimal("0.01"))
+        self.assertEqual(appeal.priority_score, expected_total)
+
+        # Deadline runs from settlement, not from whenever the agent ran, and
+        # lands at the end of the final filing day in the facility's timezone.
+        denial = appeal.denial_case
+        self.assertEqual(
+            timezone.localtime(denial.deadline_at).date(),
+            remittance.date_settlement + timedelta(days=30),
+        )
+
+    def test_reingest_of_same_transaction_reference_is_rejected(self):
+        """§5.8: a replayed ERA must not double-post or re-open exceptions."""
+        case, lines, submission = self._make_case(net_aed="150.00")
+        payload = {
+            "payment_reference": "PR-DUP-1",
+            "transaction_reference": "TXN-DUP-1",
+            "claim_ref": submission.claim_id,
+            "lines": [
+                {"activity_id": lines[0].activity_id, "net_aed": "150.00", "payment_amount_aed": "150.00"}
+            ],
+        }
+        ingest_remittance(payload, tenant=self.tenant)
+        with self.assertRaises(DuplicateRemittance):
+            ingest_remittance(payload, tenant=self.tenant)
+
+    def test_materiality_tolerance_is_configuration(self):
+        """§5.8: a rounding difference must not open a dispute."""
+        self.tenant.settings = {"recon_materiality_tolerance_aed": "1.00"}
+        self.tenant.save(update_fields=["settings"])
+
+        case, lines, submission = self._make_case(net_aed="150.00")
+        remittance = self._ingest(
+            submission,
+            era_lines=[
+                {"activity_id": lines[0].activity_id, "net_aed": "150.00", "payment_amount_aed": "149.50"}
+            ],
+        )
+        run_reconciliation(remittance)
+        self.assertEqual(remittance.lines.first().status, RemitLineStatus.MATCHED)
+
+
+class ReconciliationResourceApiTests(ReconFixtureMixin, TestCase):
+    """Medexa-API-Specification §5.8 wire contract.
+
+    Inherits the fixture builders above; the assertions here are about the
+    HTTP surface — camelCase, Money objects, ETag/If-Match, Idempotency-Key,
+    the §3.11 error envelope and the §4.7 CollectionResponse — not about the
+    agent logic, which the parent class already covers.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.reviewer)
+
+    def _matched_case(self):
+        case, lines, submission = self._make_case(net_aed="150.00")
+        remittance = self._ingest(
+            submission,
+            era_lines=[
+                {"activity_id": lines[0].activity_id, "net_aed": "150.00", "payment_amount_aed": "150.00"}
+            ],
+        )
+        run_reconciliation(remittance)
+        return case, remittance
+
+    def test_get_reconciliation_uses_spec_shapes(self):
+        case, _ = self._matched_case()
+        response = self.client.get(f"/api/cases/{case.case_ref}/reconciliation")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+
+        self.assertEqual(body["caseId"], case.case_ref)
+        # §4.10 PaymentStatus, not the LLD's recon_status.
+        self.assertEqual(body["status"], "AWAITING")
+        # §4.3 Money is an object with a decimal string, never a bare number.
+        self.assertEqual(body["totalBilled"], {"amount": "150.00", "currency": "AED"})
+        self.assertEqual(body["lines"][0]["status"], "MATCHED")
+        self.assertIn("system", body["lines"][0]["activityCode"])
+        # §3.7 ETag, §3.3 no-store on a PHI-bearing payload.
+        self.assertTrue(response["ETag"])
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_post_payment_requires_if_match_and_is_idempotent(self):
+        case, _ = self._matched_case()
+        url = f"/api/cases/{case.case_ref}/reconciliation/post"
+
+        # §3.7: omitting If-Match on a review-gated write is 428.
+        missing = self.client.post(url, {}, format="json", HTTP_IDEMPOTENCY_KEY="k1")
+        self.assertEqual(missing.status_code, 428)
+        self.assertEqual(missing.json()["error"]["code"], "PRECONDITION_REQUIRED")
+
+        etag = self.client.get(f"/api/cases/{case.case_ref}/reconciliation")["ETag"]
+
+        # §3.7: a stale ETag is rejected rather than silently overwriting.
+        stale = self.client.post(
+            url, {}, format="json", HTTP_IF_MATCH='"deadbeefdeadbeef"', HTTP_IDEMPOTENCY_KEY="k2"
+        )
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["error"]["code"], "VERSION_CONFLICT")
+
+        ok = self.client.post(
+            url, {}, format="json", HTTP_IF_MATCH=etag, HTTP_IDEMPOTENCY_KEY="k3"
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json()["status"], "RECONCILED")
+
+        # §3.6: replaying the key returns the original response, not a second post.
+        replay = self.client.post(
+            url, {}, format="json", HTTP_IF_MATCH=etag, HTTP_IDEMPOTENCY_KEY="k3"
+        )
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay["Idempotency-Replayed"], "true")
+
+    def test_post_payment_requires_idempotency_key(self):
+        case, _ = self._matched_case()
+        etag = self.client.get(f"/api/cases/{case.case_ref}/reconciliation")["ETag"]
+        response = self.client.post(
+            f"/api/cases/{case.case_ref}/reconciliation/post",
+            {},
+            format="json",
+            HTTP_IF_MATCH=etag,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "VALIDATION_FAILED")
+
+    def test_variance_worklist_is_a_collection_response(self):
+        case, lines, submission = self._make_case(net_aed="250.00")
+        remittance = self._ingest(
+            submission,
+            era_lines=[
+                {
+                    "activity_id": lines[0].activity_id,
+                    "net_aed": "250.00",
+                    "payment_amount_aed": "200.00",
+                    "denial_code": "CO-151",
+                }
+            ],
+        )
+        run_reconciliation(remittance)
+        flag_variance(remittance, reviewer=self.reviewer)
+
+        response = self.client.get("/api/variances")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        # §4.7 CollectionResponse — data / nextCursor / hasMore, never null data.
+        self.assertEqual(set(body), {"data", "nextCursor", "hasMore"})
+        self.assertEqual(body["data"][0]["status"], "ROUTED_TO_APPEAL")
+        self.assertEqual(body["data"][0]["amount"], {"amount": "50.00", "currency": "AED"})
+
+        # §3.5: an unknown filter field is rejected, never silently ignored.
+        bad = self.client.get("/api/variances?filter[nonsense]=1")
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(bad.json()["error"]["code"], "INVALID_FILTER_FIELD")
+
+        # §3.4: a limit above the maximum is rejected, not clamped.
+        too_big = self.client.get("/api/variances?limit=500")
+        self.assertEqual(too_big.status_code, 400)
+
+    def test_write_off_requires_a_reason(self):
+        case, lines, submission = self._make_case(net_aed="250.00")
+        remittance = self._ingest(
+            submission,
+            era_lines=[
+                {
+                    "activity_id": lines[0].activity_id,
+                    "net_aed": "250.00",
+                    "payment_amount_aed": "200.00",
+                    "denial_code": "CO-151",
+                }
+            ],
+        )
+        run_reconciliation(remittance)
+        variance = flag_variance(remittance, reviewer=self.reviewer)
+
+        listed = self.client.get("/api/variances").json()["data"][0]
+        url = f"/api/variances/{variance.id}/resolve"
+
+        # §5.8: "Mandatory on WRITE_OFF — abandoning recoverable revenue must
+        # be an explicit, attributable decision."
+        response = self.client.post(
+            url,
+            {"action": "WRITE_OFF"},
+            format="json",
+            HTTP_IF_MATCH=listed["audit"]["version"],
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "VALIDATION_FAILED")
+        self.assertEqual(response.json()["error"]["details"][0]["field"], "reason")
+
+    def test_ingest_returns_202_with_an_operation_status(self):
+        case, lines, submission = self._make_case(net_aed="150.00")
+        payload = json.dumps(
+            {
+                "claim_ref": submission.claim_id,
+                "payment_reference": "ERA-API-1",
+                "transaction_reference": "TXN-API-1",
+                "lines": [
+                    {"activity_id": lines[0].activity_id, "net_aed": "150.00", "payment_amount_aed": "150.00"}
+                ],
+            }
+        )
+        body = {"payload": base64.b64encode(payload.encode()).decode(), "source": "MANUAL"}
+
+        response = self.client.post(
+            "/api/remittances/ingest", body, format="json", HTTP_IDEMPOTENCY_KEY="ing-1"
+        )
+        self.assertEqual(response.status_code, 202)
+        data = response.json()
+        # §4.7 OperationStatus.
+        self.assertEqual(set(data) >= {"operationId", "status", "resource", "statusUrl", "submittedAt"}, True)
+        self.assertEqual(response["Location"], data["statusUrl"])
+
+        # Eager execution locally, so it has already finished; the status
+        # resource must report it either way.
+        status_response = self.client.get(f"/api/remittances/ingest/status/{data['operationId']}")
+        self.assertEqual(status_response.status_code, 200)
+        self.assertEqual(status_response.json()["status"], "SUCCEEDED")
+
+        # §5.8: the same transaction reference under a new key is a duplicate.
+        duplicate = self.client.post(
+            "/api/remittances/ingest", body, format="json", HTTP_IDEMPOTENCY_KEY="ing-2"
+        )
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(duplicate.json()["error"]["code"], "DUPLICATE_RESOURCE")
+
+    def test_idempotency_key_is_bound_to_the_resource_not_the_route(self):
+        """Reusing a key against a different case must not replay case A's post.
+
+        Both requests have the same (empty) body, so a key scoped to the route
+        template alone matched, replayed the first case's 200, and case B was
+        never posted at all.
+        """
+        case_a, _ = self._matched_case()
+        case_b, _ = self._matched_case()
+        etag_a = self.client.get(f"/api/cases/{case_a.case_ref}/reconciliation")["ETag"]
+        etag_b = self.client.get(f"/api/cases/{case_b.case_ref}/reconciliation")["ETag"]
+
+        first = self.client.post(
+            f"/api/cases/{case_a.case_ref}/reconciliation/post",
+            {},
+            format="json",
+            HTTP_IF_MATCH=etag_a,
+            HTTP_IDEMPOTENCY_KEY="shared-key",
+        )
+        self.assertEqual(first.status_code, 200)
+
+        second = self.client.post(
+            f"/api/cases/{case_b.case_ref}/reconciliation/post",
+            {},
+            format="json",
+            HTTP_IF_MATCH=etag_b,
+            HTTP_IDEMPOTENCY_KEY="shared-key",
+        )
+        self.assertEqual(second.status_code, 422)
+        self.assertEqual(second.json()["error"]["code"], "IDEMPOTENCY_KEY_REUSED")
+
+        case_b.refresh_from_db()
+        self.assertNotEqual(case_b.payment_status, PaymentStatus.PAID)
+
+    def test_unknown_case_reference_is_404_not_500(self):
+        """A non-UUID reference must not reach the UUID column and blow up."""
+        response = self.client.get("/api/cases/NO-SUCH-CASE/reconciliation")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"]["code"], "NOT_FOUND")
+
+    def test_unparseable_ingest_payload_is_a_field_validation_error(self):
+        """§3.12: a body we could not read is 400, not a 422 domain rule."""
+        response = self.client.post(
+            "/api/remittances/ingest",
+            {"payload": "%%not-json%%"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="bad-payload-1",
+        )
+        self.assertEqual(response.status_code, 400)
+        body = response.json()["error"]
+        self.assertEqual(body["code"], "VALIDATION_FAILED")
+        self.assertEqual(body["details"][0]["field"], "payload")
+
+    def test_flagging_a_variance_with_a_due_date_stores_end_of_day(self):
+        """`due_date` arrives as a date but `due_at` is a datetime column."""
+        case, lines, submission = self._make_case(net_aed="250.00")
+        remittance = self._ingest(
+            submission,
+            era_lines=[
+                {
+                    "activity_id": lines[0].activity_id,
+                    "net_aed": "250.00",
+                    "payment_amount_aed": "200.00",
+                    "denial_code": "CO-151",
+                }
+            ],
+        )
+        run_reconciliation(remittance)
+        variance = flag_variance(
+            remittance, reviewer=self.reviewer, due_date=date(2026, 9, 1)
+        )
+        variance.refresh_from_db()
+        due = timezone.localtime(variance.due_at)
+        self.assertEqual(due.date(), date(2026, 9, 1))
+        # End of the day, not midnight: work filed at 10am on the due date is
+        # not late.
+        self.assertEqual(due.hour, 23)
+
+    def test_unauthenticated_write_is_refused_not_attributed_to_a_system_user(self):
+        case, _ = self._matched_case()
+        anonymous = APIClient()
+        etag = self.client.get(f"/api/cases/{case.case_ref}/reconciliation")["ETag"]
+        response = anonymous.post(
+            f"/api/cases/{case.case_ref}/reconciliation/post",
+            {},
+            format="json",
+            HTTP_IF_MATCH=etag,
+            HTTP_IDEMPOTENCY_KEY="anon-1",
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error"]["code"], "UNAUTHENTICATED")
+        self.assertFalse(AppUser.objects.filter(email="system@medexa.local").exists())

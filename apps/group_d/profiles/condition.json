@@ -1,0 +1,55 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "medexa-condition",
+  "url": "https://fhir.medexa.ai/StructureDefinition/medexa-condition",
+  "version": "1.0.0",
+  "name": "MedexaCondition",
+  "title": "Medexa Condition",
+  "status": "active",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Condition",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Condition",
+  "derivation": "constraint",
+  "description": "Medexa canonical Condition profile (WP-37). Sourced from the `diagnosis` table (LLD §3.3.3), linked to case and optionally encounter. Principal/Secondary ranking (diagnosis.type/is_primary/ordinal) is carried as extensions since core FHIR Condition has no ranking element — that lives on Claim.diagnosis[].type (WP-35).",
+  "medexa": {
+    "sourceTable": "diagnosis",
+    "workPackage": "WP-37",
+    "requiredElements": [
+      "subject",
+      "code"
+    ],
+    "identifierBindings": [
+      {
+        "system": "https://fhir.medexa.ai/identifier/condition-id",
+        "description": "Internal tenant-scoped diagnosis row id (diagnosis.id).",
+        "cardinality": "1..1"
+      }
+    ],
+    "terminologyBindings": [],
+    "references": [
+      {
+        "path": "subject",
+        "resourceType": "Patient",
+        "required": true
+      },
+      {
+        "path": "encounter",
+        "resourceType": "Encounter",
+        "required": false
+      }
+    ],
+    "invariants": [
+      {
+        "key": "cond-1",
+        "severity": "error",
+        "description": "Condition.code must carry at least one coding on the ICD-10-CM system."
+      },
+      {
+        "key": "cond-2",
+        "severity": "error",
+        "description": "Condition.category must include 'encounter-diagnosis'."
+      }
+    ]
+  }
+}

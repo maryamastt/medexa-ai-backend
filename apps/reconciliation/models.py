@@ -31,11 +31,19 @@ class Remittance(TenantScopedModel):
 
     claim_submission = models.ForeignKey(
         "claim_submission.ClaimSubmission",
-        on_delete=models.CASCADE,
+        # PROTECT, not CASCADE: a settled remittance is a financial record under
+        # long-lived audit retention (finalDatabaseStruct §3.6.1) and must not
+        # disappear because the submission it settles was deleted.
+        on_delete=models.PROTECT,
         related_name="remittances",
         db_column="claim_submission_id",
     )
     payment_reference = models.TextField()
+    # DHPO transaction reference for the ERA file this advice arrived in.
+    # POST /api/remittances/ingest de-duplicates on it (API Specification §5.8),
+    # which is what makes a replayed ERA a no-op instead of a double-post.
+    # Not unique: one transaction settles many claims, i.e. many rows here.
+    transaction_reference = models.TextField(null=True, blank=True)
     id_payer = models.TextField(null=True, blank=True)
     date_settlement = models.DateField()
     xml_s3_key = models.TextField()
@@ -49,10 +57,21 @@ class Remittance(TenantScopedModel):
 
     class Meta:
         db_table = "remittance"
+        constraints = [
+            # The natural key of a per-claim advice. Without it the ingest's
+            # update_or_create on (tenant, payment_reference) alone would let
+            # the second claim of a multi-claim ERA overwrite the first's
+            # claim_submission link.
+            models.UniqueConstraint(
+                fields=["tenant", "payment_reference", "claim_submission"],
+                name="uniq_remittance_tenant_payref_submission",
+            ),
+        ]
         indexes = [
             models.Index(fields=["tenant", "claim_submission"]),
             models.Index(fields=["payment_reference"]),
             models.Index(fields=["tenant", "parse_status"]),
+            models.Index(fields=["tenant", "transaction_reference"]),
         ]
 
 
@@ -89,7 +108,10 @@ class RemitLine(UUIDPrimaryKeyModel):
     # activity by activity_id; NULL = still Unmatched on the ERA side.
     service_line = models.ForeignKey(
         "claims.ServiceLine",
-        on_delete=models.SET_NULL,
+        # PROTECT: this link is the money attribution for a settled activity.
+        # SET_NULL would silently turn a reconciled line into an Unmatched one
+        # if the service line were ever removed from the claim.
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         db_column="service_line_id",
@@ -109,16 +131,13 @@ class RemitLine(UUIDPrimaryKeyModel):
         ]
 
 
-# Back-compat alias during cutover.
-RemittanceLine = RemitLine
-
-
 class Reconciliation(TenantScopedModel):
     """Billed-vs-paid reconciliation for a claim."""
 
     case = models.ForeignKey(
         "claims.Case",
-        on_delete=models.CASCADE,
+        # PROTECT: deleting a case must not silently erase a posted payment.
+        on_delete=models.PROTECT,
         related_name="reconciliations",
         db_column="case_id",
     )
@@ -186,7 +205,10 @@ class Variance(TenantScopedModel):
 
     reconciliation = models.ForeignKey(
         Reconciliation,
-        on_delete=models.CASCADE,
+        # PROTECT: a variance is a tracked dispute over money owed, with its
+        # own owner, deadline and appeal — not a detail of the rollup that can
+        # be cascaded away with it.
+        on_delete=models.PROTECT,
         related_name="variances",
         db_column="reconciliation_id",
     )
@@ -293,6 +315,13 @@ class ReconException(TimestampedModel):
         db_column="reconciliation_id",
     )
     kind = models.CharField(max_length=32, choices=ReconExceptionKind.choices)
+    # Stable identity of the thing under investigation. The remit_line /
+    # service_line FKs cannot serve as the dedup key: re-ingesting an ERA
+    # deletes and recreates remit_line rows with fresh UUIDs, so a FK-keyed
+    # check re-opened an exception that was already triaged. The eClaim
+    # Activity ID survives that, and is empty only for ParseFailure (which is
+    # about the file, not a line).
+    activity_id = models.TextField(blank=True, default="")
     service_line = models.ForeignKey(
         "claims.ServiceLine",
         on_delete=models.SET_NULL,
@@ -333,6 +362,17 @@ class ReconException(TimestampedModel):
 
     class Meta:
         db_table = "recon_exception"
+        constraints = [
+            # One exception per (reconciliation, kind, activity) — enforced in
+            # the database so a concurrent rollup cannot slip a duplicate past
+            # the service-layer check. ParseFailure rows carry no activity and
+            # are legitimately repeatable, so they sit outside the index.
+            models.UniqueConstraint(
+                fields=["reconciliation", "kind", "activity_id"],
+                condition=~models.Q(activity_id=""),
+                name="uniq_recon_exception_reconciliation_kind_activity",
+            ),
+        ]
         indexes = [
             models.Index(fields=["tenant", "reconciliation"]),
             models.Index(fields=["tenant", "status"]),

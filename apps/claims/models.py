@@ -8,7 +8,7 @@ import uuid
 
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 
 from apps.common.encryption import decrypt, encrypt, hash_value
 from apps.common.enums import *  # noqa: F403
@@ -294,6 +294,18 @@ class Patient(TenantScopedModel):
 
     def get_full_name(self) -> str | None:
         return decrypt(self.full_name_enc)
+
+    def set_passport_number(self, plain: str | None) -> None:
+        self.passport_number_enc = encrypt(plain) if plain else None
+
+    def get_passport_number(self) -> str | None:
+        return decrypt(self.passport_number_enc)
+
+    def set_contact_phone(self, plain: str | None) -> None:
+        self.contact_phone_enc = encrypt(plain) if plain else None
+
+    def get_contact_phone(self) -> str | None:
+        return decrypt(self.contact_phone_enc)
 
     def __str__(self):
         return f"Patient {self.mrn or self.pk}"
@@ -656,9 +668,23 @@ class ServiceLine(TenantScopedModel):
 
     def save(self, *args, **kwargs):
         if not self.activity_id:
-            self.activity_id = str(
-                ServiceLine.objects.filter(case_id=self.case_id).count() + 1
-            )
+            # Locking the sibling rows makes the read-then-write atomic: a bare
+            # count() lets two concurrent inserts on the same case pick the
+            # same number and collide on uniq_service_line_case_activity_id.
+            # Max()+1 rather than count()+1 so a deleted line can't cause a
+            # reused id either.
+            with transaction.atomic():
+                taken = list(
+                    ServiceLine.objects.select_for_update()
+                    .filter(case_id=self.case_id)
+                    .values_list("activity_id", flat=True)
+                )
+                highest = max(
+                    (int(a) for a in taken if str(a).isdigit()),
+                    default=0,
+                )
+                self.activity_id = str(highest + 1)
+                return super().save(*args, **kwargs)
         super().save(*args, **kwargs)
 
 

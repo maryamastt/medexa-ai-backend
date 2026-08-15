@@ -56,6 +56,26 @@ def get_current_user(request):
 get_profile = get_current_user
 
 
+def require_actor(request):
+    """Return the authenticated AppUser, or refuse the operation.
+
+    For actions the audit trail attributes to a person — posting a payment,
+    writing off revenue, resolving a denial — there is no safe default. The
+    reconciliation and denial views used to fall back to fabricating a shared
+    `system@medexa.local` account, which recorded a human financial decision
+    against a synthetic user belonging to whichever tenant created it first.
+    """
+    from apps.common.api import ApiError, ErrorCode
+
+    actor = get_current_user(request)
+    if actor is None:
+        raise ApiError(
+            ErrorCode.UNAUTHENTICATED,
+            "This operation records who performed it and requires an authenticated user.",
+        )
+    return actor
+
+
 def require_parent(model, pk, **filters):
     """Fetch parent by UUID/str PK or raise NotFound."""
     try:
