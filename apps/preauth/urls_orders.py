@@ -9,8 +9,14 @@ from apps.preauth.api_orders import (
     AuthorizationReviewView,
     AuthorizationSubmitView,
 )
+from apps.preauth.queue import PreauthQueueView
 
 urlpatterns = [
+    path(
+        "preauth/queue/",
+        PreauthQueueView.as_view(),
+        name="preauth-queue",
+    ),
     path(
         "orders/<uuid:order_id>/authorization/requirement/",
         AuthorizationRequirementView.as_view(),

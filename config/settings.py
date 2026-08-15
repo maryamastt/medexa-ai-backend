@@ -170,6 +170,24 @@ CORS_ALLOWED_ORIGINS = [
     if o.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+# Pre-Auth FE (API §5.6) — custom headers beyond corsheaders defaults.
+CORS_ALLOW_HEADERS = list(
+    {
+        "accept",
+        "accept-encoding",
+        "authorization",
+        "content-type",
+        "dnt",
+        "origin",
+        "user-agent",
+        "x-csrftoken",
+        "x-requested-with",
+        "x-tenant-id",
+        "x-correlation-id",
+        "x-actor",
+        "idempotency-key",
+    }
+)
 
 # Cognito (ijaza-fe login)
 COGNITO_REGION = os.getenv("COGNITO_REGION", "me-central-1")
