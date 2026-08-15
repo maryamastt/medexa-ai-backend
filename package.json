@@ -1,0 +1,27 @@
+{
+  "name": "pre-auth-agent",
+  "version": "1.0.0",
+  "description": "Backend services for Medexa AI. The current implementation provides a minimal\r Django REST Framework foundation and the first modular agent: a deterministic\r Eligibility Agent mock API for Swagger, Postman, frontend integration, and\r workflow review.",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/samsidd/medexa-ai-backend.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/samsidd/medexa-ai-backend/issues"
+  },
+  "homepage": "https://github.com/samsidd/medexa-ai-backend#readme",
+  "dependencies": {
+    "pg": "^8.23.0"
+  }
+}

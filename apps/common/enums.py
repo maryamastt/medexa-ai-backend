@@ -4,7 +4,8 @@ Stored as CharField choices — Postgres ENUM types can be added later via migra
 """
 from django.db import models
 
-
+CANONICAL_PUT = "Canonical Put", "Canonical Put"
+RESOURCE_QUARANTINED = "Resource Quarantined", "Resource Quarantined"
 class TenantStatus(models.TextChoices):
     ACTIVE = "Active", "Active"
     SUSPENDED = "Suspended", "Suspended"

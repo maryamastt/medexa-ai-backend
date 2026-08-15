@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "apps.common.apps.CommonConfig",
     # Domain apps (finalDatabaseStruct.txt)
     "apps.accounts.apps.AccountsConfig",
+    "apps.canonical.apps.CanonicalConfig",
     "apps.encounters",
     "apps.claims",
     "apps.agents",
@@ -86,7 +87,13 @@ TEMPLATES = [
 # migration/ops role), so MIGRATOR_DATABASE_URL (superuser) is used instead
 # when one of those commands is what's actually running.
 _MIGRATION_COMMANDS = {
-    "migrate", "makemigrations", "sqlmigrate", "showmigrations", "dbshell", "seed_dictionaries",
+    "migrate",
+    "makemigrations",
+    "sqlmigrate",
+    "showmigrations",
+    "dbshell",
+    "seed_dictionaries",
+    "seed_baseline_rules",
 }
 if len(sys.argv) > 1 and sys.argv[1] in _MIGRATION_COMMANDS and os.getenv("MIGRATOR_DATABASE_URL"):
     _DATABASE_URL = os.getenv("MIGRATOR_DATABASE_URL")

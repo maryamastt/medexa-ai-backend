@@ -83,7 +83,12 @@ class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
     @action(detail=False, methods=["post"], url_path="run")
     def run_check(self, request, claim_id=None):
         return Response(
-            {"detail": "Preauth agent run removed with AgentRun; use AuthorizationRequest directly."},
+            {
+                "detail": (
+                    "Use POST /orders/{orderId}/authorization/assess/ "
+                    "(API Spec §5.6 / WP-173). Claim-scoped run is retired."
+                )
+            },
             status=status.HTTP_410_GONE,
         )
 

@@ -14,6 +14,8 @@ Medexa-FE-AST-TEAM/
 .venv/
 venv/
 env/
+node_modules/
+package-lock.json
 
 # Local secrets & databases
 .env

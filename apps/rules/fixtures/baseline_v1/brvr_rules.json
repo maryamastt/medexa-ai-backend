@@ -1,0 +1,152 @@
+[
+  {
+    "ecl_vr_id": "ECL-VR-001",
+    "object": "Attachment",
+    "element": "Attachment",
+    "rule": "Attachment must contain PDF in the historical rule copy. HISTORICAL_TECH_BASELINE — reconcile against current authenticated eClaimLink BRVR before production hard-block.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-002",
+    "object": "Header",
+    "element": "RecordCount",
+    "rule": "Header.RecordCount must equal record count. HISTORICAL_TECH_BASELINE — reconcile against current authenticated eClaimLink BRVR before production hard-block.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-009",
+    "object": "Person",
+    "element": "EmiratesID",
+    "rule": "Emirates ID must have a valid/correct value. HISTORICAL_TECH_BASELINE — reconcile against current authenticated eClaimLink BRVR before production hard-block.",
+    "transactions": ["Prior.Request", "Claim.Submission", "Person.Register"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-018",
+    "object": "Header",
+    "element": "DispositionFlag",
+    "rule": "DispositionFlag must be PRODUCTION or TEST. HISTORICAL_TECH_BASELINE — reconcile against current authenticated eClaimLink BRVR before production hard-block.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-034",
+    "object": "Header",
+    "element": "SenderID",
+    "rule": "SenderID must be a licensed/allowed sender. HISTORICAL_TECH_BASELINE — reconcile against current authenticated eClaimLink BRVR before production hard-block.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-037",
+    "object": "Header",
+    "element": "ReceiverID",
+    "rule": "ReceiverID must be a valid licensed receiver/payer/TPA. HISTORICAL_TECH_BASELINE — reconcile against current authenticated eClaimLink BRVR before production hard-block.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-040",
+    "object": "Activity",
+    "element": "Type",
+    "rule": "Activity type/code must be present and valid in adopted coding lists. HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-044",
+    "object": "Activity",
+    "element": "Clinician",
+    "rule": "Clinician must be a valid licensed clinician. HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-045",
+    "object": "Activity",
+    "element": "Quantity",
+    "rule": "Quantity must be greater than zero. HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-075",
+    "object": "Diagnosis",
+    "element": "DiagnosisCode",
+    "rule": "Diagnosis code uniqueness in transaction. HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-096",
+    "object": "Submission",
+    "element": "Package",
+    "rule": "ZIP package must contain one XML file. HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-187",
+    "object": "Authorization",
+    "element": "Encounter",
+    "rule": "Authorization requires exactly one encounter (historical). HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-188",
+    "object": "Authorization",
+    "element": "Diagnosis",
+    "rule": "Authorization requires at least one diagnosis and one principal diagnosis (historical). HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-189",
+    "object": "Authorization",
+    "element": "Activity",
+    "rule": "Authorization requires at least one activity (historical). HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  },
+  {
+    "ecl_vr_id": "ECL-VR-190",
+    "object": "Authorization",
+    "element": "OrderingClinician",
+    "rule": "Ordering clinician value required and clinician must be valid/licensed (historical). HISTORICAL_TECH_BASELINE.",
+    "transactions": ["Prior.Request"],
+    "local": false,
+    "baseline_status": "HISTORICAL_TECH_BASELINE",
+    "pdf_section": "8.1"
+  }
+]

@@ -7,6 +7,11 @@ from apps.rules.urls import claim_citation_urlpatterns
 
 urlpatterns = [
     path("", include("apps.accounts.urls")),
+    # Group D canonical Patient/Coverage (API Spec §5.2) — before claims so
+    # /patients/lookup/ and /patients/{id}/reidentify/ are not shadowed.
+    path("", include("apps.canonical.api.urls")),
+    # Group G Pre-Auth — order-scoped (API Spec §5.6 / WP-173)
+    path("", include("apps.preauth.urls_orders")),
     path("", include("apps.claims.urls")),
     path("", include("apps.encounters.urls")),
     path("", include("apps.agents.urls")),
