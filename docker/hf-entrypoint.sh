@@ -18,6 +18,14 @@ python manage.py migrate --noinput
 if [[ "${SEED_DEMO:-0}" == "1" ]]; then
   echo "[medexa] seed_recon_demo…"
   python manage.py seed_recon_demo --prefix "${SEED_PREFIX:-HF}" || true
+  echo "[medexa] seed_preauth_demo --assess…"
+  python manage.py seed_preauth_demo --assess || true
+fi
+
+# Optional: seed Pre-Auth A/B/C without full recon demo.
+if [[ "${SEED_PREAUTH_DEMO:-0}" == "1" && "${SEED_DEMO:-0}" != "1" ]]; then
+  echo "[medexa] seed_preauth_demo --assess…"
+  python manage.py seed_preauth_demo --assess || true
 fi
 
 echo "[medexa] gunicorn on 0.0.0.0:${PORT:-7860}…"
