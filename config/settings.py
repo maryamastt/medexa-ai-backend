@@ -167,11 +167,20 @@ CORS_ALLOWED_ORIGINS = [
     o.strip()
     for o in os.getenv(
         "CORS_ALLOWED_ORIGINS",
-        "http://localhost:3000,http://127.0.0.1:3000,https://ijaza-fe.vercel.app",
+        "http://localhost:3000,http://127.0.0.1:3000,https://ijaza-fe.vercel.app,https://medexa-fe-ast-team.vercel.app",
     ).split(",")
     if o.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+# Preview deployments (*.vercel.app) when exact origin is not listed above.
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r.strip()
+    for r in os.getenv(
+        "CORS_ALLOWED_ORIGIN_REGEXES",
+        r"^https://.*\.vercel\.app$",
+    ).split(",")
+    if r.strip()
+]
 # Pre-Auth FE (API §5.6) — custom headers beyond corsheaders defaults.
 CORS_ALLOW_HEADERS = list(
     {
