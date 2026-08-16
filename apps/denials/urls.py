@@ -4,5 +4,5 @@ from apps.denials.views import DenialListView, DenialResolveView
 
 urlpatterns = [
     path("", DenialListView.as_view(), name="denial-list"),
-    path("<int:pk>/resolve/", DenialResolveView.as_view(), name="denial-resolve"),
+    path("<uuid:pk>/resolve/", DenialResolveView.as_view(), name="denial-resolve"),
 ]

@@ -169,12 +169,59 @@ class ReconciliationFlagVarianceView(APIView):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         claim.refresh_from_db()
+        denial_payload = None
+        if variance.routed_to_appeal and variance.appeal_id:
+            from apps.denials.models import DenialCase
+            from apps.denials.services import denial_fe_payload
+
+            denial_row = (
+                DenialCase.objects.filter(appeals__id=variance.appeal_id)
+                .prefetch_related("appeals")
+                .select_related("case", "case__patient", "payer")
+                .first()
+            )
+            if denial_row is not None:
+                denial_payload = denial_fe_payload(denial_row)
+        # #region agent log
+        import json
+        import time
+        from pathlib import Path
+
+        try:
+            payload = {
+                "sessionId": "b083be",
+                "runId": "post-fix",
+                "hypothesisId": "F",
+                "location": "reconciliation/views.py:FlagVarianceView",
+                "message": "flag-variance response includes denial for FE upsert",
+                "data": {
+                    "claim_case_ref": claim.case_ref,
+                    "denial_routed": variance.routed_to_appeal,
+                    "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+                    "denial_payload_present": denial_payload is not None,
+                    "denial_claimId": (denial_payload or {}).get("claimId"),
+                    "denial_id": (denial_payload or {}).get("denial_id"),
+                    "denial_status": (denial_payload or {}).get("status"),
+                },
+                "timestamp": int(time.time() * 1000),
+            }
+            p = Path("/home/marshy/AST-Work/.cursor/debug-b083be.log")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, default=str) + "\n")
+        except Exception:
+            pass
+        # #endregion
         return Response(
             {
                 "claim_status": claim.status,
                 "variance": VarianceSerializer(variance).data,
                 "denial_routed": variance.routed_to_appeal,
                 "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+                # medexa-fe upsertAppealFromRecon(toDenialCase(t.denial)) — without
+                # this object the toast still says "routed to denials" via
+                # denial_routed, but Denial & Recovery never receives the row.
+                "denial": denial_payload,
             }
         )
 
