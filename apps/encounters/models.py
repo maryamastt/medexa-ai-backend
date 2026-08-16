@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Case, F, Value, When
+from django.db.models.functions import Extract, Floor
 
 from apps.common.encryption import decrypt, encrypt, hash_value
 from apps.common.enums import *  # noqa: F403
@@ -252,7 +254,17 @@ class ServiceOrder(TenantScopedModel):
     is_time_based = models.BooleanField(default=False)
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
-    measured_minutes = models.IntegerField(null=True, blank=True)
+    # Postgres GENERATED ALWAYS — do not insert/update this column.
+    measured_minutes = models.GeneratedField(
+        expression=Case(
+            When(started_at__isnull=True, then=Value(None)),
+            When(ended_at__isnull=True, then=Value(None)),
+            default=Floor(Extract(F("ended_at") - F("started_at"), "epoch") / Value(60)),
+            output_field=models.IntegerField(null=True),
+        ),
+        output_field=models.IntegerField(null=True),
+        db_persist=True,
+    )
     units = models.IntegerField(null=True, blank=True)
     performed_at = models.DateTimeField(null=True, blank=True)
 

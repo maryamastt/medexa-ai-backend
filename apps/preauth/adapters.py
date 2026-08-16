@@ -77,6 +77,8 @@ class DjangoNarrativeAdapter:
         score: ScoreResult,
         correlation_id: str,
     ) -> NarrativeResult:
+        from django.conf import settings as dj_settings
+
         return explain_with_optional_model_log(
             tenant_id=snapshot.tenant_id,
             snapshot=snapshot,
@@ -84,7 +86,7 @@ class DjangoNarrativeAdapter:
             rules=rules,
             score=score,
             correlation_id=correlation_id,
-            use_model=False,
+            use_model=bool((getattr(dj_settings, "GROQ_API_KEY", None) or "").strip()),
         )
 
 

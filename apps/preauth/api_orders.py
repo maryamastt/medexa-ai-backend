@@ -179,18 +179,44 @@ class AuthorizationDetailView(APIView):
                 "layer", "outcome", "reason", "rule_id"
             )
         )
+        recommendation = None
+        narrative_text = None
+        narrative_unavailable = False
+        for item in auth.top_factors or []:
+            if isinstance(item, dict) and item.get("_recommendation"):
+                recommendation = str(item["_recommendation"])
+            if isinstance(item, dict) and item.get("_narrative"):
+                narrative_text = str(item["_narrative"])
+                narrative_unavailable = bool(item.get("_narrativeUnavailable"))
         return Response(
             {
                 "id": str(auth.id),
                 "orderId": str(order_id),
                 "requirement": auth.requirement,
+                "recommendation": recommendation,
                 "reviewStatus": auth.review_status,
                 "submissionStatus": auth.submission_status,
                 "payerDecision": auth.payer_decision,
                 "approvalLikelihood": auth.approval_likelihood,
                 "topFactors": auth.top_factors,
                 "missingDocuments": auth.missing_documents,
-                "citations": citations,
+                "citations": [
+                    {
+                        "source": "rule",
+                        "code": str(c.get("rule_id") or ""),
+                        "outcome": c.get("outcome"),
+                        "text": c.get("reason") or "",
+                        "layer": c.get("layer"),
+                        "ruleId": str(c["rule_id"]) if c.get("rule_id") else None,
+                    }
+                    for c in citations
+                ],
+                "narrative": {
+                    "text": narrative_text or "",
+                    "unavailable": narrative_unavailable if narrative_text else True,
+                    "modelInvocationId": None,
+                    "excerpts": [],
+                },
                 "fhirClaimResponseId": auth.fhir_claimresponse_id,
                 "releaseState": order.release_state,
             }

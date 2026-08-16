@@ -50,7 +50,12 @@ def persist_assessment(
                 {"_recommendation": result.recommendation.value},
             ]
             + (
-                [f"narrative: {result.narrative.text[:240]}"]
+                [
+                    {
+                        "_narrative": result.narrative.text,
+                        "_narrativeUnavailable": result.narrative.unavailable,
+                    }
+                ]
                 if result.narrative.text
                 else []
             ),

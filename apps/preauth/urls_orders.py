@@ -10,6 +10,7 @@ from apps.preauth.api_orders import (
     AuthorizationSubmitView,
 )
 from apps.preauth.handoff import PreauthHandoffView
+from apps.preauth.demo_scenarios import PreauthDemoScenariosView
 from apps.preauth.queue import PreauthQueueView
 
 urlpatterns = [
@@ -22,6 +23,11 @@ urlpatterns = [
         "preauth/handoff/",
         PreauthHandoffView.as_view(),
         name="preauth-handoff",
+    ),
+    path(
+        "preauth/demo-scenarios/",
+        PreauthDemoScenariosView.as_view(),
+        name="preauth-demo-scenarios",
     ),
     path(
         "orders/<uuid:order_id>/authorization/requirement/",
