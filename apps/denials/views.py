@@ -22,10 +22,43 @@ class DenialListView(APIView):
         tenant_id = getattr(profile, "tenant_id", None) or getattr(
             profile, "organization_id", None
         )
+        # #region agent log
+        import json
+        import time
+        from pathlib import Path
+
+        total_before = qs.count()
+        # #endregion
         if tenant_id:
             qs = qs.filter(tenant_id=tenant_id)
         qs = qs.order_by("-created_at")[:200]
-        return Response(DenialSerializer(qs, many=True).data)
+        data = DenialSerializer(qs, many=True).data
+        # #region agent log
+        try:
+            payload = {
+                "sessionId": "b083be",
+                "runId": "pre-fix",
+                "hypothesisId": "A",
+                "location": "denials/views.py:DenialListView.get",
+                "message": "denials list tenant filter",
+                "data": {
+                    "profile_present": profile is not None,
+                    "profile_tenant_id": str(tenant_id) if tenant_id else None,
+                    "total_denials_unfiltered": total_before,
+                    "returned_count": len(data),
+                    "returned_claim_ids": [row.get("claim_id") for row in data[:20]],
+                    "returned_statuses": [row.get("status") for row in data[:20]],
+                },
+                "timestamp": int(time.time() * 1000),
+            }
+            p = Path("/home/marshy/AST-Work/.cursor/debug-b083be.log")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, default=str) + "\n")
+        except Exception:
+            pass
+        # #endregion
+        return Response(data)
 
 
 class DenialResolveView(APIView):
