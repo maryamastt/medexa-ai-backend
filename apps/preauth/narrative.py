@@ -110,6 +110,8 @@ def _groq_explain(
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "User-Agent": "Medexa-PreAuth/1.0",
+            "Accept": "application/json",
         },
         method="POST",
     )
@@ -135,7 +137,29 @@ def _groq_explain(
             model_invocation_id=None,
             cited_excerpts=fallback.cited_excerpts,
         )
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, KeyError):
+    except urllib.error.HTTPError as exc:
+        # Fail-open: keep deterministic explanation; surface status for ops logs.
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:240]
+        except Exception:
+            detail = ""
+        import logging
+
+        logging.getLogger("medexa.preauth.narrative").warning(
+            "groq_narrative_http_error status=%s detail=%s", exc.code, detail
+        )
+        return NarrativeResult(
+            text=fallback.text,
+            unavailable=True,
+            model_invocation_id=None,
+            cited_excerpts=fallback.cited_excerpts,
+        )
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as exc:
+        import logging
+
+        logging.getLogger("medexa.preauth.narrative").warning(
+            "groq_narrative_failed err=%s", type(exc).__name__
+        )
         return NarrativeResult(
             text=fallback.text,
             unavailable=True,
