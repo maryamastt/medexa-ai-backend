@@ -70,9 +70,6 @@ class PreAuthAssessService:
         )
 
         if command.include_narrative:
-            from django.conf import settings as dj_settings
-
-            use_model = bool((getattr(dj_settings, "GROQ_API_KEY", None) or "").strip())
             narrative = explain_with_optional_model_log(
                 tenant_id=command.tenant_id,
                 snapshot=snapshot,
@@ -80,7 +77,7 @@ class PreAuthAssessService:
                 rules=rules,
                 score=score,
                 correlation_id=command.correlation_id,
-                use_model=use_model,
+                use_model=False,
             )
         else:
             narrative = NarrativeResult(
