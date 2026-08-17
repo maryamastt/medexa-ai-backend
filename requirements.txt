@@ -13,3 +13,4 @@ gunicorn>=22.0
 pgvector>=0.3.0
 pydantic>=2.7,<3.0
 xmlschema>=3.0,<5.0
+boto3>=1.40,<2.0

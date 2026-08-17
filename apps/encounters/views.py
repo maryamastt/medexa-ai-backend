@@ -24,6 +24,16 @@ class EncounterViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "put", "patch", "head", "options"]
     filterset_fields = ("tenant", "patient", "encounter_type")
 
+    def perform_create(self, serializer):
+        visit = serializer.validated_data.get("visit")
+        if visit is not None:
+            from apps.encounters.gates import EligibilityGateError, assert_eligibility_verified
+
+            assert_eligibility_verified(visit)
+            if serializer.validated_data.get("patient") != visit.patient:
+                raise EligibilityGateError(visit, "Visit and Encounter patient do not match.")
+        serializer.save()
+
     @extend_schema(
         summary="Propose codes (removed)",
         request=ProposeCodesRequestSerializer,

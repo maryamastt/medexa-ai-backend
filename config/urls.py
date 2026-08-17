@@ -6,8 +6,12 @@ from drf_spectacular.views import (
     SpectacularRedocView,
     SpectacularSwaggerView,
 )
+from apps.common.runtime_views import health, ready
 
 urlpatterns = [
+    path("health/", health, name="health"),
+    path("ready/", ready, name="ready"),
+    path("v1/", include("apps.encounters.visit_urls")),
     path(
         "",
         RedirectView.as_view(pattern_name="swagger-ui", permanent=False),

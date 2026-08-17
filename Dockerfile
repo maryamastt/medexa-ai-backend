@@ -41,6 +41,6 @@ USER user
 EXPOSE 7860
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=5 \
-  CMD curl -fsS "http://127.0.0.1:${PORT:-7860}/api/schema/" >/dev/null || exit 1
+  CMD curl -fsS "http://127.0.0.1:${PORT:-7860}/health/" >/dev/null || exit 1
 
 ENTRYPOINT ["/app/docker/hf-entrypoint.sh"]

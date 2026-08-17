@@ -10,6 +10,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-insecure-change-me")
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() in ("1", "true", "yes")
+DEPLOYMENT_ENVIRONMENT = os.getenv("DEPLOYMENT_ENVIRONMENT", "development").strip().lower()
+ELIGIBILITY_ENABLE_MOCK_SCENARIOS = os.getenv("ELIGIBILITY_ENABLE_MOCK_SCENARIOS", "false").lower() in ("1", "true", "yes")
+ELIGIBILITY_QA_MODE = os.getenv("ELIGIBILITY_QA_MODE", "false").lower() in ("1", "true", "yes")
 ALLOWED_HOSTS = [
     h.strip()
     for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
@@ -195,6 +198,10 @@ CORS_ALLOW_CREDENTIALS = True
 COGNITO_REGION = os.getenv("COGNITO_REGION", "me-central-1")
 COGNITO_USER_POOL_ID = os.getenv("COGNITO_USER_POOL_ID", "")
 COGNITO_APP_CLIENT_ID = os.getenv("COGNITO_APP_CLIENT_ID", "")
+COGNITO_CLIENT_ID = os.getenv("COGNITO_CLIENT_ID", COGNITO_APP_CLIENT_ID)
+COGNITO_APP_CLIENT_ID = COGNITO_CLIENT_ID
+COGNITO_ALLOWED_TOKEN_USES = frozenset(value.strip().lower() for value in os.getenv("COGNITO_ALLOWED_TOKEN_USES", "access").split(",") if value.strip())
+COGNITO_JWKS_CACHE_SECONDS = max(60, int(os.getenv("COGNITO_JWKS_CACHE_SECONDS", "300")))
 JWT_SIGNING_SECRET = os.getenv("JWT_SIGNING_SECRET", "")
 
 # Require JWT when Cognito or JWT_SIGNING_SECRET is configured
@@ -297,3 +304,27 @@ LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+
+# Provider-neutral Eligibility boundaries. Mock defaults are offline and deterministic.
+PAYER_PROVIDER = os.getenv("PAYER_PROVIDER", "mock").strip().lower()
+PAYER_GATEWAY_CLASS = os.getenv("PAYER_GATEWAY_CLASS", "").strip()
+MODEL_PROVIDER = os.getenv("MODEL_PROVIDER", "mock").strip().lower()
+MODEL_GATEWAY_CLASS = os.getenv("MODEL_GATEWAY_CLASS", "").strip()
+MODEL_GATEWAY_MAX_OUTPUT_TOKENS = min(int(os.getenv("MODEL_GATEWAY_MAX_OUTPUT_TOKENS", "250")), 250)
+MODEL_GATEWAY_TIMEOUT_SECONDS = int(os.getenv("MODEL_GATEWAY_TIMEOUT_SECONDS", "10"))
+BEDROCK_REGION = os.getenv("BEDROCK_REGION", "").strip()
+BEDROCK_MODEL_ID = os.getenv("BEDROCK_MODEL_ID", "").strip()
+BEDROCK_ALLOWED_REGIONS = tuple(value.strip() for value in os.getenv("BEDROCK_ALLOWED_REGIONS", "me-central-1").split(",") if value.strip())
+BEDROCK_REQUIRE_IN_REGION = os.getenv("BEDROCK_REQUIRE_IN_REGION", "true").lower() == "true"
+BEDROCK_ALLOW_CROSS_REGION = os.getenv("BEDROCK_ALLOW_CROSS_REGION", "false").lower() == "true"
+BEDROCK_GUARDRAIL_ID = os.getenv("BEDROCK_GUARDRAIL_ID", "").strip()
+BEDROCK_GUARDRAIL_VERSION = os.getenv("BEDROCK_GUARDRAIL_VERSION", "").strip()
+BEDROCK_TIMEOUT_SECONDS = int(os.getenv("BEDROCK_TIMEOUT_SECONDS", "10"))
+BEDROCK_MAX_ATTEMPTS = max(1, int(os.getenv("BEDROCK_MAX_ATTEMPTS", "2")))
+ELIGIBILITY_CLASSIFICATION_MODEL_ID = os.getenv("ELIGIBILITY_CLASSIFICATION_MODEL_ID", "").strip()
+ELIGIBILITY_EXPLANATION_MODEL_ID = os.getenv("ELIGIBILITY_EXPLANATION_MODEL_ID", "").strip()
+ELIGIBILITY_REASONING_PROMPT_VERSION = os.getenv("ELIGIBILITY_REASONING_PROMPT_VERSION", "eligibility-reasoning-v1").strip()
+WORKFLOW_PROVIDER = os.getenv("WORKFLOW_PROVIDER", "local").strip().lower()
+WORKFLOW_ORCHESTRATOR_CLASS = os.getenv("WORKFLOW_ORCHESTRATOR_CLASS", "").strip()
+EVENT_PROVIDER = os.getenv("EVENT_PROVIDER", "noop").strip().lower()
+EVENT_PUBLISHER_CLASS = os.getenv("EVENT_PUBLISHER_CLASS", "").strip()

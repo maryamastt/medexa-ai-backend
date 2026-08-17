@@ -488,6 +488,7 @@ class Case(TenantScopedModel):
         max_length=32, choices=CaseStatus.choices, default=CaseStatus.PENDING
     )
     override_reason = models.JSONField(null=True, blank=True)
+    eligibility_reference = models.TextField(blank=True, default="")
 
     class Meta:
         db_table = "case"

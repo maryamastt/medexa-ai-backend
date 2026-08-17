@@ -15,7 +15,15 @@ from django.utils import timezone
 
 from apps.accounts.models import AppUser, Tenant
 from apps.claims.models import Case, Coverage, DictCpt, DictIcd10cm, Diagnosis, Patient, Payer, ServiceLine
-from apps.common.enums import AgentDecisionValue, CaseStatus, DiagnosisType, QueryReason, RiskLevel, VisitType
+from apps.common.enums import (
+    AgentDecisionValue,
+    CaseStatus,
+    DiagnosisType,
+    EligibilityOutcome,
+    QueryReason,
+    RiskLevel,
+    VisitType,
+)
 from apps.encounters.models import ConsultationNote, DocumentationQuery, Encounter, Visit
 
 
@@ -73,6 +81,7 @@ def make_approved_case(
         visit_type=VisitType.WALK_IN,
         checked_in_at=timezone.now(),
         checked_in_by=reviewer,
+        eligibility_state=EligibilityOutcome.ELIGIBLE,
     )
     encounter = Encounter.objects.create(
         tenant=tenant,

@@ -45,6 +45,7 @@ class EncounterSerializer(serializers.ModelSerializer):
             "patient",
             "patient_detail",
             "case",
+            "visit",
             "facility_id",
             "clinician_id",
             "encounter_type",

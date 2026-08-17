@@ -173,6 +173,7 @@ class EligibilityItemResult(models.TextChoices):
     PASS = "Pass", "Pass"
     FAIL = "Fail", "Fail"
     AMBIGUOUS = "Ambiguous", "Ambiguous"
+    PENDING = "Pending", "Pending"
 
 
 class AuthRequirement(models.TextChoices):

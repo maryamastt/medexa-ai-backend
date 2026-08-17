@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
 from apps.canonical.constants import EMIRATES_ID_SYSTEM
 from apps.canonical.errors import CanonicalValidationError
@@ -122,8 +122,7 @@ class LineageTests(SimpleTestCase):
         )
 
 
-class WritePathTests(SimpleTestCase):
-    databases = []
+class WritePathTests(TestCase):
 
     def setUp(self):
         self.store = MemoryFhirStore()

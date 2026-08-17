@@ -43,6 +43,7 @@ from apps.common.enums import (
 from apps.group_d.mappers.claim_mapper import to_fhir as case_to_fhir_claim
 from apps.group_d.validation.errors import GroupDValidationError
 from apps.group_d.validation.validator import validate_or_raise
+from apps.encounters.gates import EligibilityGateError, assert_case_eligibility_verified
 
 if TYPE_CHECKING:
     from apps.claim_submission.signing import Signature
@@ -59,6 +60,26 @@ def _audit(action: str, case: Case, *, actor=None, detail: str = "") -> None:
         log_event(action=action, detail=detail, tenant=case.tenant, case=case, actor=_actor_label(actor))
     except Exception:  # noqa: BLE001 - audit logging must never break the pipeline
         pass
+
+
+def assert_claim_submission_eligibility(case: Case, *, actor=None) -> None:
+    """Fail closed before any Claim Submission artefact can be created.
+
+    The Visit is the canonical eligibility owner.  Legacy Case/Claim callers
+    therefore use the Case's required Visit instead of maintaining a second
+    claim-scoped eligibility decision.
+    """
+    try:
+        assert_case_eligibility_verified(case)
+    except EligibilityGateError as exc:
+        state = exc.detail["error"]["currentState"]
+        _audit(
+            AuditAction.CLAIM_SCRUB_BLOCKED,
+            case,
+            actor=actor,
+            detail=f"ELIGIBILITY_NOT_VERIFIED: Visit eligibility state is {state}.",
+        )
+        raise
 
 
 def open_documentation_query_blockers(case: Case) -> list[str]:
@@ -225,7 +246,9 @@ def assemble_claim_submission(case: Case, *, actor=None) -> ClaimSubmission:
     in-flight row); a submission that has already moved to Submitted/
     Acknowledged/Rejected is left alone here — resubmission is WP-78.
     """
-    case = Case.objects.select_related("tenant", "payer", "coverage", "coverage__tpa").get(pk=case.pk)
+    case = Case.objects.select_related("tenant", "payer", "coverage", "coverage__tpa", "visit").get(pk=case.pk)
+
+    assert_claim_submission_eligibility(case, actor=actor)
 
     if case.status != CaseStatus.APPROVED:
         blockers = [f"INVALID_STATE_TRANSITION: Case is not reviewer-approved yet (status={case.status})."]
@@ -304,7 +327,9 @@ def submit_claim_submission(case: Case, *, actor=None) -> ClaimSubmission:
     from apps.claim_submission.transport import upload_transaction
     from apps.claim_submission.xml_builder import receiver_id_for_case, render_claim_submission_xml
 
-    case = Case.objects.select_related("tenant", "payer", "coverage", "coverage__tpa", "encounter").get(pk=case.pk)
+    case = Case.objects.select_related(
+        "tenant", "payer", "coverage", "coverage__tpa", "encounter", "visit"
+    ).get(pk=case.pk)
 
     existing = (
         ClaimSubmission.objects.filter(tenant_id=case.tenant_id, case=case).order_by("-created_at").first()
@@ -742,7 +767,11 @@ def resubmit_claim_submission(
     from apps.claim_submission.transport import upload_transaction
     from apps.claim_submission.xml_builder import receiver_id_for_case, render_claim_submission_xml
 
-    case = Case.objects.select_related("tenant", "payer", "coverage", "coverage__tpa", "encounter").get(pk=case.pk)
+    case = Case.objects.select_related(
+        "tenant", "payer", "coverage", "coverage__tpa", "encounter", "visit"
+    ).get(pk=case.pk)
+
+    assert_claim_submission_eligibility(case, actor=actor)
 
     if not comment or not comment.strip():
         blockers = ["VALIDATION_FAILED: comment is required for a resubmission."]
