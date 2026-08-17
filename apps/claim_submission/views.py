@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import uuid
 
+from django.conf import settings
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -190,6 +191,10 @@ class ClaimSubmissionView(APIView):
             status=status.HTTP_202_ACCEPTED,
         )
         response["Location"] = request.path
+        if getattr(settings, "CLAIM_SUBMISSION_AUTO_POLL_OUTCOME", False):
+            from apps.claim_submission.tasks import enqueue_outcome_poll
+
+            enqueue_outcome_poll(case, prefer="ack")
         return response
 
 
@@ -279,6 +284,10 @@ class ClaimSubmissionResubmitView(APIView):
             status=status.HTTP_202_ACCEPTED,
         )
         response["Location"] = request.path
+        if getattr(settings, "CLAIM_SUBMISSION_AUTO_POLL_OUTCOME", False):
+            from apps.claim_submission.tasks import enqueue_outcome_poll
+
+            enqueue_outcome_poll(case, prefer="ack")
         return response
 
 

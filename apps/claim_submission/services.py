@@ -378,6 +378,9 @@ def submit_claim_submission(case: Case, *, actor=None) -> ClaimSubmission:
             f"(DHPO transaction reference {upload_result.transaction_reference})"
         ),
     )
+    from apps.claim_submission.case_sync import sync_case_on_submit
+
+    sync_case_on_submit(case, actor=actor, claim_submission_id=submission.id)
     return submission
 
 
@@ -487,6 +490,9 @@ def capture_acknowledgement(case: Case, *, actor=None) -> ClaimSubmission:
             + (f" [resubmission {pending_resubmission.id}]" if pending_resubmission is not None else "")
         ),
     )
+    from apps.claim_submission.case_sync import sync_case_on_acknowledge
+
+    sync_case_on_acknowledge(case, actor=actor, claim_submission_id=submission.id)
     return submission
 
 
@@ -612,6 +618,11 @@ def capture_rejection(case: Case, *, actor=None) -> ClaimSubmission:
             + (f" [resubmission {pending_resubmission.id}]" if pending_resubmission is not None else "")
         ),
     )
+    from apps.claim_submission.case_sync import sync_case_on_reject
+    from apps.claim_submission.rejection_escalation import maybe_escalate_repeated_rejection
+
+    sync_case_on_reject(case, actor=actor, claim_submission_id=submission.id)
+    maybe_escalate_repeated_rejection(case, actor=actor)
     return submission
 
 
@@ -805,6 +816,9 @@ def resubmit_claim_submission(
             f"(type={resubmission_type}, DHPO transaction reference {upload_result.transaction_reference})"
         ),
     )
+    from apps.claim_submission.case_sync import sync_case_on_submit
+
+    sync_case_on_submit(case, actor=actor, claim_submission_id=submission.id)
     return resubmission
 
 
