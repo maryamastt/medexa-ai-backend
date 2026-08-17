@@ -11,7 +11,10 @@ from apps.preauth.models import PreAuthRequest, PriorAuthPolicy
 
 
 class PreAuthRequestSerializer(serializers.ModelSerializer):
-    claim = serializers.UUIDField(source="case_id", read_only=True)
+    # Case no longer exists on this row (WP-173: pre-auth is scoped to the
+    # service_order, which may exist before a case does). Derived read-only
+    # for API back-compat with clients still expecting a "claim"/case id.
+    claim = serializers.SerializerMethodField()
     cited_rule_ids = serializers.SerializerMethodField()
 
     class Meta:
@@ -19,7 +22,7 @@ class PreAuthRequestSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "tenant",
-            "case",
+            "service_order",
             "claim",
             "requirement",
             "review_status",
@@ -29,16 +32,20 @@ class PreAuthRequestSerializer(serializers.ModelSerializer):
             "approval_likelihood",
             "top_factors",
             "missing_documents",
-            "cited_rule",
             "cited_rule_ids",
             "fhir_claimresponse_id",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("case", "tenant")
+        read_only_fields = ("service_order", "tenant")
+
+    def get_claim(self, obj):
+        note = obj.service_order.note
+        case = note.finalized_cases.first() if note else None
+        return case.id if case else None
 
     def get_cited_rule_ids(self, obj):
-        return []
+        return list(obj.rule_layer_results.values_list("rule_id", flat=True))
 
 
 class PriorAuthPolicySerializer(serializers.ModelSerializer):
@@ -63,14 +70,25 @@ class PriorAuthPolicySerializer(serializers.ModelSerializer):
     retrieve=extend_schema(tags=["preauth"], summary="Get preauth request"),
 )
 class PreAuthRequestViewSet(NestedViewMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = PreAuthRequest.objects.select_related("case")
+    queryset = PreAuthRequest.objects.select_related("service_order")
     serializer_class = PreAuthRequestSerializer
-    parent_lookups = {"claim_id": "case_id"}
+    # Routes are still mounted under /claim/<id>/ and /case/<id>/ (legacy,
+    # case-scoped URLs — see config/api_urls.py). Since authorization_request
+    # is no longer case-scoped, the case id is matched by walking
+    # service_order -> note -> finalized_cases (the reverse of
+    # Case.consultation_note). TODO: add the order-scoped route from the API
+    # spec (/v1/orders/{orderId}/authorization) and retire this shim.
+    parent_lookups = {"claim_id": "service_order__note__finalized_cases__id"}
 
     @action(detail=False, methods=["post"], url_path="run")
     def run_check(self, request, claim_id=None):
         return Response(
-            {"detail": "Preauth agent run removed with AgentRun; use AuthorizationRequest directly."},
+            {
+                "detail": (
+                    "Use POST /orders/{orderId}/authorization/assess/ "
+                    "(API Spec §5.6 / WP-173). Claim-scoped run is retired."
+                )
+            },
             status=status.HTTP_410_GONE,
         )
 

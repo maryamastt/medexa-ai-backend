@@ -67,7 +67,7 @@ class AgentDecision(UUIDPrimaryKeyModel):
     explanation = models.TextField()
     # Deliberately plain text (e.g. 'PA-133'), NOT an FK — LLD §3.3.15 distinguishes
     # this from case.rule_cited/eligibility_check_item.rule_applied/
-    # authorization_request.cited_rule, which are FK rule(id).
+    # rule_layer_result.rule, which are FK rule(id).
     rule_cited = models.TextField(null=True, blank=True)
     readiness_score = models.IntegerField(
         null=True,
