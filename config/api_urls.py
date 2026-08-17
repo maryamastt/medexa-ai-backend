@@ -23,6 +23,7 @@ urlpatterns = [
     path("", include("apps.rag.urls")),
     path("", include("apps.documents.urls")),
     path("", include("apps.audit.urls")),
+    path("", include("apps.integrations.urls")),
     # Case-scoped routes (UUID PKs per LLD).
     path("claim/<uuid:claim_id>/", include("apps.preauth.urls")),
     path("claim/<uuid:claim_id>/", include("apps.claim_submission.urls")),
