@@ -45,7 +45,7 @@ class DenialResolveView(APIView):
             result = resolve_denial(
                 denial,
                 outcome=ser.validated_data["outcome"],
-                actor=_ensure_reviewer(request),
+                actor=_ensure_reviewer(request, denial.tenant),
             )
         except (ValueError, InvalidClaimTransition) as exc:
             code = (

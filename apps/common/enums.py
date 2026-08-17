@@ -440,6 +440,23 @@ class AuditAction(models.TextChoices):
     RECON_EXCEPTION_OPENED = "Recon Exception Opened", "Recon Exception Opened"
     RECON_EXCEPTION_RESOLVED = "Recon Exception Resolved", "Recon Exception Resolved"
     RESUBMISSION = "Resubmission", "Resubmission"
+    # Group H (WP-71...78) — every state-changing agent/human action gets its
+    # own AuditEvent action (not an automatic pair with Provenance; see
+    # apps/claim_submission/README.md "AuditEvent vs Provenance" note).
+    CLAIM_ASSEMBLED = "Claim Assembled", "Claim Assembled"
+    CLAIM_SCRUB_BLOCKED = "Claim Scrub Blocked", "Claim Scrub Blocked"
+    CLAIM_SCRUB_PASSED = "Claim Scrub Passed", "Claim Scrub Passed"
+    CLAIM_SIGNED = "Claim Signed", "Claim Signed"
+    CLAIM_SUBMITTED = "Claim Submitted", "Claim Submitted"
+    CLAIM_ACKNOWLEDGED = "Claim Acknowledged", "Claim Acknowledged"
+    CLAIM_REJECTED = "Claim Rejected", "Claim Rejected"
+    # Generic "an INVALID_STATE_TRANSITION/DOMAIN_RULE_VIOLATION blocker
+    # stopped this step" event, distinct from CLAIM_SCRUB_BLOCKED (a real
+    # BRVR scrub finding). Introduced at WP-76 to avoid mislabeling a
+    # non-scrub blocker as a scrub one; WP-71/75's own pre-existing use of
+    # CLAIM_SCRUB_BLOCKED for their own non-scrub state-transition guards is
+    # a documented, not-yet-fixed inconsistency (MOCK-DATA-LEDGER.md).
+    CLAIM_ASSEMBLY_BLOCKED = "Claim Assembly Blocked", "Claim Assembly Blocked"
     RULE_CREATED = "Rule Created", "Rule Created"
     RULE_UPDATED = "Rule Updated", "Rule Updated"
     RULE_DELETED = "Rule Deleted", "Rule Deleted"

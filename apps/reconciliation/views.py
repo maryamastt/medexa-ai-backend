@@ -5,6 +5,7 @@ from rest_framework.views import APIView
 
 from apps.claims.models import Claim
 from apps.common.nesting import get_profile, require_parent
+from apps.common.tenancy import set_tenant_context
 from apps.reconciliation.models import ReconException, Remittance
 from apps.reconciliation.services import (
     flag_variance,
@@ -28,7 +29,7 @@ from apps.reconciliation.serializers import (
 )
 
 
-def _ensure_reviewer(request):
+def _ensure_reviewer(request, tenant):
     profile = get_profile(request)
     if profile is not None:
         return profile
@@ -36,8 +37,10 @@ def _ensure_reviewer(request):
     import uuid
 
     User = get_user_model()
+    set_tenant_context(tenant.id)
     profile, _ = User.objects.get_or_create(
         email="system@medexa.local",
+        tenant=tenant,
         defaults={
             "display_name": "System Reviewer",
             "cognito_sub": f"local:system-{uuid.uuid4()}",
@@ -142,7 +145,7 @@ class ReconciliationFlagVarianceView(APIView):
     @extend_schema(tags=["reconciliation"], request=FlagVarianceSerializer)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        profile = _ensure_reviewer(request, claim.tenant)
         ser = FlagVarianceSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         remittance = _remittance_for_claim(claim)
@@ -174,7 +177,7 @@ class ReconciliationReviewDecisionView(APIView):
     @extend_schema(tags=["reconciliation"], request=ReviewAgentDecisionSerializer)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        profile = _ensure_reviewer(request, claim.tenant)
         ser = ReviewAgentDecisionSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         remittance = _remittance_for_claim(claim)
@@ -193,7 +196,7 @@ class ReconciliationResolveVarianceView(APIView):
     @extend_schema(tags=["reconciliation"], request=ResolveVarianceSerializer)
     def post(self, request, claim_id=None):
         claim = require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        profile = _ensure_reviewer(request, claim.tenant)
         ser = ResolveVarianceSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         remittance = _remittance_for_claim(claim)
@@ -236,8 +239,8 @@ class ReconciliationExceptionsView(APIView):
 class ReconciliationResolveExceptionView(APIView):
     @extend_schema(tags=["reconciliation"], request=ResolveExceptionSerializer)
     def post(self, request, claim_id=None, exception_id=None):
-        require_parent(Claim, claim_id)
-        profile = _ensure_reviewer(request)
+        claim = require_parent(Claim, claim_id)
+        profile = _ensure_reviewer(request, claim.tenant)
         ser = ResolveExceptionSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         exception = ReconException.objects.filter(

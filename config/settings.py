@@ -115,7 +115,32 @@ _db_config = {
 }
 # Local Postgres often has no TLS; hosted (Supabase) typically requires it.
 _sslmode = _qs.get("sslmode", "prefer")
-_db_config["OPTIONS"] = {"sslmode": _sslmode}
+# Hosted Postgres (Supabase's direct-connection host) often resolves to an
+# IPv6 address; over some ISP/Windows IPv6 paths (e.g. Teredo/6to4 tunnels)
+# an idle-for-a-few-minutes socket gets silently reset by an intermediate hop
+# with its own short idle timeout, long before libpq's own default TCP
+# keepalive would ever notice (Windows' OS default keepalive idle is ~2
+# hours). Long test runs (which sit on one connection for many minutes)
+# reliably surface this as `OperationalError: server closed the connection
+# unexpectedly` partway through. Forcing aggressive keepalives makes libpq
+# refresh the path every 30s — before any intermediate hop's own idle
+# timeout can fire — and, if the link really is dead, fail fast instead of
+# hanging until a hard reset. Override via DB_CONNECT_TIMEOUT / DB_KEEPALIVES_*
+# env vars if a given network needs different values; set DB_KEEPALIVES=0 to
+# fall back to the OS default (e.g. on a host where this is known-stable).
+_db_config["OPTIONS"] = {
+    "sslmode": _sslmode,
+    "connect_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "10")),
+    "keepalives": int(os.getenv("DB_KEEPALIVES", "1")),
+    "keepalives_idle": int(os.getenv("DB_KEEPALIVES_IDLE", "30")),
+    "keepalives_interval": int(os.getenv("DB_KEEPALIVES_INTERVAL", "10")),
+    "keepalives_count": int(os.getenv("DB_KEEPALIVES_COUNT", "5")),
+}
+# Detect and transparently replace a connection that died between reuses
+# (e.g. the network blip above) instead of letting Django hand out a
+# connection object it thinks is still good and cascading that single drop
+# into every subsequent request/test in the process.
+_db_config["CONN_HEALTH_CHECKS"] = True
 # `manage.py test` needs CREATEDB, which neither the RLS-bound app role nor the
 # hosted Supabase role has (§3.8.3). Opt-in escape hatch for restricted envs:
 # point TEST.NAME at an existing DB the connecting role can already write to
