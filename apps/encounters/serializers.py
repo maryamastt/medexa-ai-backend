@@ -31,6 +31,56 @@ class ProposeCodesRequestSerializer(serializers.Serializer):
     replace = serializers.BooleanField(required=False, default=False)
 
 
+class AttestationItemSerializer(serializers.Serializer):
+    proposed_code_id = serializers.CharField(required=False, allow_blank=True, default="")
+    code_system = serializers.CharField(required=False, allow_blank=True, default="")
+    code = serializers.CharField(max_length=64)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    status = serializers.ChoiceField(
+        choices=["accepted", "modified", "rejected"],
+        default="accepted",
+    )
+
+
+class AttestEncounterRequestSerializer(serializers.Serializer):
+    items = AttestationItemSerializer(many=True, required=False, default=list)
+    accept_all = serializers.BooleanField(required=False, default=False)
+    code_ids = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    generate_claim = serializers.BooleanField(required=False, default=False)
+    fire_eligibility = serializers.BooleanField(required=False, default=False)
+
+
+class AttestedDiagnosisSerializer(serializers.Serializer):
+    id = serializers.IntegerField(required=False)
+    code = serializers.CharField()
+    description = serializers.CharField()
+    type = serializers.CharField()
+    is_primary = serializers.BooleanField()
+    ordinal = serializers.IntegerField()
+
+
+class AttestedServiceOrderSerializer(serializers.Serializer):
+    id = serializers.IntegerField(required=False)
+    code = serializers.CharField()
+    description = serializers.CharField()
+    ordered_at = serializers.CharField()
+    auth_requirement = serializers.CharField()
+    release_state = serializers.CharField()
+
+
+class AttestEncounterResponseSerializer(serializers.Serializer):
+    encounter_id = serializers.IntegerField()
+    encounter_status = serializers.CharField()
+    note_status = serializers.CharField()
+    attested_count = serializers.IntegerField()
+    diagnoses = AttestedDiagnosisSerializer(many=True)
+    service_orders = AttestedServiceOrderSerializer(many=True)
+    case_id = serializers.CharField(required=False, allow_null=True)
+    case_ref = serializers.CharField(required=False, allow_null=True)
+
+
 class EncounterSerializer(serializers.ModelSerializer):
     patient_detail = serializers.SerializerMethodField()
     presenting_complaint = serializers.CharField(required=False, allow_blank=True, write_only=True)

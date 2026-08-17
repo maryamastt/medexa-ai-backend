@@ -162,14 +162,33 @@ class GenerateClaimFromEncounterView(APIView):
 
 
 class AttestEncounterView(APIView):
-    """ProposedCode/AttestedCode removed — endpoint returns 410."""
+    """Attest encounter codes (confirm/edit/reject) — creates Diagnoses and ServiceOrders."""
 
     @extend_schema(
-        summary="Attest encounter codes (removed)",
+        summary="Attest encounter codes",
         request=AttestEncounterSerializer,
     )
     def post(self, request, pk):
-        return Response(
-            {"detail": "Encounter attestation codes were removed in the schema rewrite."},
-            status=status.HTTP_410_GONE,
-        )
+        try:
+            encounter = Encounter.objects.get(pk=pk)
+        except Encounter.DoesNotExist:
+            return Response({"detail": "Encounter not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        from apps.encounters.services import attest_codes
+
+        items = request.data.get("items") or []
+        generate_claim = request.data.get("generate_claim", False)
+        fire_eligibility = request.data.get("fire_eligibility", False)
+
+        try:
+            result = attest_codes(
+                encounter,
+                items,
+                request=request,
+                generate_claim=generate_claim,
+                fire_eligibility=fire_eligibility,
+            )
+            return Response(result, status=status.HTTP_200_OK)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
