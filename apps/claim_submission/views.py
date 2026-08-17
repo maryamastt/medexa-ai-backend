@@ -53,6 +53,7 @@ from apps.claim_submission.models import ClaimSubmission
 from apps.claim_submission.scrub import run_scrub
 from apps.claim_submission.serializers import ClaimSubmissionSerializer, serialize_scrub_result
 from apps.claim_submission.services import (
+    assert_claim_submission_eligibility,
     open_documentation_query_blockers,
     preview_claim_submission_xml,
     resubmit_claim_submission,
@@ -63,6 +64,7 @@ from apps.claim_submission.transport import TransportUnavailable
 from apps.claims.models import Case
 from apps.common.nesting import get_profile, require_parent
 from apps.common.tenancy import set_tenant_context
+from apps.encounters.gates import EligibilityGateError
 
 
 def _latest_submission(case: Case) -> ClaimSubmission | None:
@@ -164,7 +166,12 @@ class ClaimSubmissionView(APIView):
         case = require_parent(Case, claim_id)
         actor = _ensure_reviewer(request, case.tenant)
         try:
+            # Preflight outside the service transaction so a fail-closed
+            # decision retains the same append-only blocked audit behavior.
+            assert_claim_submission_eligibility(case, actor=actor)
             submission = submit_claim_submission(case, actor=actor)
+        except EligibilityGateError as exc:
+            return Response(exc.detail, status=exc.status_code)
         except ClaimAssemblyBlocked as exc:
             return blocked_response(exc, status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
         except ClaimScrubBlocked as exc:
@@ -254,6 +261,7 @@ class ClaimSubmissionResubmitView(APIView):
         body = request.data if isinstance(request.data, dict) else {}
 
         try:
+            assert_claim_submission_eligibility(case, actor=actor)
             resubmission = resubmit_claim_submission(
                 case,
                 resubmission_type=body.get("resubmissionType"),
@@ -261,6 +269,8 @@ class ClaimSubmissionResubmitView(APIView):
                 attachment_document_id=body.get("attachmentDocumentId"),
                 actor=actor,
             )
+        except EligibilityGateError as exc:
+            return Response(exc.detail, status=exc.status_code)
         except ClaimAssemblyBlocked as exc:
             return blocked_response(exc, status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
         except ClaimScrubBlocked as exc:

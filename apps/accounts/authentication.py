@@ -5,6 +5,7 @@ Django password auth is unused; Cognito (or local HS256 JWT) is the IdP.
 from __future__ import annotations
 
 import uuid
+from functools import lru_cache
 
 import jwt
 from django.conf import settings
@@ -18,7 +19,20 @@ from apps.common.enums import AuthEvent
 from apps.common.tenancy import set_tenant_context
 
 
+@lru_cache(maxsize=4)
+def _jwks_client(url):
+    return PyJWKClient(
+        url,
+        cache_keys=True,
+        cache_jwk_set=True,
+        lifespan=settings.COGNITO_JWKS_CACHE_SECONDS,
+    )
+
+
 class CognitoJWTAuthentication(authentication.BaseAuthentication):
+    def authenticate_header(self, request):
+        return "Bearer"
+
     """Verify Authorization: Bearer <JWT> and map `sub` → app_user."""
 
     def authenticate(self, request):
@@ -44,7 +58,7 @@ class CognitoJWTAuthentication(authentication.BaseAuthentication):
             issuer = f"https://cognito-idp.{region}.amazonaws.com/{pool_id}"
             jwks_url = f"{issuer}/.well-known/jwks.json"
             try:
-                jwks_client = PyJWKClient(jwks_url)
+                jwks_client = _jwks_client(jwks_url)
                 signing_key = jwks_client.get_signing_key_from_jwt(token)
                 return jwt.decode(
                     token,

@@ -43,6 +43,30 @@ class IsReviewerOrAdmin(BasePermission):
         return _role(request) in {"reviewer", "admin"}
 
 
+class CanAccessVisits(BasePermission):
+    """Authenticated tenant staff may use the clinical front door."""
+
+    def has_permission(self, request, view):
+        if auth_disabled():
+            return True
+        if request.method in SAFE_METHODS:
+            return _role(request) in {"reviewer", "admin"}
+        return _role(request) == "admin"
+
+
+class CanOperateEligibility(BasePermission):
+    """Eligibility is restricted to authenticated reviewer/admin roles."""
+
+    def has_permission(self, request, view):
+        if auth_disabled():
+            return True
+        return _role(request) in {"reviewer", "admin"}
+
+
+class CanAuthorizeEmergencyBypass(CanOperateEligibility):
+    """Emergency bypass uses the same explicit eligibility role boundary."""
+
+
 class IsAuditorOrAdmin(BasePermission):
     def has_permission(self, request, view):
         if auth_disabled():

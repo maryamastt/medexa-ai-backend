@@ -104,7 +104,7 @@ DATABASES = {
         # A fixed, obvious test database name. Left to Django this would be
         # test_<NAME>, which for a local DB named "medexa" is fine but reads as
         # ambiguous in psql next to the real one.
-        "TEST": {"NAME": "test_medexa_rules"},
+        "TEST": {"NAME": os.getenv("TEST_DATABASE_NAME", "test_medexa_rules")},
     }
 }
 
