@@ -189,10 +189,15 @@ CORS_ALLOWED_ORIGINS = [
     o.strip()
     for o in os.getenv(
         "CORS_ALLOWED_ORIGINS",
-        "http://localhost:3000,http://127.0.0.1:3000,https://ijaza-fe.vercel.app",
+        "http://localhost:3000,http://127.0.0.1:3000,https://medexa-fe-ast-team-ryvg.vercel.app,https://ijaza-fe.vercel.app",
     ).split(",")
     if o.strip()
 ]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://.*\.vercel\.app$",
+    r"^https://.*\.hf\.space$",
+]
+CORS_ALLOW_ALL_ORIGINS = os.getenv("CORS_ALLOW_ALL_ORIGINS", "True").lower() in ("1", "true", "yes")
 CORS_ALLOW_CREDENTIALS = True
 
 # Cognito (ijaza-fe login)
