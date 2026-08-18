@@ -1,4 +1,4 @@
-﻿"""
+"""
 Live 5-Agent RCM Pipeline Orchestrator.
 
 Executes Eligibility -> Pre-Auth (Groq) -> Claim Submission
@@ -99,6 +99,14 @@ class LiveRCMPipeline:
         tenant, _ = Tenant.objects.get_or_create(
             slug="live-rcm-demo", defaults={"name": "Live RCM Demo"}
         )
+
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        user, _ = User.objects.get_or_create(
+            email="demo-runner@example.com",
+            tenant=tenant,
+            defaults={"status": "Active"}
+        )
         payer, _ = Payer.objects.get_or_create(
             payer_code="DAMAN", defaults={"name": "Daman National Health Insurance"}
         )
@@ -118,9 +126,10 @@ class LiveRCMPipeline:
                 "department": "OPD",
                 "visit_type": VisitType.WALK_IN,
                 "checked_in_at": timezone.now(),
+                "checked_in_by": user,
             },
         )
-        return {"tenant": tenant, "payer": payer, "patient": patient, "visit": visit}
+        return {"tenant": tenant, "payer": payer, "patient": patient, "visit": visit, "user": user}
 
     # ------------------------------------------------------------------ Agent 1
     def _run_agent1_eligibility(self, ctx: dict) -> AgentStepResult:
@@ -184,7 +193,11 @@ class LiveRCMPipeline:
 
             encounter, _ = Encounter.objects.get_or_create(
                 tenant=tenant, patient=ctx["patient"],
-                defaults={"facility_id": "FAC-AUH-001", "start_at": timezone.now()},
+                defaults={
+                    "facility_id": "FAC-AUH-001", 
+                    "clinician_id": "DR-DEMO-001",
+                    "start_at": timezone.now()
+                },
             )
             note, _ = ConsultationNote.objects.get_or_create(
                 tenant=tenant, visit=visit, encounter=encounter,
@@ -192,15 +205,27 @@ class LiveRCMPipeline:
             cpt, _ = DictCpt.objects.get_or_create(
                 code="70551", defaults={"description": "MRI brain without contrast"},
             )
-            order, _ = ServiceOrder.objects.get_or_create(
-                tenant=tenant, visit=visit, encounter=encounter, note=note, code=cpt,
-                defaults={
-                    "description": "MRI brain without contrast - live demo",
-                    "ordered_at": timezone.now(),
-                    "auth_requirement": AuthRequirement.UNABLE_TO_DETERMINE,
-                    "release_state": OrderReleaseState.BLOCKED,
-                },
-            )
+            order_qs = ServiceOrder.objects.filter(encounter=encounter, code=cpt)
+            if order_qs.exists():
+                order = order_qs.first()
+            else:
+                from django.db import connection
+                import uuid
+                order_id = uuid.uuid4()
+                now_str = timezone.now()
+                with connection.cursor() as cursor:
+                    cursor.execute("""
+                        INSERT INTO service_order (
+                            id, tenant_id, visit_id, encounter_id, note_id, code, 
+                            description, ordered_at, auth_requirement, release_state, 
+                            is_time_based, created_at, updated_at, created_by, updated_by
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """, [
+                        order_id, tenant.id, visit.id, encounter.id, note.id, cpt.pk,
+                        "MRI brain without contrast - live demo", now_str, 
+                        "UNABLE_TO_DETERMINE", "BLOCKED", False, now_str, now_str, ctx["user"].id, ctx["user"].id
+                    ])
+                order = ServiceOrder.objects.get(id=order_id)
             ctx["encounter"] = encounter
             ctx["note"] = note
             ctx["order"] = order
