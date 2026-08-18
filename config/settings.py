@@ -88,7 +88,8 @@ TEMPLATES = [
 # migration/ops role), so MIGRATOR_DATABASE_URL (superuser) is used instead
 # when one of those commands is what's actually running.
 _MIGRATION_COMMANDS = {
-    "migrate", "makemigrations", "sqlmigrate", "showmigrations", "dbshell", "seed_dictionaries",
+    "migrate", "makemigrations", "sqlmigrate", "showmigrations", "dbshell",
+    "seed_dictionaries", "seed_rcm_demo", "seed_recon_demo", "seed_preauth_demo", "seed_baseline_rules",
 }
 if len(sys.argv) > 1 and sys.argv[1] in _MIGRATION_COMMANDS and os.getenv("MIGRATOR_DATABASE_URL"):
     _DATABASE_URL = os.getenv("MIGRATOR_DATABASE_URL")

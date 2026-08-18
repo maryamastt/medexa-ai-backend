@@ -16,8 +16,10 @@ echo "[medexa] migrate…"
 python manage.py migrate --noinput
 
 RUNTIME_ENV="/app/frontend/public/runtime-env.js"
-if [[ "${SEED_DEMO:-0}" == "1" ]]; then
-  echo "[medexa] seed_recon_demo…"
+if [[ "${SEED_DEMO:-1}" == "1" ]]; then
+  echo "[medexa] seed dictionaries & full RCM demo suite…"
+  python manage.py seed_dictionaries || true
+  python manage.py seed_rcm_demo --prefix "${SEED_PREFIX:-DEMO}" || true
   # Capture the Bearer line the command prints (last non-empty JWT-looking line).
   SEED_OUT="$(python manage.py seed_recon_demo --prefix "${SEED_PREFIX:-HF}" 2>&1 | tee /dev/stderr)" || true
   TOKEN="$(printf '%s\n' "$SEED_OUT" | grep -Eo 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' | tail -n1 || true)"

@@ -141,6 +141,7 @@ class ReconciliationPostPaymentView(APIView):
         return Response(
             {
                 "claim_status": claim.status,
+                "payment_status": claim.payment_status,
                 "posted_at": recon.posted_at,
                 "reconciliation_id": str(recon.id),
             }

@@ -178,44 +178,56 @@ def attach_worklist_context(remittances: list[Remittance]) -> list[Remittance]:
     if not remittances:
         return remittances
 
-    claim_ids = {r.claim_submission.claim_id for r in remittances}
-    tenant_ids = {r.tenant_id for r in remittances}
+    claim_ids = {
+        r.claim_submission.claim_id
+        for r in remittances
+        if getattr(r, "claim_submission_id", None) and getattr(r, "claim_submission", None)
+    }
+    tenant_ids = {r.tenant_id for r in remittances if r.tenant_id}
 
-    recons = {
-        (r.tenant_id, r.claim_id): r
-        for r in Reconciliation.objects.filter(
-            tenant_id__in=tenant_ids, claim_id__in=claim_ids
-        )
-        .select_related("case", "payer", "case__patient")
-        .order_by("created_at")
-    }
-    denials = {
-        (d.tenant_id, d.claim_id): d
-        for d in DenialCase.objects.filter(
-            tenant_id__in=tenant_ids, claim_id__in=claim_ids
-        )
-        .prefetch_related("appeals")
-        .order_by("created_at")
-    }
+    recons = {}
+    if tenant_ids and claim_ids:
+        recons = {
+            (r.tenant_id, r.claim_id): r
+            for r in Reconciliation.objects.filter(
+                tenant_id__in=tenant_ids, claim_id__in=claim_ids
+            )
+            .select_related("case", "payer", "case__patient")
+            .order_by("created_at")
+        }
+
+    denials = {}
+    if tenant_ids and claim_ids:
+        denials = {
+            (d.tenant_id, d.claim_id): d
+            for d in DenialCase.objects.filter(
+                tenant_id__in=tenant_ids, claim_id__in=claim_ids
+            )
+            .prefetch_related("appeals")
+            .order_by("created_at")
+        }
 
     recon_ids = [r.id for r in recons.values()]
     variances: dict = {}
-    for v in Variance.objects.filter(reconciliation_id__in=recon_ids).order_by("created_at"):
-        variances[v.reconciliation_id] = v
+    if recon_ids:
+        for v in Variance.objects.filter(reconciliation_id__in=recon_ids).order_by("created_at"):
+            variances[v.reconciliation_id] = v
 
     open_counts: dict = {}
-    for row in (
-        ReconException.objects.filter(reconciliation_id__in=recon_ids, status="Open")
-        .values("reconciliation_id")
-        .annotate(n=Count("id"))
-    ):
-        open_counts[row["reconciliation_id"]] = row["n"]
+    if recon_ids:
+        for row in (
+            ReconException.objects.filter(reconciliation_id__in=recon_ids, status="Open")
+            .values("reconciliation_id")
+            .annotate(n=Count("id"))
+        ):
+            open_counts[row["reconciliation_id"]] = row["n"]
 
     for remittance in remittances:
-        key = (remittance.tenant_id, remittance.claim_submission.claim_id)
-        recon = recons.get(key)
+        cid = getattr(getattr(remittance, "claim_submission", None), "claim_id", None)
+        key = (remittance.tenant_id, cid) if cid else None
+        recon = recons.get(key) if key else None
         remittance._wl_recon = recon
-        remittance._wl_latest_denial = denials.get(key)
+        remittance._wl_latest_denial = denials.get(key) if key else None
         remittance._wl_variance = variances.get(recon.id) if recon else None
         remittance._wl_open_exceptions = open_counts.get(recon.id, 0) if recon else 0
     return remittances
@@ -292,7 +304,10 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
         cached = getattr(obj, "_wl_recon", ...)
         if cached is not ...:
             return cached
-        claim_id = obj.claim_submission.claim_id
+        claim_id = getattr(getattr(obj, "claim_submission", None), "claim_id", None)
+        if not claim_id:
+            obj._wl_recon = None
+            return None
         recon = (
             Reconciliation.objects.filter(tenant_id=obj.tenant_id, claim_id=claim_id)
             .select_related("case", "payer", "case__patient")
@@ -307,7 +322,7 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
         return str(recon.case_id) if recon else None
 
     def get_claim_number(self, obj):
-        return obj.claim_submission.claim_id
+        return getattr(getattr(obj, "claim_submission", None), "claim_id", "") or ""
 
     def get_patient_name(self, obj):
         recon = self._recon(obj)

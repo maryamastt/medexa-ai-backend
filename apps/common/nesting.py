@@ -65,10 +65,22 @@ def require_actor(request):
     `system@medexa.local` account, which recorded a human financial decision
     against a synthetic user belonging to whichever tenant created it first.
     """
+    from django.conf import settings
     from apps.common.api import ApiError, ErrorCode
 
     actor = get_current_user(request)
     if actor is None:
+        if not getattr(settings, "AUTH_REQUIRED", True):
+            from apps.accounts.models import AppUser
+
+            tenant_id = getattr(request, "tenant_id", None)
+            actor = (
+                AppUser.objects.filter(tenant_id=tenant_id).first()
+                if tenant_id
+                else AppUser.objects.first()
+            )
+            if actor is not None:
+                return actor
         raise ApiError(
             ErrorCode.UNAUTHENTICATED,
             "This operation records who performed it and requires an authenticated user.",

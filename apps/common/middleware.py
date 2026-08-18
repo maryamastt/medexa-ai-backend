@@ -17,5 +17,21 @@ class TenantContextMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        reset_tenant_context()
+        from django.conf import settings
+        from apps.accounts.models import Tenant
+        from apps.common.tenancy import reset_tenant_context, set_tenant_context
+
+        if not getattr(settings, "AUTH_REQUIRED", True):
+            # In dev/demo mode (AUTH_REQUIRED=False), default to the demo tenant
+            # so Postgres RLS does not filter out seeded demo rows for anonymous requests.
+            demo_tenant = (
+                Tenant.objects.filter(slug__in=["medexa-demo", "recon-demo"]).first()
+                or Tenant.objects.first()
+            )
+            if demo_tenant:
+                set_tenant_context(demo_tenant.id)
+            else:
+                reset_tenant_context()
+        else:
+            reset_tenant_context()
         return self.get_response(request)
