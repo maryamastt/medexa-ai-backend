@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from apps.common.encryption import decrypt, encrypt, hash_value
 from apps.common.enums import *  # noqa: F403
@@ -22,6 +23,13 @@ class Encounter(TenantScopedModel):
     case = models.ForeignKey(
         "claims.Case",
         on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="encounters",
+    )
+    visit = models.ForeignKey(
+        "encounters.Visit",
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="encounters",
@@ -66,6 +74,12 @@ class Visit(TenantScopedModel):
     )
     facility_id = models.TextField()
     department = models.TextField()
+    department_key = models.CharField(max_length=128, blank=True, default="")
+    registered_on = models.DateField(default=timezone.localdate)
+    requested_cpt_code = models.CharField(max_length=32, blank=True, default="")
+    service_description = models.CharField(max_length=600, blank=True, default="")
+    benefit_category = models.CharField(max_length=128, blank=True, default="")
+    service_context_source = models.CharField(max_length=32, default="MANUAL")
     visit_type = models.CharField(max_length=32, choices=VisitType.choices)
     emirates_id_enc = models.BinaryField(null=True, blank=True)
     emirates_id_hash = models.TextField(null=True, blank=True)
@@ -90,6 +104,8 @@ class Visit(TenantScopedModel):
     )
     bypass_reason = models.TextField(null=True, blank=True)
     bypass_reconciled_at = models.DateTimeField(null=True, blank=True)
+    eligibility_reference = models.CharField(max_length=128, null=True, blank=True)
+    identity_verification_ref = models.CharField(max_length=255, null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -97,6 +113,11 @@ class Visit(TenantScopedModel):
         indexes = [
             models.Index(fields=["tenant", "patient", "-checked_in_at"]),
             models.Index(fields=["tenant", "emirates_id_hash"]),
+            models.Index(fields=["tenant", "eligibility_state", "-registered_on"]),
+            models.Index(
+                fields=["tenant", "patient", "department_key", "registered_on"],
+                name="visit_tenant_pat_dept_day",
+            ),
         ]
 
     def set_emirates_id(self, plain: str | None) -> None:

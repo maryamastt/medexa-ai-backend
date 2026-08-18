@@ -16,6 +16,32 @@ from apps.common.enums import (
     ModelId,
 )
 from apps.common.models import TimestampedModel, UUIDPrimaryKeyModel
+from apps.common.models import TenantScopedModel
+
+
+class AgentRun(TenantScopedModel):
+    """Portable execution record for pre-case and case-linked agent work."""
+
+    case = models.ForeignKey(
+        "claims.Case", on_delete=models.SET_NULL, null=True, blank=True, related_name="agent_runs"
+    )
+    visit = models.ForeignKey(
+        "encounters.Visit", on_delete=models.CASCADE, null=True, blank=True, related_name="agent_runs"
+    )
+    agent = models.CharField(max_length=32, choices=AgentKind.choices)
+    mode = models.CharField(max_length=32, choices=AgentMode.choices, default=AgentMode.SHADOW)
+    status = models.CharField(max_length=32, default="Pending")
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True, default="")
+    execution_metadata = models.JSONField(default=dict, blank=True)
+    model_provider = models.CharField(max_length=64, default="mock")
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "agent_run"
+        indexes = [models.Index(fields=["tenant", "agent", "status"])]
 
 
 class ModelInvocationLog(UUIDPrimaryKeyModel):
@@ -59,15 +85,31 @@ class AgentDecision(UUIDPrimaryKeyModel):
     case = models.ForeignKey(
         "claims.Case",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="agent_decisions",
         db_column="case_id",
+    )
+    visit = models.ForeignKey(
+        "encounters.Visit",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="agent_decisions",
+    )
+    agent_run = models.OneToOneField(
+        AgentRun,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="decision_record",
     )
     agent = models.CharField(max_length=32, choices=AgentKind.choices)
     decision = models.TextField()
     explanation = models.TextField()
     # Deliberately plain text (e.g. 'PA-133'), NOT an FK — LLD §3.3.15 distinguishes
     # this from case.rule_cited/eligibility_check_item.rule_applied/
-    # authorization_request.cited_rule, which are FK rule(id).
+    # rule_layer_result.rule, which are FK rule(id).
     rule_cited = models.TextField(null=True, blank=True)
     readiness_score = models.IntegerField(
         null=True,
@@ -98,6 +140,41 @@ class AgentDecision(UUIDPrimaryKeyModel):
             models.Index(fields=["tenant", "case"]),
             models.Index(fields=["model_invocation"]),
         ]
+
+
+class AIInvocation(TenantScopedModel):
+    """Non-PHI trace for one provider-neutral model gateway call."""
+
+    agent_run = models.ForeignKey(AgentRun, on_delete=models.CASCADE, related_name="ai_invocations")
+    visit = models.ForeignKey(
+        "encounters.Visit", on_delete=models.CASCADE, null=True, blank=True, related_name="ai_invocations"
+    )
+    eligibility_check = models.ForeignKey(
+        "eligibility.EligibilityCheck",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="ai_invocations",
+    )
+    task = models.CharField(max_length=128)
+    provider = models.CharField(max_length=64)
+    model_identifier = models.CharField(max_length=255, blank=True, default="")
+    prompt_version = models.CharField(max_length=64)
+    status = models.CharField(max_length=32, default="STARTED")
+    started_at = models.DateTimeField()
+    completed_at = models.DateTimeField(null=True, blank=True)
+    latency_ms = models.PositiveIntegerField(default=0)
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    guardrail_status = models.CharField(max_length=32, blank=True, default="")
+    error_category = models.CharField(max_length=64, blank=True, default="")
+    request_id = models.CharField(max_length=255, blank=True, default="")
+    correlation_id = models.CharField(max_length=128, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        db_table = "ai_invocation"
+        indexes = [models.Index(fields=["tenant", "task", "started_at"])]
 
 
 class ShadowComparison(TimestampedModel):

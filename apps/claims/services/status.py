@@ -11,7 +11,8 @@ from django.db import transaction
 
 from apps.claims.exceptions import InvalidClaimTransition
 from apps.claims.models import Case, CaseStatusHistory, Claim
-from apps.common.enums import CaseStatusField
+from apps.claims.services.submission_stage import ensure_claim_submission_for_stage
+from apps.common.enums import BillingStatus, CaseStatus, CaseStatusField
 
 # Kept for callers that still import the graph; empty = allow any target.
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {}
@@ -88,6 +89,15 @@ class ClaimStatusService:
             reason_category_id=reason_category,
             reason_notes=reason or "",
         )
+
+        # Claim Submission Agent: materialize claim_submission when the case
+        # reaches ClaimReady (reviewer-approved + ready to scrub/submit).
+        if attr == "billing_status" and to_status == BillingStatus.CLAIM_READY:
+            ensure_claim_submission_for_stage(claim, actor=actor)
+        elif attr == "status" and to_status == CaseStatus.APPROVED:
+            if claim.billing_status == BillingStatus.CLAIM_READY:
+                ensure_claim_submission_for_stage(claim, actor=actor)
+
         return claim
 
 

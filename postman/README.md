@@ -78,7 +78,7 @@ In Django admin (`http://127.0.0.1:8000/admin/`), add **Prior auth policies** fo
 | 1 Setup | Data exists |
 | 2 Rules | Publish Medexa/regulatory rules + missing docs |
 | 3 Claim | Move claim to `ready_for_preauth` |
-| 4 Eligibility | Optional eligibility run |
+| 4 Visit Eligibility | Optional canonical `/v1/visits/{visitId}/eligibility` run |
 | 5 Preauth | **Main agent** — policy, rules, docs, likelihood, citations |
 | 6 Inbox | Work queue + SLA sort |
 | 7 Human review | Accept / override |

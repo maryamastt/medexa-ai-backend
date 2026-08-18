@@ -682,6 +682,31 @@ def post_payment(remittance: Remittance, *, reviewer=None, note: str = "") -> Re
     return recon
 
 
+def _agent_dbg(hypothesis_id: str, location: str, message: str, data: dict) -> None:
+    # #region agent log
+    import json
+    import time
+    from pathlib import Path
+
+    payload = {
+        "sessionId": "b083be",
+        "runId": "pre-fix",
+        "hypothesisId": hypothesis_id,
+        "location": location,
+        "message": message,
+        "data": data,
+        "timestamp": int(time.time() * 1000),
+    }
+    try:
+        p = Path("/home/marshy/AST-Work/.cursor/debug-b083be.log")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(payload, default=str) + "\n")
+    except Exception:
+        pass
+    # #endregion
+
+
 @transaction.atomic
 def flag_variance(
     remittance: Remittance,
@@ -721,6 +746,23 @@ def flag_variance(
     resolved_reason_code = reason_code or _reason_code_for(
         denial_code=denial_code or "", adjustment_reason=first.adjustment_reason or ""
     )
+    # #region agent log
+    _agent_dbg(
+        "B",
+        "services.py:flag_variance:pre_create",
+        "flag_variance shortfall inputs",
+        {
+            "claim_id": getattr(recon, "claim_id", None),
+            "remittance_tenant": str(remittance.tenant_id),
+            "denial_code": denial_code,
+            "adjustment_reason": first.adjustment_reason or "",
+            "resolved_reason_code": resolved_reason_code,
+            "amount": str(amount),
+            "reviewer_tenant": str(getattr(reviewer, "tenant_id", None)),
+            "reviewer_id": str(getattr(reviewer, "id", None)),
+        },
+    )
+    # #endregion
 
     if owner is None and owner_name:
         from apps.accounts.models import AppUser
@@ -743,6 +785,23 @@ def flag_variance(
 
     if resolved_reason_code != VarianceReasonCode.CONTRACTUAL_WRITE_OFF:
         route_to_appeal(variance, reviewer=reviewer)
+
+    # #region agent log
+    variance.refresh_from_db()
+    _agent_dbg(
+        "B",
+        "services.py:flag_variance:post_route",
+        "flag_variance after route_to_appeal",
+        {
+            "variance_id": str(variance.id),
+            "routed_to_appeal": variance.routed_to_appeal,
+            "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+            "variance_denial_code": variance.denial_code_id,
+            "reason_code": variance.reason_code,
+            "variance_tenant": str(variance.tenant_id),
+        },
+    )
+    # #endregion
 
     new_payment_status = PaymentStatus.PARTIALLY_PAID if recon.paid_aed > 0 else PaymentStatus.DENIED
     claim_status_service.transition(
@@ -784,13 +843,41 @@ def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
       satisfy denial_case.denial_code NOT NULL, is not a recovery step.
     """
     if variance.routed_to_appeal:
+        # #region agent log
+        _agent_dbg(
+            "B",
+            "services.py:route_to_appeal:already",
+            "route skipped already routed",
+            {"variance_id": str(variance.id)},
+        )
+        # #endregion
         return variance
     if variance.reason_code == VarianceReasonCode.CONTRACTUAL_WRITE_OFF:
+        # #region agent log
+        _agent_dbg(
+            "B",
+            "services.py:route_to_appeal:writeoff",
+            "route skipped contractual write-off",
+            {"variance_id": str(variance.id), "reason_code": variance.reason_code},
+        )
+        # #endregion
         return variance
 
     recon = variance.reconciliation
     denial_code = variance.denial_code_id
     if not denial_code:
+        # #region agent log
+        _agent_dbg(
+            "B",
+            "services.py:route_to_appeal:no_code",
+            "route skipped — no denial code (WP-85)",
+            {
+                "variance_id": str(variance.id),
+                "claim_id": recon.claim_id if recon else None,
+                "reason_code": variance.reason_code,
+            },
+        )
+        # #endregion
         return variance
 
     category = DenialCategory.CODING
@@ -849,6 +936,22 @@ def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
     variance.routed_to_appeal = True
     variance.appeal = appeal
     variance.save(update_fields=["routed_to_appeal", "appeal", "updated_at"])
+    # #region agent log
+    _agent_dbg(
+        "A",
+        "services.py:route_to_appeal:created",
+        "DenialCase + Appeal created",
+        {
+            "denial_id": str(denial.id),
+            "denial_tenant": str(denial.tenant_id),
+            "denial_claim_id": denial.claim_id,
+            "denial_status": denial.status,
+            "appeal_id": str(appeal.id),
+            "appeal_status": appeal.status,
+            "amount_aed": str(denial.amount_aed),
+        },
+    )
+    # #endregion
     return variance
 
 
@@ -925,3 +1028,23 @@ def review_agent_decision(
         detail=override_reason or decision,
     )
     return {"status": decision, "remittance_id": remittance.id}
+
+
+def ingest_era(*, tenant_id, payer_code=None, era_data, actor="live_runner", correlation_id=None):
+    """Alias for ingest_remittance using tenant_id and era_data."""
+    from apps.accounts.models import Tenant
+    tenant = Tenant.objects.filter(id=tenant_id).first() if not isinstance(tenant_id, Tenant) else tenant_id
+    if not tenant:
+        raise ValueError(f"Tenant {tenant_id} not found")
+    return ingest_remittance(era_data, tenant=tenant)
+
+
+def rollup_claim(*, tenant_id, remittance_id):
+    """Perform line classification and rollup for a remittance."""
+    from apps.reconciliation.models import Remittance
+    remit = Remittance.objects.filter(id=remittance_id).first()
+    if remit:
+        classify_lines(remit)
+        return rollup(remit)
+    return None
+

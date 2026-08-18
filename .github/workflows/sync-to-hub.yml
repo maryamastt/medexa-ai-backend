@@ -12,6 +12,14 @@ jobs:
         with:
           ref: master
 
+      # Drop UTF-16 / binary junk HF rejects (inspectdb dumps, local DBs).
+      - name: Strip files HF cannot store without Xet
+        run: |
+          rm -f schema_dump.py db.sqlite3 _lld_extract.txt
+          find . -name '*.sqlite3' -delete
+          test -f README.md
+          head -n 12 README.md
+
       - uses: huggingface/hub-sync@v0.1.0
         with:
           github_repo_id: samsidd/medexa-ai-backend

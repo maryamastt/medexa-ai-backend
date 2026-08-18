@@ -9,16 +9,24 @@ build/
 htmlcov/
 .pytest_cache/
 .mypy_cache/
-
+Medexa-FE-AST-TEAM/
 # Virtual envs
 .venv/
 venv/
 env/
+node_modules/
+package-lock.json
 
 # Local secrets & databases
 .env
 *.sqlite3
 db.sqlite3
+
+# Throwaway schema dumps (often UTF-16; HF Spaces reject them as binary)
+schema_dump.py
+*_schema_dump*
+_lld_extract.txt
+
 
 # Django
 media/

@@ -1,0 +1,13 @@
+{
+  "catalog": "medexa-preauth-verified-public-baseline",
+  "version": "1.0",
+  "verified_on": "2026-08-10",
+  "source_document": "Medexa_PreAuth_Verified_Public_Rules_Baseline_v1.0.pdf",
+  "ruleset_version": "2026.08-public",
+  "actor": "baseline-v1.0-seed",
+  "notes": [
+    "Official home of rules is Postgres (LLD §3.3.10). These JSON files are the git-reviewable seed, not the runtime store.",
+    "Activate only OFFICIAL_PUBLIC_VERIFIED. Plan-dependent rows are Under review. Rejected demo IDs are omitted.",
+    "BRVR rows here are HISTORICAL_TECH_BASELINE (PDF §8.1) — citation/scaffolding, not production hard-block."
+  ]
+}

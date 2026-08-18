@@ -173,6 +173,7 @@ class EligibilityItemResult(models.TextChoices):
     PASS = "Pass", "Pass"
     FAIL = "Fail", "Fail"
     AMBIGUOUS = "Ambiguous", "Ambiguous"
+    PENDING = "Pending", "Pending"
 
 
 class AuthRequirement(models.TextChoices):
@@ -184,6 +185,18 @@ class AuthRequirement(models.TextChoices):
 
 
 class PriorAuthRequirement(models.TextChoices):
+    """
+    prior_auth_policy.requirement — LLD §3.3.6. Deliberately a separate,
+    narrower 4-value enum from AuthRequirement (5 values): this table is the
+    GLOBAL, static payer x service policy lookup (WP-62's reference data),
+    and a static policy row is never itself "ManualVerification" — that's a
+    per-case runtime outcome the Pre-Auth agent reaches when a *specific*
+    request can't be resolved (missing docs, ambiguous context, etc.), not a
+    value anyone would pre-populate a policy table with. Collapsing the two
+    enums into one (as a prior pass here did) let a policy row silently claim
+    an outcome the table was never meant to hold — kept apart instead.
+    """
+
     REQUIRED = "Required", "Required"
     CONDITIONAL = "Conditional", "Conditional"
     NOT_REQUIRED = "NotRequired", "NotRequired"
@@ -384,14 +397,92 @@ class HicalStatus(models.TextChoices):
 
 
 class RuleSource(models.TextChoices):
+    """
+    rule.source — LLD §3.3.10 (p.41-42). The PHYSICAL enum on the `rule`
+    table itself has only two values: a row is either authored directly
+    (Medexa) or minted by WP-106's divergence-resolution pipeline
+    (Learned, with `added_from` naming the source divergence). Regulatory
+    and Inpatient are NOT values of this field — they are the separate
+    `regulatory_rule` / `admission_rule` tables (LLD pp.43-44), each with
+    their own shape. Do not add them back here; that conflates the LLD's
+    "four sources" narrative (a conceptual grouping across four tables)
+    with this one table's actual two-value column.
+    """
+
     MEDEXA = "Medexa", "Medexa"
     LEARNED = "Learned", "Learned"
 
 
+class CitationSource(models.TextChoices):
+    """
+    RuleCitation.source — API Spec §4.8/§5.10 (pp.26-27, 73). This is the
+    API-facing enum attached to a fired-rule citation, distinct from
+    RuleSource above: a citation can point at any of the four rule-holding
+    tables (rule via Medexa/Learned, regulatory_rule, admission_rule) plus
+    the BRVR register, so it needs all five values even though no single
+    table's own `source`/type column does.
+    """
+
+    MEDEXA = "MEDEXA", "MEDEXA"
+    REGULATORY = "REGULATORY", "REGULATORY"
+    INPATIENT = "INPATIENT", "INPATIENT"
+    LEARNED = "LEARNED", "LEARNED"
+    BRVR = "BRVR", "BRVR"
+
+
+class RuleLayer(models.TextChoices):
+    """authorization_request rule-layer citation — WP-63/64/65."""
+
+    MEDEXA_BUSINESS = "MedexaBusiness", "MedexaBusiness"
+    REGULATORY = "Regulatory", "Regulatory"
+    LEARNED = "Learned", "Learned"
+
+
+class RuleLayerOutcome(models.TextChoices):
+    """RuleVersion.outcome / RuleCitation.outcome — API Spec §4.8/§5.10."""
+
+    PASS = "Pass", "Pass"
+    FAIL = "Fail", "Fail"
+    WARNING = "Warning", "Warning"
+
+
 class RuleStatus(models.TextChoices):
+    """rule.status / admission_rule.status — LLD §3.3.10, §3.5."""
+
     ACTIVE = "Active", "Active"
     UNDER_REVIEW = "Under review", "Under review"
     RETIRED = "Retired", "Retired"
+
+
+class ResolutionCategoryId(models.TextChoices):
+    """
+    The 8 fixed resolution_category.key values — LLD §3.3.10/§3.3.11
+    (pp.44-45), WP-66/WP-106. NOT used as a model field's `choices=`:
+    the LLD is explicit that this is "modelled as a lookup table (not an
+    ENUM) because rows carry the rules_engine_change flag" — see the
+    ResolutionCategory model + its seed migration. This class exists only
+    so Python code (e.g. learned.py's WP-106 promotion check) can refer
+    to the two rule-engine-changing keys by name instead of by bare
+    string, without duplicating the lookup table as a second source of
+    truth.
+    """
+
+    AGENT_GAP = "agent-gap", "Agent gap"
+    NEW_PAYER_RULE = "new-payer-rule", "New payer rule"
+    PROVIDER_WORKFLOW_ISSUE = "provider-workflow-issue", "Provider workflow issue"
+    CODING_DATA_ISSUE = "coding-data-issue", "Coding data issue"
+    MISSING_DOCUMENT_ISSUE = "missing-document-issue", "Missing document issue"
+    HUMAN_REVIEWER_CORRECTION = "human-reviewer-correction", "Human reviewer correction"
+    PAYER_CLEARINGHOUSE_AMBIGUITY = (
+        "payer-clearinghouse-ambiguity",
+        "Payer/clearinghouse ambiguity",
+    )
+    NO_ACTION_REQUIRED = "no-action-required", "No action required"
+
+    @classmethod
+    def rules_engine_change_keys(cls) -> frozenset[str]:
+        """The only two categories WP-106 allows to mint a new Rule row."""
+        return frozenset({cls.AGENT_GAP.value, cls.NEW_PAYER_RULE.value})
 
 
 class DivergenceStatus(models.TextChoices):
@@ -440,6 +531,23 @@ class AuditAction(models.TextChoices):
     RECON_EXCEPTION_OPENED = "Recon Exception Opened", "Recon Exception Opened"
     RECON_EXCEPTION_RESOLVED = "Recon Exception Resolved", "Recon Exception Resolved"
     RESUBMISSION = "Resubmission", "Resubmission"
+    # Group H (WP-71...78) — every state-changing agent/human action gets its
+    # own AuditEvent action (not an automatic pair with Provenance; see
+    # apps/claim_submission/README.md "AuditEvent vs Provenance" note).
+    CLAIM_ASSEMBLED = "Claim Assembled", "Claim Assembled"
+    CLAIM_SCRUB_BLOCKED = "Claim Scrub Blocked", "Claim Scrub Blocked"
+    CLAIM_SCRUB_PASSED = "Claim Scrub Passed", "Claim Scrub Passed"
+    CLAIM_SIGNED = "Claim Signed", "Claim Signed"
+    CLAIM_SUBMITTED = "Claim Submitted", "Claim Submitted"
+    CLAIM_ACKNOWLEDGED = "Claim Acknowledged", "Claim Acknowledged"
+    CLAIM_REJECTED = "Claim Rejected", "Claim Rejected"
+    # Generic "an INVALID_STATE_TRANSITION/DOMAIN_RULE_VIOLATION blocker
+    # stopped this step" event, distinct from CLAIM_SCRUB_BLOCKED (a real
+    # BRVR scrub finding). Introduced at WP-76 to avoid mislabeling a
+    # non-scrub blocker as a scrub one; WP-71/75's own pre-existing use of
+    # CLAIM_SCRUB_BLOCKED for their own non-scrub state-transition guards is
+    # a documented, not-yet-fixed inconsistency (MOCK-DATA-LEDGER.md).
+    CLAIM_ASSEMBLY_BLOCKED = "Claim Assembly Blocked", "Claim Assembly Blocked"
     RULE_CREATED = "Rule Created", "Rule Created"
     RULE_UPDATED = "Rule Updated", "Rule Updated"
     RULE_DELETED = "Rule Deleted", "Rule Deleted"
@@ -630,3 +738,11 @@ class DenialFamily(models.TextChoices):
     BSMA = "BSMA", "BSMA"
     SURC = "SURC", "SURC"
     WRNG = "WRNG", "WRNG"
+
+
+class OutcomeStatus(models.TextChoices):
+    SUBMITTED = "Submitted", "Submitted"
+    ACKNOWLEDGED = "Acknowledged", "Acknowledged"
+    REJECTED = "Rejected", "Rejected"
+    PROCESSING = "Processing", "Processing"
+    DECIDED = "Decided", "Decided"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Start Django (Gunicorn) then Next.js on $PORT (HF Spaces default 7860).
+# Gunicorn on $PORT (HF Spaces default 7860).
 set -euo pipefail
 
-cd /app/backend
+cd /app
 
 : "${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY as a Space secret}"
 : "${DATABASE_URL:?Set DATABASE_URL as a Space secret (Postgres)}"
@@ -20,6 +20,7 @@ if [[ "${SEED_DEMO:-1}" == "1" ]]; then
   echo "[medexa] seed dictionaries & full RCM demo suite…"
   python manage.py seed_dictionaries || true
   python manage.py seed_rcm_demo --prefix "${SEED_PREFIX:-DEMO}" || true
+  python manage.py seed_preauth_demo --assess || true
   # Capture the Bearer line the command prints (last non-empty JWT-looking line).
   SEED_OUT="$(python manage.py seed_recon_demo --prefix "${SEED_PREFIX:-HF}" 2>&1 | tee /dev/stderr)" || true
   TOKEN="$(printf '%s\n' "$SEED_OUT" | grep -Eo 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' | tail -n1 || true)"
@@ -36,24 +37,24 @@ else
   printf 'window.__MEDEXA_API_TOKEN__=%s;\n' "$(python -c "import json,sys; print(json.dumps(sys.argv[1]))" "$TOKEN")" >"$RUNTIME_ENV"
 fi
 
-echo "[medexa] gunicorn on 127.0.0.1:8000…"
-gunicorn config.wsgi:application \
-  --bind 127.0.0.1:8000 \
+# Optional: seed Pre-Auth A/B/C without full recon demo.
+if [[ "${SEED_PREAUTH_DEMO:-0}" == "1" && "${SEED_DEMO:-0}" != "1" ]]; then
+  echo "[medexa] seed_preauth_demo --assess…"
+  python manage.py seed_preauth_demo --assess || true
+fi
+
+# Optional: seed deterministic Eligibility QA tenant/user/patients.
+if [[ "${SEED_ELIGIBILITY_QA:-0}" == "1" ]]; then
+  echo "[medexa] seed_eligibility_qa..."
+  python manage.py seed_eligibility_qa \
+    --tenant-slug "${MOCK_AUTH_TENANT_SLUG:-eligibility-qa}"
+fi
+
+
+echo "[medexa] gunicorn on 0.0.0.0:${PORT:-7860}…"
+exec gunicorn config.wsgi:application \
+  --bind "0.0.0.0:${PORT:-7860}" \
   --workers "${WEB_CONCURRENCY:-2}" \
   --timeout 120 \
   --access-logfile - \
-  --error-logfile - &
-
-# Wait until the API accepts connections before opening the UI port to HF.
-for i in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:8000/api/schema/" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-
-echo "[medexa] next.js on 0.0.0.0:${PORT:-7860}…"
-cd /app/frontend
-export PORT="${PORT:-7860}"
-export HOSTNAME="${HOSTNAME:-0.0.0.0}"
-exec node server.js
+  --error-logfile -
