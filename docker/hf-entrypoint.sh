@@ -16,6 +16,7 @@ echo "[medexa] migrate…"
 python manage.py migrate --noinput
 
 RUNTIME_ENV="/app/frontend/public/runtime-env.js"
+mkdir -p "$(dirname "$RUNTIME_ENV")" || true
 if [[ "${SEED_DEMO:-1}" == "1" ]]; then
   echo "[medexa] seed dictionaries & full RCM demo suite…"
   python manage.py seed_dictionaries || true

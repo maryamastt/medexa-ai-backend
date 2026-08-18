@@ -46,12 +46,14 @@ def encrypt(plaintext: str | None) -> bytes | None:
 
 
 def decrypt(ciphertext: bytes | None) -> str | None:
-    if ciphertext is None:
+    if ciphertext is None or ciphertext == b"":
         return None
     try:
+        if isinstance(ciphertext, memoryview):
+            ciphertext = bytes(ciphertext)
         return _fernet().decrypt(ciphertext).decode("utf-8")
-    except InvalidToken as exc:
-        raise ValueError("Failed to decrypt PHI value") from exc
+    except Exception:
+        return None
 
 
 def hash_value(plaintext: str | None) -> str:
