@@ -583,7 +583,10 @@ def draft_appeal_with_groq(*, denial_case, context=None):
             payload = {
                 "model": model,
                 "messages": [
-                    {"role": "system", "content": "You are the Medexa Denial Appeal & Recovery Agent drafting formal UAE healthcare insurance appeals."},
+                    {
+                        "role": "system", 
+                        "content": "You are the Medexa Denial Appeal & Recovery Agent drafting formal UAE healthcare insurance appeals. CRITICAL INSTRUCTION: You MUST explicitly cite the specific regulatory rule codes (e.g. [Rule REG-DHA-311], [Rule PRCE-002]) in your appeal letter."
+                    },
                     {"role": "user", "content": prompt}
                 ],
                 "max_tokens": 250,

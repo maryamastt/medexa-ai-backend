@@ -73,6 +73,7 @@ def _groq_explain(
         "Explain a deterministic prior-authorization assessment for a UAE RCM reviewer. "
         "You MUST NOT change, invent, or contradict the requirement, recommendation, "
         "rule outcomes, or missing documents. Rules decide; you only explain. "
+        "CRITICAL INSTRUCTION: You MUST explicitly cite the specific rule codes (e.g. [Rule ECL-VR-001], [Rule MED-001]) from the provided citations in your narrative to justify the outcome. "
         "Write 2-4 short paragraphs in plain clinical English."
     )
     user = {
