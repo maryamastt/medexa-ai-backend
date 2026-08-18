@@ -49,9 +49,7 @@ class CanAccessVisits(BasePermission):
     def has_permission(self, request, view):
         if auth_disabled():
             return True
-        if request.method in SAFE_METHODS:
-            return _role(request) in {"reviewer", "admin"}
-        return _role(request) == "admin"
+        return _role(request) in {"reviewer", "admin"}
 
 
 class CanOperateEligibility(BasePermission):

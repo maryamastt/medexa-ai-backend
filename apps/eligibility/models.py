@@ -112,6 +112,15 @@ class EligibilityCheck(TenantScopedModel):
     requested_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    @property
+    def fhir_coverageeligibilityresponse(self):
+        """Compatibility name used by the EDCH integration for the CER projection."""
+        return self.fhir_projection
+
+    @fhir_coverageeligibilityresponse.setter
+    def fhir_coverageeligibilityresponse(self, value):
+        self.fhir_projection = value
+
     class Meta:
         db_table = "eligibility_check"
         indexes = [

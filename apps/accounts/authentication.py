@@ -60,14 +60,24 @@ class CognitoJWTAuthentication(authentication.BaseAuthentication):
             try:
                 jwks_client = _jwks_client(jwks_url)
                 signing_key = jwks_client.get_signing_key_from_jwt(token)
-                return jwt.decode(
+                claims = jwt.decode(
                     token,
                     signing_key.key,
                     algorithms=["RS256"],
-                    audience=client_id,
                     issuer=issuer,
-                    options={"verify_at_hash": False},
+                    options={"verify_at_hash": False, "verify_aud": False},
                 )
+                token_use = str(claims.get("token_use") or "").lower()
+                if token_use not in settings.COGNITO_ALLOWED_TOKEN_USES:
+                    raise ValueError(f"Cognito token_use {token_use!r} is not allowed.")
+                token_client = claims.get("client_id") if token_use == "access" else claims.get("aud")
+                if isinstance(token_client, (list, tuple)):
+                    client_matches = client_id in token_client
+                else:
+                    client_matches = token_client == client_id
+                if not client_matches:
+                    raise ValueError("Cognito token was issued for a different app client.")
+                return claims
             except Exception as exc:
                 raise exceptions.AuthenticationFailed(
                     f"Invalid Cognito token: {exc}"

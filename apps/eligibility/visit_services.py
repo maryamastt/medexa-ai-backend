@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
+import logging
 from uuid import uuid4
 
 from django.conf import settings
@@ -44,6 +45,9 @@ from .models import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 class VisitEligibilityError(Exception):
     def __init__(self, code, message, http_status=422, details=None):
         super().__init__(message)
@@ -61,12 +65,24 @@ def _result(check_type, result, rule, evidence=None, failure_reason=""):
     return {"type": check_type, "result": result, "rule": rule, "evidence": evidence or {}, "failureReason": failure_reason}
 
 
-def _scenario_allowed(value):
-    if not value:
+def _scenario_allowed(value, visit=None):
+    if settings.DEPLOYMENT_ENVIRONMENT in {"production", "prod"}:
         return "eligible"
     if not (settings.ELIGIBILITY_ENABLE_MOCK_SCENARIOS or settings.ELIGIBILITY_QA_MODE):
         return "eligible"
-    return str(value).strip().lower()
+    if value:
+        return str(value).strip().lower()
+    plan_name = str(getattr(getattr(visit, "coverage", None), "plan_name", "") or "")
+    marker = "MEDEXA-QA-SCENARIO-"
+    if plan_name.startswith(marker):
+        return {
+            "ELIGIBLE": "eligible",
+            "NOT-ELIGIBLE": "inactive_member",
+            "AMBIGUOUS": "multiple_records",
+            "PENDING": "timeout",
+            "EMERGENCY-BYPASS": "timeout",
+        }.get(plan_name[len(marker):].upper(), "eligible")
+    return "eligible"
 
 
 def _deterministic_outcome(checks):
@@ -92,6 +108,35 @@ def _actor_text(actor):
 
 
 class VisitEligibilityService:
+    @staticmethod
+    def _enqueue_edch(check):
+        from apps.common.models import AsyncOperation
+        from apps.integrations.tasks import submit_eligibility_task
+
+        operation = AsyncOperation.open(
+            tenant_id=check.tenant_id,
+            kind="edch.eligibility.enquiry",
+            resource_url=f"/v1/visits/{check.visit_id}/eligibility",
+            status_path="/api/integrations/edch/eligibility/status",
+        )
+
+        def dispatch():
+            try:
+                submit_eligibility_task.delay(
+                    str(operation.id), str(check.tenant_id), str(check.id), None
+                )
+            except Exception:  # noqa: BLE001 - the persisted result remains safely pending
+                logger.exception(
+                    "Unable to enqueue EDCH eligibility",
+                    extra={"eligibility_check_id": str(check.id)},
+                )
+                operation.fail(
+                    "DEPENDENCY_UNAVAILABLE",
+                    "The EDCH eligibility dispatch queue is unavailable.",
+                )
+
+        transaction.on_commit(dispatch)
+
     @staticmethod
     def get_visit(tenant_id, visit_id):
         visit = Visit.objects.select_related("patient", "coverage", "coverage__payer", "tenant").filter(tenant_id=tenant_id, id=visit_id).first()
@@ -200,6 +245,13 @@ class VisitEligibilityService:
         visit = self.get_visit(tenant_id, visit_id)
         if visit.coverage_id is None:
             raise VisitEligibilityError("COVERAGE_REQUIRED", "Coverage is required to run Eligibility.")
+        current = self._current_for_visit(visit)
+        if (
+            settings.PAYER_PROVIDER == "edch"
+            and current is not None
+            and current.outcome == EligibilityOutcome.PENDING
+        ):
+            return EligibilityOperation(current, True)
         if idempotency_key:
             existing = visit.eligibility_checks.filter(idempotency_key=idempotency_key).first()
             if existing:
@@ -218,7 +270,11 @@ class VisitEligibilityService:
             mode=AgentMode.ASSIST, status="Running", started_at=timezone.now(),
             execution_metadata={"operationId": str(operation_id)}, model_provider=settings.MODEL_PROVIDER,
         )
-        payer = get_payer_adapter().lookup(self._payload(visit), str(operation_id), _scenario_allowed(scenario))
+        payer = get_payer_adapter().lookup(
+            self._payload(visit),
+            str(operation_id),
+            _scenario_allowed(scenario, visit),
+        )
         checks = self._checks(visit, payer)
         outcome = _deterministic_outcome(checks)
         score, factors = _score(checks)
@@ -288,6 +344,8 @@ class VisitEligibilityService:
         run.status, run.completed_at = ("Completed", timezone.now()) if outcome != EligibilityOutcome.PENDING else ("Pending", None)
         run.save(update_fields=["status", "completed_at", "input_tokens", "output_tokens", "updated_at"])
         log_event(action="Agent Decision", detail=f"Eligibility {outcome_api(outcome)} for Visit {visit.id}", tenant=visit.tenant, case=visit.cases.first(), actor=_actor_text(actor))
+        if settings.PAYER_PROVIDER == "edch":
+            self._enqueue_edch(check)
         return EligibilityOperation(check)
 
     def _apply_reasoning(self, visit, check, run):

@@ -328,3 +328,75 @@ WORKFLOW_PROVIDER = os.getenv("WORKFLOW_PROVIDER", "local").strip().lower()
 WORKFLOW_ORCHESTRATOR_CLASS = os.getenv("WORKFLOW_ORCHESTRATOR_CLASS", "").strip()
 EVENT_PROVIDER = os.getenv("EVENT_PROVIDER", "noop").strip().lower()
 EVENT_PUBLISHER_CLASS = os.getenv("EVENT_PUBLISHER_CLASS", "").strip()
+
+# EDCH/DHPO adapter. These environment values must be surfaced as Django
+# settings because the adapter deliberately reads configuration from settings.
+EDCH_ENVIRONMENT = os.getenv("EDCH_ENVIRONMENT", "TEST").strip().upper()
+EDCH_BASE_URL = os.getenv("EDCH_BASE_URL", "").strip()
+EDCH_SECRET_NAME_TEMPLATE = os.getenv(
+    "EDCH_SECRET_NAME_TEMPLATE", "medexa/{environment}/edch/{tenant_id}"
+).strip()
+EDCH_USE_LOCAL_CREDENTIALS = os.getenv(
+    "EDCH_USE_LOCAL_CREDENTIALS", "false"
+).lower() in ("1", "true", "yes")
+EDCH_LOCAL_CREDENTIALS_JSON = os.getenv("EDCH_LOCAL_CREDENTIALS_JSON", "")
+EDCH_ELIGIBILITY_DISPATCH_MODE = os.getenv(
+    "EDCH_ELIGIBILITY_DISPATCH_MODE", "queued"
+).strip().lower()
+EDCH_SIGNING_MODE = os.getenv("EDCH_SIGNING_MODE", "kms").strip().lower()
+EDCH_AWS_REGION = os.getenv("EDCH_AWS_REGION", "me-central-1").strip()
+EDCH_CONNECT_TIMEOUT_SECONDS = float(os.getenv("EDCH_CONNECT_TIMEOUT_SECONDS", "5"))
+EDCH_READ_TIMEOUT_SECONDS = float(os.getenv("EDCH_READ_TIMEOUT_SECONDS", "30"))
+EDCH_CREDENTIAL_CACHE_TTL_SECONDS = int(
+    os.getenv("EDCH_CREDENTIAL_CACHE_TTL_SECONDS", "300")
+)
+EDCH_SESSION_REFRESH_SKEW_SECONDS = int(
+    os.getenv("EDCH_SESSION_REFRESH_SKEW_SECONDS", "60")
+)
+EDCH_HEALTH_PATH = os.getenv("EDCH_HEALTH_PATH", "").strip()
+EDCH_SIGNING_ALGORITHM = os.getenv(
+    "EDCH_SIGNING_ALGORITHM", "RSASSA_PKCS1_V1_5_SHA_256"
+).strip()
+EDCH_SIGNING_EXPIRY_ALARM_DAYS = int(
+    os.getenv("EDCH_SIGNING_EXPIRY_ALARM_DAYS", "30")
+)
+EDCH_LOCAL_SIGNING_KEYS_DIR = os.getenv("EDCH_LOCAL_SIGNING_KEYS_DIR", "").strip()
+EDCH_SOAP_PATH = os.getenv("EDCH_SOAP_PATH", "").strip()
+EDCH_SOAP_NAMESPACE = os.getenv(
+    "EDCH_SOAP_NAMESPACE", "http://www.eclaimlink.ae/"
+).strip()
+EDCH_SOAP_ACTION_UPLOAD = os.getenv(
+    "EDCH_SOAP_ACTION_UPLOAD", "http://www.eclaimlink.ae/UploadTransaction"
+).strip()
+EDCH_SOAP_ACTION_GET_NEW = os.getenv(
+    "EDCH_SOAP_ACTION_GET_NEW", "http://www.eclaimlink.ae/GetNewTransactions"
+).strip()
+EDCH_SOAP_ACTION_SET_DOWNLOADED = os.getenv(
+    "EDCH_SOAP_ACTION_SET_DOWNLOADED",
+    "http://www.eclaimlink.ae/SetTransactionDownloaded",
+).strip()
+EDCH_SOAP_ACTION_SEARCH = os.getenv(
+    "EDCH_SOAP_ACTION_SEARCH", "http://www.eclaimlink.ae/SearchTransactions"
+).strip()
+EDCH_SOAP_ACTION_DOWNLOAD = os.getenv(
+    "EDCH_SOAP_ACTION_DOWNLOAD", "http://www.eclaimlink.ae/DownloadTransaction"
+).strip()
+EDCH_INBOUND_MODE = os.getenv("EDCH_INBOUND_MODE", "both").strip().lower()
+EDCH_WEBHOOK_HMAC_SECRET = os.getenv("EDCH_WEBHOOK_HMAC_SECRET", "")
+EDCH_WEBHOOK_MAX_BYTES = int(os.getenv("EDCH_WEBHOOK_MAX_BYTES", str(6 * 1024 * 1024)))
+EDCH_RA_POLL_LOOKBACK_DAYS = int(os.getenv("EDCH_RA_POLL_LOOKBACK_DAYS", "45"))
+EDCH_OUTBOUND_QUEUE_MODE = os.getenv("EDCH_OUTBOUND_QUEUE_MODE", "celery").strip().lower()
+EDCH_SQS_QUEUE_URLS_JSON = os.getenv("EDCH_SQS_QUEUE_URLS_JSON", "")
+EDCH_SQS_SUBMISSION_URL = os.getenv("EDCH_SQS_SUBMISSION_URL", "").strip()
+EDCH_SQS_STATUS_POLL_URL = os.getenv("EDCH_SQS_STATUS_POLL_URL", "").strip()
+EDCH_SQS_REMITTANCE_URL = os.getenv("EDCH_SQS_REMITTANCE_URL", "").strip()
+EDCH_SQS_APPEAL_GEN_URL = os.getenv("EDCH_SQS_APPEAL_GEN_URL", "").strip()
+EDCH_RETRY_MAX_ATTEMPTS = int(os.getenv("EDCH_RETRY_MAX_ATTEMPTS", "5"))
+EDCH_RETRY_BASE_DELAY_SECONDS = float(os.getenv("EDCH_RETRY_BASE_DELAY_SECONDS", "2"))
+EDCH_RETRY_MAX_DELAY_SECONDS = float(os.getenv("EDCH_RETRY_MAX_DELAY_SECONDS", "300"))
+EDCH_SWEEP_STUCK_HOURS = float(os.getenv("EDCH_SWEEP_STUCK_HOURS", "24"))
+EDCH_DLQ_MODE = os.getenv("EDCH_DLQ_MODE", "log").strip().lower()
+EDCH_SQS_DLQ_URL = os.getenv("EDCH_SQS_DLQ_URL", "").strip()
+EDCH_DLQ_ALERT_ENABLED = os.getenv("EDCH_DLQ_ALERT_ENABLED", "true").lower() in (
+    "1", "true", "yes"
+)
