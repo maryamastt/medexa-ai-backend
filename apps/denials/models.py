@@ -14,7 +14,9 @@ from apps.common.enums import (
     ComplaintIntakeSource,
     ComplaintStatus,
     DenialCategory,
+    DenialFamily,
     HicalStatus,
+    OutcomeStatus,
     RecoveryReason,
     RecoveryStatus,
     SubrogationTarget,
@@ -47,7 +49,8 @@ class DenialCase(TenantScopedModel):
         to_field="code",
         related_name="denial_cases",
     )
-    category = models.CharField(max_length=64, choices=DenialCategory.choices)
+    root_cause = models.CharField(max_length=64, choices=DenialFamily.choices)
+    evidence_template_id = models.CharField(max_length=100, null=True, blank=True)
     amount_aed = models.DecimalField(max_digits=12, decimal_places=2)
     deadline_at = models.DateTimeField(null=True, blank=True)
     winnability = models.DecimalField(
@@ -58,6 +61,10 @@ class DenialCase(TenantScopedModel):
         choices=AppealStatus.choices,
         default=AppealStatus.DRAFT,
     )
+    appeal_status_updated_at = models.DateTimeField(null=True, blank=True)
+    fwa_flag = models.BooleanField(default=False)
+    hical_reference = models.TextField(null=True, blank=True)
+    hical_filed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "denial_case"
@@ -105,10 +112,23 @@ class Appeal(TenantScopedModel):
     priority_score = models.DecimalField(
         max_digits=5, decimal_places=2, null=True, blank=True
     )
+    appeal_draft = models.TextField(null=True, blank=True)
+    eclaim_payload_id = models.UUIDField(null=True, blank=True)
+    transaction_reference = models.TextField(null=True, blank=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
+    outcome_status = models.CharField(
+        max_length=32,
+        choices=OutcomeStatus.choices,
+        null=True,
+        blank=True
+    )
     outcome_at = models.DateTimeField(null=True, blank=True)
     recovered_aed = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    time_to_resolution = models.IntegerField(null=True, blank=True)
+    impact_roi = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
     )
 
     class Meta:
@@ -232,4 +252,102 @@ class HicalReport(TenantScopedModel):
         indexes = [
             models.Index(fields=["tenant", "recovery_case"]),
             models.Index(fields=["denial_case"]),
+        ]
+
+
+class EvidenceItem(TenantScopedModel):
+    """Evidence collected for an appeal (WP-88)."""
+
+    EVIDENCE_TYPE_CHOICES = [
+        ('CLINICAL', 'Clinical'),
+        ('COVERAGE', 'Coverage'),
+        ('REGULATORY', 'Regulatory'),
+        ('AUDIT', 'Audit'),
+        ('PEER', 'Peer'),
+    ]
+
+    SOURCE_TYPE_CHOICES = [
+        ('ENCOUNTER', 'Encounter'),
+        ('POLICY', 'Policy'),
+        ('RULE', 'Rule'),
+        ('AUDIT_RECORD', 'Audit Record'),
+    ]
+
+    denial_case = models.ForeignKey(
+        DenialCase,
+        on_delete=models.CASCADE,
+        related_name="evidence_items",
+        db_column="denial_case_id",
+    )
+    evidence_type = models.CharField(max_length=32, choices=EVIDENCE_TYPE_CHOICES)
+    source_type = models.CharField(max_length=32, choices=SOURCE_TYPE_CHOICES)
+    source_id = models.TextField(null=True, blank=True)
+    citation = models.TextField(null=True, blank=True)
+    relevance_score = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    extracted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "evidence_item"
+        indexes = [
+            models.Index(fields=["tenant", "denial_case"]),
+        ]
+
+
+class AppealAssignment(TenantScopedModel):
+    """Skill-based routing for appeal review (WP-96)."""
+
+    STATUS_CHOICES = [
+        ('ASSIGNED', 'Assigned'),
+        ('IN_REVIEW', 'In Review'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED', 'Rejected'),
+        ('ESCALATED', 'Escalated'),
+    ]
+
+    denial_case = models.ForeignKey(
+        DenialCase,
+        on_delete=models.CASCADE,
+        related_name="assignments",
+        db_column="denial_case_id",
+    )
+    # Storing reviewer as UUID/String since Reviewer model might be in another app (like accounts)
+    assigned_reviewer_id = models.UUIDField()
+    assignment_date = models.DateTimeField(auto_now_add=True)
+    assignment_reason = models.CharField(max_length=100, null=True, blank=True)
+    status = models.CharField(max_length=32, choices=STATUS_CHOICES, default='ASSIGNED')
+
+    class Meta:
+        db_table = "appeal_assignment"
+        indexes = [
+            models.Index(fields=["tenant", "assigned_reviewer_id"]),
+            models.Index(fields=["tenant", "denial_case"]),
+        ]
+
+
+class DenialCaseHistory(TenantScopedModel):
+    """Audit trail for denial case state transitions (WP-95)."""
+
+    denial_case = models.ForeignKey(
+        DenialCase,
+        on_delete=models.CASCADE,
+        related_name="history",
+        db_column="denial_case_id",
+    )
+    event_type = models.CharField(max_length=100)
+    from_status = models.CharField(max_length=50, null=True, blank=True)
+    to_status = models.CharField(max_length=50, null=True, blank=True)
+    actor_id = models.UUIDField(null=True, blank=True)
+    actor_name = models.TextField(null=True, blank=True)
+    action_timestamp = models.DateTimeField(auto_now_add=True)
+    reason = models.TextField(null=True, blank=True)
+    payload = models.JSONField(null=True, blank=True)
+    previous_hash = models.BinaryField(null=True, blank=True)
+    event_hash = models.BinaryField(null=True, blank=True)
+
+    class Meta:
+        db_table = "denial_case_history"
+        indexes = [
+            models.Index(fields=["tenant", "denial_case", "action_timestamp"]),
         ]
