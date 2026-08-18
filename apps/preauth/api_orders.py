@@ -114,21 +114,48 @@ class AuthorizationRequirementView(APIView):
 
 
 class AuthorizationAssessView(APIView):
-    """POST /orders/{orderId}/authorization/assess — WP-61…67."""
+    """POST /orders/{orderId}/authorization/assess — WP-61…67 (Async)."""
 
     def post(self, request: Request, order_id: UUID) -> Response:
         body = request.data if isinstance(request.data, dict) else {}
         try:
             tenant_id = _tenant_id(request, body)
-            result = assess_order(
+            actor = _actor(request)
+            correlation_id = _corr(request)
+            near_sla_breach = bool(body.get("nearSlaBreach"))
+            include_narrative = body.get("includeNarrative", True)
+
+            from apps.common.models import AsyncOperation
+            from apps.preauth.tasks import run_preauth_assessment_task
+
+            # Open a pending async operation
+            operation = AsyncOperation.open(
                 tenant_id=tenant_id,
-                order_id=order_id,
-                actor=_actor(request),
-                correlation_id=_corr(request),
-                near_sla_breach=bool(body.get("nearSlaBreach")),
-                include_narrative=body.get("includeNarrative", True),
+                kind="PREAUTH_ASSESSMENT",
+                resource_url=f"/v1/orders/{order_id}/authorization",
+                status_path=f"/v1/orders/{order_id}/operations",
             )
-            return Response(_assess_to_api(result), status=status.HTTP_201_CREATED)
+
+            # Enqueue the Celery task
+            run_preauth_assessment_task.delay(
+                tenant_id=str(tenant_id),
+                order_id=str(order_id),
+                actor=actor,
+                correlation_id=correlation_id,
+                near_sla_breach=near_sla_breach,
+                include_narrative=include_narrative,
+                operation_id=str(operation.id),
+            )
+
+            return Response(
+                {
+                    "operationId": operation.operation_ref,
+                    "status": operation.status,
+                    "statusUrl": operation.status_url,
+                    "resourceUrl": operation.resource_url,
+                },
+                status=status.HTTP_202_ACCEPTED,
+            )
         except OrderNotFound as exc:
             return Response(
                 {"error": {"code": "NOT_FOUND", "message": str(exc)}},
@@ -139,6 +166,42 @@ class AuthorizationAssessView(APIView):
                 {"error": {"code": "VALIDATION", "message": str(exc)}},
                 status=422,
             )
+
+
+class OperationStatusView(APIView):
+    """GET /orders/{orderId}/operations/{operationId} — Polling endpoint."""
+
+    def get(self, request: Request, order_id: UUID, operation_id: str) -> Response:
+        try:
+            tenant_id = _tenant_id(request, {})
+        except ValueError as exc:
+            return Response(
+                {"error": {"code": "VALIDATION", "message": str(exc)}},
+                status=422,
+            )
+
+        from apps.common.models import AsyncOperation
+        operation = AsyncOperation.objects.filter(
+            tenant_id=tenant_id, operation_ref=operation_id
+        ).first()
+
+        if not operation:
+            return Response(
+                {"error": {"code": "NOT_FOUND", "message": "Operation not found"}},
+                status=404,
+            )
+
+        response_data = {
+            "operationId": operation.operation_ref,
+            "status": operation.status,
+            "statusUrl": operation.status_url,
+            "resourceUrl": operation.resource_url,
+        }
+
+        if operation.error:
+            response_data["error"] = operation.error
+
+        return Response(response_data)
 
 
 class AuthorizationDetailView(APIView):

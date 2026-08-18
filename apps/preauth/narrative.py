@@ -89,6 +89,36 @@ def _groq_explain(
         "readiness": score.readiness,
         "topFactors": list(score.top_factors)[:6],
     }
+
+    from apps.common.deidentification import tokenize_text, assert_outbound_phi_safe
+
+    identifiers = []
+    if snapshot.patient_id:
+        from apps.claims.models import Patient
+        patient = Patient.objects.filter(id=snapshot.patient_id).first()
+        if patient:
+            name = patient.get_full_name()
+            if name:
+                identifiers.append(("PATIENT", name))
+            if patient.date_of_birth:
+                identifiers.append(("DOB", str(patient.date_of_birth)))
+            if patient.contact_email:
+                identifiers.append(("EMAIL", patient.contact_email))
+            phone = patient.get_contact_phone()
+            if phone:
+                identifiers.append(("PHONE", phone))
+            emirates_id = patient.get_emirates_id()
+            if emirates_id:
+                identifiers.append(("EMIRATES_ID", emirates_id))
+            if patient.mrn:
+                identifiers.append(("MRN", patient.mrn))
+
+    raw_payload_str = json.dumps(user, ensure_ascii=False)
+    deidentified = tokenize_text(raw_payload_str, identifiers)
+    safe_text = deidentified.text
+
+    assert_outbound_phi_safe(json.loads(safe_text))
+
     payload = {
         "model": model,
         "temperature": 0.2,
@@ -99,7 +129,7 @@ def _groq_explain(
                 "content": (
                     "Explain this pre-auth assessment for HITL review. "
                     "Do not decide approve/deny. Facts:\n"
-                    + json.dumps(user, ensure_ascii=False)
+                    + safe_text
                 ),
             },
         ],
@@ -131,6 +161,10 @@ def _groq_explain(
                 model_invocation_id=None,
                 cited_excerpts=fallback.cited_excerpts,
             )
+
+        for token, raw in deidentified.token_map.items():
+            text = text.replace(token, raw)
+
         return NarrativeResult(
             text=text,
             unavailable=False,
@@ -154,7 +188,7 @@ def _groq_explain(
             model_invocation_id=None,
             cited_excerpts=fallback.cited_excerpts,
         )
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as exc:
+    except Exception as exc:
         import logging
 
         logging.getLogger("medexa.preauth.narrative").warning(

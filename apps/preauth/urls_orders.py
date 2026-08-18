@@ -8,6 +8,7 @@ from apps.preauth.api_orders import (
     AuthorizationRequirementView,
     AuthorizationReviewView,
     AuthorizationSubmitView,
+    OperationStatusView,
 )
 from apps.preauth.demo_scenarios import PreauthDemoScenariosView
 from apps.preauth.queue import PreauthQueueView
@@ -47,5 +48,10 @@ urlpatterns = [
         "orders/<uuid:order_id>/authorization/",
         AuthorizationDetailView.as_view(),
         name="preauth-order-detail",
+    ),
+    path(
+        "orders/<uuid:order_id>/operations/<str:operation_id>/",
+        OperationStatusView.as_view(),
+        name="preauth-operation-status",
     ),
 ]
