@@ -218,12 +218,12 @@ class LiveRCMPipeline:
                         INSERT INTO service_order (
                             id, tenant_id, visit_id, encounter_id, note_id, code, 
                             description, ordered_at, auth_requirement, release_state, 
-                            is_time_based, created_at, updated_at, created_by, updated_by
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            is_time_based, created_at, updated_at, created_by, updated_by, ordered_by
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """, [
                         order_id, tenant.id, visit.id, encounter.id, note.id, cpt.pk,
                         "MRI brain without contrast - live demo", now_str, 
-                        "UNABLE_TO_DETERMINE", "BLOCKED", False, now_str, now_str, ctx["user"].id, ctx["user"].id
+                        "UNABLE_TO_DETERMINE", "BLOCKED", False, now_str, now_str, ctx["user"].id, ctx["user"].id, ctx["user"].id
                     ])
                 order = ServiceOrder.objects.get(id=order_id)
             ctx["encounter"] = encounter

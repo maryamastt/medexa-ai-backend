@@ -63,7 +63,7 @@ def _groq_explain(
     if not api_key:
         return fallback
 
-    model = getattr(settings, "GROQ_MODEL", None) or "llama-3.3-70b-versatile"
+    model = getattr(settings, "GROQ_MODEL", None) or "llama3-8b-8192"
     cites = [
         {"code": c.code, "layer": c.layer, "outcome": c.outcome, "text": c.text[:240]}
         for c in rules.citations[:8]
