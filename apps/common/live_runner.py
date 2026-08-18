@@ -136,30 +136,51 @@ class LiveRCMPipeline:
         agent = "ELIGIBILITY"
         logger.info("[LiveRCM][%s] Starting", agent)
         try:
-            from apps.eligibility.visit_services import run_eligibility_for_visit
+            from apps.claims.models import Coverage
+            from apps.common.enums import CoverageStatus
+            from apps.eligibility.visit_services import VisitEligibilityService
 
             tenant = ctx["tenant"]
             visit = ctx["visit"]
             payer = ctx["payer"]
 
             # Ensure coverage
-            from apps.eligibility.models import Coverage
-            coverage, _ = Coverage.objects.get_or_create(
-                tenant=tenant, patient=ctx["patient"], payer=payer,
-                defaults={
-                    "policy_number": "POL-LIVE-001",
-                    "member_id": "MEM-LIVE-001",
-                    "effective_date": timezone.now().date(),
-                    "is_active": True,
-                },
-            )
+            coverage = Coverage.objects.filter(
+                tenant=tenant, patient=ctx["patient"], payer=payer
+            ).first()
+            if coverage is None:
+                coverage = Coverage(
+                    tenant=tenant,
+                    patient=ctx["patient"],
+                    payer=payer,
+                    status=CoverageStatus.ACTIVE,
+                    effective_from=timezone.now().date(),
+                )
+                coverage.set_policy_number("POL-LIVE-001")
+                coverage.set_member_id("MEM-LIVE-001")
+                coverage.save()
             ctx["coverage"] = coverage
-
-            check = run_eligibility_for_visit(
-                tenant_id=tenant.id, visit_id=visit.id,
-                payer_code=payer.payer_code,
-                actor="live_runner", correlation_id=self.operation_ref,
+            visit.coverage = coverage
+            visit.requested_cpt_code = visit.requested_cpt_code or "99213"
+            visit.service_description = (
+                visit.service_description or "Established patient outpatient visit"
             )
+            visit.benefit_category = (
+                visit.benefit_category or "Evaluation and Management"
+            )
+            visit.save(
+                update_fields=[
+                    "coverage",
+                    "requested_cpt_code",
+                    "service_description",
+                    "benefit_category",
+                    "updated_at",
+                ]
+            )
+
+            check = VisitEligibilityService().execute(
+                tenant.id, visit.id, ctx["user"]
+            ).check
             ctx["eligibility_check"] = check
             decision = str(getattr(check, "outcome", "ELIGIBLE"))
             narrative = (

@@ -92,7 +92,7 @@ class EligibilityCheck(TenantScopedModel):
     recommendation = models.TextField(blank=True, default="")
     retry_metadata = models.JSONField(default=dict, blank=True)
     requested_cpt_code = models.CharField(max_length=32, blank=True, default="")
-    service_description = models.CharField(max_length=512, blank=True, default="")
+    service_description = models.CharField(max_length=600, blank=True, default="")
     benefit_category = models.CharField(max_length=128, blank=True, default="")
     advisory_context = models.JSONField(default=dict, blank=True)
     fhir_request_projection = models.JSONField(default=dict, blank=True)

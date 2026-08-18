@@ -77,7 +77,7 @@ class Visit(TenantScopedModel):
     department_key = models.CharField(max_length=128, blank=True, default="")
     registered_on = models.DateField(default=timezone.localdate)
     requested_cpt_code = models.CharField(max_length=32, blank=True, default="")
-    service_description = models.CharField(max_length=512, blank=True, default="")
+    service_description = models.CharField(max_length=600, blank=True, default="")
     benefit_category = models.CharField(max_length=128, blank=True, default="")
     service_context_source = models.CharField(max_length=32, default="MANUAL")
     visit_type = models.CharField(max_length=32, choices=VisitType.choices)
