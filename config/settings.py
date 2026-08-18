@@ -309,7 +309,7 @@ LLM_MODEL = os.getenv("LLM_MODEL", "llama3.1")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 # Test LLM for RCM agents (recon first). Empty key → deterministic path only.
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "allam-2-7b")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 
 # Provider-neutral Eligibility boundaries. Mock defaults are offline and deterministic.

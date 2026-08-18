@@ -1,4 +1,4 @@
-﻿"""
+"""
 live_tasks.py — Celery task definitions for the Live 5-Agent RCM Pipeline.
 
 Every agent in the pipeline (Eligibility, Pre-Auth, Claim Submission,
@@ -23,17 +23,11 @@ logger = logging.getLogger(__name__)
 # Main pipeline task
 # ---------------------------------------------------------------------------
 
-@shared_task(bind=True, max_retries=2, default_retry_delay=5)
-def run_live_rcm_pipeline_task(
-    self,
-    *,
-    tenant_id: str,
-    scenario: str,
-    operation_id: str,
-):
+def execute_live_rcm_pipeline(*, tenant_id: str, scenario: str, operation_id: str):
     """
-    Celery task that runs the full 5-agent pipeline and updates the
-    AsyncOperation record at every stage so the frontend can poll progress.
+    Core executor that runs the full 5-agent pipeline and updates the
+    AsyncOperation record so the frontend can poll progress.
+    Can be called synchronously, in a background thread, or via Celery.
     """
     from apps.common.models import AsyncOperation
     from apps.common.live_runner import LiveRCMPipeline
@@ -57,14 +51,31 @@ def run_live_rcm_pipeline_task(
                 code="PIPELINE_ERROR",
                 message=failed_step.error if failed_step else "Pipeline failed",
             )
+        return result
     except Exception as exc:
-        logger.exception("[live_tasks] run_live_rcm_pipeline_task failed: %s", exc)
+        logger.exception("[live_tasks] execute_live_rcm_pipeline failed: %s", exc)
         if operation:
             try:
                 operation.fail(code="INTERNAL_ERROR", message=str(exc))
             except Exception:
                 pass
-        raise self.retry(exc=exc)
+        return None
+
+
+@shared_task(bind=True, max_retries=2, default_retry_delay=5)
+def run_live_rcm_pipeline_task(
+    self,
+    *,
+    tenant_id: str,
+    scenario: str,
+    operation_id: str,
+):
+    """Celery task wrapper."""
+    return execute_live_rcm_pipeline(
+        tenant_id=tenant_id,
+        scenario=scenario,
+        operation_id=operation_id,
+    )
 
 
 # ---------------------------------------------------------------------------

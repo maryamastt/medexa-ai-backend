@@ -378,21 +378,27 @@ class LiveDemoPipelineView(APIView):
     """
 
     def post(self, request: Request) -> Response:
+        import threading
+        from apps.accounts.models import Tenant
+        from apps.common.models import AsyncOperation
+        from apps.common.live_tasks import execute_live_rcm_pipeline
+
         body = request.data if isinstance(request.data, dict) else {}
         scenario = str(body.get("scenario") or "DEMO-PA-DOC-REQ")
 
+        tenant_id = None
         try:
-            tenant_id = _tenant_id(request, body)
-        except ValueError:
-            # For demo: auto-create the demo tenant if no tenant header is set
-            from apps.accounts.models import Tenant
+            raw_id = _tenant_id(request, body)
+            if Tenant.objects.filter(id=raw_id).exists():
+                tenant_id = raw_id
+        except Exception:
+            pass
+
+        if not tenant_id:
             tenant, _ = Tenant.objects.get_or_create(
                 slug="live-rcm-demo", defaults={"name": "Live RCM Demo"}
             )
             tenant_id = tenant.id
-
-        from apps.common.models import AsyncOperation
-        from apps.common.live_tasks import run_live_rcm_pipeline_task
 
         operation = AsyncOperation.open(
             tenant_id=tenant_id,
@@ -401,11 +407,20 @@ class LiveDemoPipelineView(APIView):
             status_path="/v1/demo/status",
         )
 
-        run_live_rcm_pipeline_task.delay(
-            tenant_id=str(tenant_id),
-            scenario=scenario,
-            operation_id=str(operation.id),
-        )
+        # Execute in background daemon thread (serverless & container safe)
+        def _bg_run():
+            try:
+                execute_live_rcm_pipeline(
+                    tenant_id=str(tenant_id),
+                    scenario=scenario,
+                    operation_id=str(operation.id),
+                )
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).exception("Background live pipeline error: %s", e)
+
+        t = threading.Thread(target=_bg_run, daemon=True)
+        t.start()
 
         return Response(
             {
