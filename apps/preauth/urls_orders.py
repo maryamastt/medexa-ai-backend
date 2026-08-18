@@ -8,6 +8,8 @@ from apps.preauth.api_orders import (
     AuthorizationRequirementView,
     AuthorizationReviewView,
     AuthorizationSubmitView,
+    LiveDemoPipelineView,
+    LiveDemoStatusView,
     OperationStatusView,
 )
 from apps.preauth.demo_scenarios import PreauthDemoScenariosView
@@ -23,6 +25,17 @@ urlpatterns = [
         "preauth/demo-scenarios/",
         PreauthDemoScenariosView.as_view(),
         name="preauth-demo-scenarios",
+    ),
+    # Live 5-Agent demo pipeline endpoints
+    path(
+        "demo/run-live-pipeline/",
+        LiveDemoPipelineView.as_view(),
+        name="live-demo-run",
+    ),
+    path(
+        "demo/status/<str:operation_id>/",
+        LiveDemoStatusView.as_view(),
+        name="live-demo-status",
     ),
     path(
         "orders/<uuid:order_id>/authorization/requirement/",
