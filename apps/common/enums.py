@@ -738,3 +738,11 @@ class DenialFamily(models.TextChoices):
     BSMA = "BSMA", "BSMA"
     SURC = "SURC", "SURC"
     WRNG = "WRNG", "WRNG"
+
+
+class OutcomeStatus(models.TextChoices):
+    SUBMITTED = "Submitted", "Submitted"
+    ACKNOWLEDGED = "Acknowledged", "Acknowledged"
+    REJECTED = "Rejected", "Rejected"
+    PROCESSING = "Processing", "Processing"
+    DECIDED = "Decided", "Decided"

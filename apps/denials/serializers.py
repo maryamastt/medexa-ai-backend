@@ -72,3 +72,9 @@ class DenialSerializer(serializers.ModelSerializer):
 
 class ResolveDenialSerializer(serializers.Serializer):
     outcome = serializers.ChoiceField(choices=("won", "lost"))
+
+
+class TransitionDenialSerializer(serializers.Serializer):
+    from apps.common.enums import AppealStatus
+    status = serializers.ChoiceField(choices=AppealStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True)

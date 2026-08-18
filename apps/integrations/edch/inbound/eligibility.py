@@ -73,7 +73,7 @@ def _result_from_check(
     timeout: bool = False,
     replayed: bool = False,
 ) -> EligibilityApplyResult:
-    fhir_resource = fhir or check.fhir_coverageeligibilityresponse or {
+    fhir_resource = fhir or check.fhir_projection or {
         "resourceType": "CoverageEligibilityResponse",
         "id": check.fhir_coverageeligibilityresponse_id or "",
         "disposition": check.outcome,
@@ -139,8 +139,9 @@ def _persist_canonical(check: EligibilityCheck, parsed, canonical: EligibilityCa
     check.auth_required = canonical.auth_required
     check.uncertain_fields = canonical.uncertain_fields
     check.fhir_coverageeligibilityresponse_id = canonical.fhir_id
-    check.fhir_coverageeligibilityresponse = canonical.fhir
+    check.fhir_projection = canonical.fhir
     check.verification_method = "edch"
+    check.explanation = "EDCH/DHPO returned the payer eligibility determination."
     check.completed_at = (
         timezone.now() if canonical.status != EligibilityStatus.CHECKING else None
     )
@@ -170,6 +171,22 @@ def _persist_canonical(check: EligibilityCheck, parsed, canonical: EligibilityCa
             remaining_aed=benefit.remaining_aed,
             note=benefit.note or "",
         )
+
+    visit = check.visit
+    visit.eligibility_state = canonical.outcome
+    visit.eligibility_reference = canonical.fhir_id
+    visit.save(
+        update_fields=["eligibility_state", "eligibility_reference", "updated_at"]
+    )
+    visit.cases.update(eligibility_reference=canonical.fhir_id)
+    if check.agent_run_id:
+        check.agent_run.status = (
+            "Pending" if canonical.status == EligibilityStatus.CHECKING else "Completed"
+        )
+        check.agent_run.completed_at = (
+            None if canonical.status == EligibilityStatus.CHECKING else timezone.now()
+        )
+        check.agent_run.save(update_fields=["status", "completed_at", "updated_at"])
 
 
 def apply_eligibility_response(
