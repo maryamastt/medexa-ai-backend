@@ -28,6 +28,14 @@ if [[ "${SEED_PREAUTH_DEMO:-0}" == "1" && "${SEED_DEMO:-0}" != "1" ]]; then
   python manage.py seed_preauth_demo --assess || true
 fi
 
+# Optional: seed deterministic Eligibility QA tenant/user/patients.
+if [[ "${SEED_ELIGIBILITY_QA:-0}" == "1" ]]; then
+  echo "[medexa] seed_eligibility_qa..."
+  python manage.py seed_eligibility_qa \
+    --tenant-slug "${MOCK_AUTH_TENANT_SLUG:-eligibility-qa}"
+fi
+
+
 echo "[medexa] gunicorn on 0.0.0.0:${PORT:-7860}…"
 exec gunicorn config.wsgi:application \
   --bind "0.0.0.0:${PORT:-7860}" \
