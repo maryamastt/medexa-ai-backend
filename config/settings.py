@@ -213,6 +213,13 @@ AUTH_REQUIRED = os.getenv(
     "True" if _AUTH_CONFIGURED else "False",
 ).lower() in ("1", "true", "yes")
 
+# Server-owned identity for the existing frontend mock-auth mode. The browser
+# never supplies tenant ownership; these values must identify a pre-seeded user.
+MOCK_AUTH_TENANT_SLUG = os.getenv("MOCK_AUTH_TENANT_SLUG", "eligibility-qa").strip()
+MOCK_AUTH_USER_EMAIL = os.getenv(
+    "MOCK_AUTH_USER_EMAIL", "eligibility.qa@medexa.local"
+).strip().lower()
+
 REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
     "DEFAULT_AUTHENTICATION_CLASSES": [

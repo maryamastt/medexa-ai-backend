@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 
+from django.db import IntegrityError
 from rest_framework import status
+from rest_framework.exceptions import NotAuthenticated, PermissionDenied
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import CanAccessVisits, current_request_user
 from apps.audit.services import log_event
-from apps.canonical.errors import CanonicalValidationError
+from apps.canonical.errors import CanonicalValidationError, Issue
 from apps.canonical.identifiers import DefaultIdentifierService, normalize_emirates_id
 from apps.canonical.mappers.coverage import coverage_to_api
 from apps.canonical.mappers.patient import patient_to_api
@@ -26,16 +30,41 @@ def _correlation_id(request: Request) -> str:
 def _tenant_id(request: Request, body: dict | None = None) -> uuid.UUID:
     body = body or {}
     raw = body.get("tenant") or body.get("tenantId")
-    if raw:
-        return uuid.UUID(str(raw))
     user = getattr(request, "user", None)
     tid = getattr(user, "tenant_id", None) if user is not None else None
     if tid:
-        return uuid.UUID(str(tid))
+        authenticated_tenant = uuid.UUID(str(tid))
+        if raw and uuid.UUID(str(raw)) != authenticated_tenant:
+            raise PermissionDenied("The requested tenant does not match the authenticated tenant.")
+        return authenticated_tenant
+    if raw:
+        # Retained for local AUTH_REQUIRED=False fixtures. Production requests are
+        # permission-gated and always derive tenant ownership from the JWT user.
+        return uuid.UUID(str(raw))
     raise CanonicalValidationError(
         issues=[],
         message="tenant is required",
     )
+
+
+def _authenticated_tenant_id(
+    request: Request, body: dict | None = None
+) -> uuid.UUID:
+    """Derive tenant ownership from the authenticated user, never browser input."""
+    user = current_request_user(request)
+    if user is None:
+        raise NotAuthenticated("Mock authentication context is unavailable.")
+    tid = getattr(user, "tenant_id", None)
+    if not tid:
+        raise PermissionDenied("The authenticated user has no tenant context.")
+    authenticated_tenant = uuid.UUID(str(tid))
+    body = body or {}
+    raw = body.get("tenant") or body.get("tenantId")
+    if raw:
+        raise PermissionDenied(
+            "tenant and tenantId must not be supplied; tenant is derived from authentication."
+        )
+    return authenticated_tenant
 
 
 def _actor(request: Request) -> str:
@@ -75,10 +104,14 @@ def _resolve_by_prefix(model, tenant_id: uuid.UUID, prefixed: str, prefix: str):
 class PatientListCreateView(APIView):
     """GET /patients · POST /patients — API Spec §5.2."""
 
+    permission_classes = [CanAccessVisits]
+
     def get(self, request: Request) -> Response:
         corr = _correlation_id(request)
         try:
-            tenant_id = _tenant_id(request, dict(request.query_params))
+            tenant_id = _authenticated_tenant_id(
+                request, dict(request.query_params)
+            )
         except (CanonicalValidationError, ValueError) as exc:
             if isinstance(exc, CanonicalValidationError):
                 return _error_response(exc, corr)
@@ -99,7 +132,7 @@ class PatientListCreateView(APIView):
         corr = _correlation_id(request)
         body = request.data if isinstance(request.data, dict) else {}
         try:
-            tenant_id = _tenant_id(request, body)
+            tenant_id = _authenticated_tenant_id(request, body)
             emirates_id = body.get("emiratesId") or body.get("emirates_id")
             # API Spec may send identifiers[].value
             if not emirates_id:
@@ -115,14 +148,64 @@ class PatientListCreateView(APIView):
                 raise CanonicalValidationError(
                     message="emiratesId and name.text are required",
                 )
+            normalized_emirates_id = normalize_emirates_id(str(emirates_id))
+            DefaultIdentifierService().tokenize(
+                tenant_id=str(tenant_id),
+                id_type="EMIRATES_ID",
+                value=normalized_emirates_id,
+            )
+            existing = Patient.objects.filter(
+                tenant_id=tenant_id,
+                emirates_id_hash=hash_value(normalized_emirates_id),
+            ).first()
+            if existing is not None:
+                return _phi_headers(
+                    Response(
+                        {
+                            "error": {
+                                "code": "PATIENT_ALREADY_EXISTS",
+                                "message": "A patient with this Emirates ID already exists.",
+                                "correlationId": corr,
+                            },
+                            "existingPatient": patient_to_api(
+                                existing, tenant_id=str(tenant_id)
+                            ),
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                )
             gender = body.get("gender")
+            birth_date = body.get("birthDate") or body.get("date_of_birth")
+            if birth_date:
+                try:
+                    parsed_birth_date = date.fromisoformat(str(birth_date))
+                except ValueError as exc:
+                    raise CanonicalValidationError(
+                        issues=[Issue(path="birthDate", issue="format")],
+                        message="birthDate must be a valid ISO date.",
+                    ) from exc
+                if parsed_birth_date > date.today():
+                    raise CanonicalValidationError(
+                        issues=[Issue(path="birthDate", issue="future_date")],
+                        message="birthDate cannot be in the future.",
+                    )
+            if gender and str(gender).upper() not in {
+                "MALE",
+                "FEMALE",
+                "OTHER",
+                "UNKNOWN",
+            }:
+                raise CanonicalValidationError(
+                    issues=[Issue(path="gender", issue="unsupported_value")],
+                    message="gender must be MALE, FEMALE, OTHER, or UNKNOWN.",
+                )
             stored = create_patient(
                 tenant_id=tenant_id,
-                emirates_id=str(emirates_id),
+                emirates_id=normalized_emirates_id,
                 full_name=str(full_name),
                 actor=_actor(request),
                 gender=str(gender) if gender else None,
-                birth_date=body.get("birthDate") or body.get("date_of_birth"),
+                birth_date=birth_date,
                 mrn=body.get("mrn"),
                 city=body.get("city"),
                 nationality=(
@@ -138,6 +221,24 @@ class PatientListCreateView(APIView):
             return _phi_headers(resp)
         except CanonicalValidationError as exc:
             return _error_response(exc, corr)
+        except IntegrityError:
+            existing = Patient.objects.filter(
+                tenant_id=tenant_id,
+                emirates_id_hash=hash_value(normalized_emirates_id),
+            ).first()
+            if existing is None:
+                raise
+            payload = {
+                "error": {
+                    "code": "PATIENT_ALREADY_EXISTS",
+                    "message": "A patient with this Emirates ID already exists.",
+                    "correlationId": corr,
+                }
+            }
+            payload["existingPatient"] = patient_to_api(
+                existing, tenant_id=str(tenant_id)
+            )
+            return _phi_headers(Response(payload, status=status.HTTP_409_CONFLICT))
         except ValueError as exc:
             return Response(
                 {
@@ -177,11 +278,13 @@ class PatientDetailView(APIView):
 class PatientLookupView(APIView):
     """POST /patients/lookup — match by hash, never by decrypt (API Spec §5.2)."""
 
+    permission_classes = [CanAccessVisits]
+
     def post(self, request: Request) -> Response:
         corr = _correlation_id(request)
         body = request.data if isinstance(request.data, dict) else {}
         try:
-            tenant_id = _tenant_id(request, body)
+            tenant_id = _authenticated_tenant_id(request, body)
             value = body.get("value")
             token = body.get("token")
             id_type = body.get("type") or "EMIRATES_ID"
@@ -289,10 +392,14 @@ class PatientReidentifyView(APIView):
 class CoverageListCreateView(APIView):
     """GET /coverages · POST /coverages — API Spec §5.2."""
 
+    permission_classes = [CanAccessVisits]
+
     def get(self, request: Request) -> Response:
         corr = _correlation_id(request)
         try:
-            tenant_id = _tenant_id(request, dict(request.query_params))
+            tenant_id = _authenticated_tenant_id(
+                request, dict(request.query_params)
+            )
         except (CanonicalValidationError, ValueError):
             return Response(
                 {"error": {"code": "VALIDATION_FAILED", "message": "invalid tenant"}},
@@ -318,7 +425,7 @@ class CoverageListCreateView(APIView):
         corr = _correlation_id(request)
         body = request.data if isinstance(request.data, dict) else {}
         try:
-            tenant_id = _tenant_id(request, body)
+            tenant_id = _authenticated_tenant_id(request, body)
             patient_id = body.get("patientId") or body.get("patient_id")
             payer = body.get("payer") or {}
             payer_code = (
@@ -344,6 +451,37 @@ class CoverageListCreateView(APIView):
                 )
             patient_fhir_id = patient.fhir_patient_id.replace("Patient/", "")
             period = body.get("period") or {}
+            effective_from = period.get("start")
+            effective_to = period.get("end")
+            parsed_dates: dict[str, date] = {}
+            for field, value in (
+                ("period.start", effective_from),
+                ("period.end", effective_to),
+            ):
+                if not value:
+                    continue
+                try:
+                    parsed_dates[field] = date.fromisoformat(str(value))
+                except ValueError as exc:
+                    raise CanonicalValidationError(
+                        issues=[Issue(path=field, issue="format")],
+                        message=f"{field} must be a valid ISO date.",
+                    ) from exc
+            if (
+                "period.start" in parsed_dates
+                and "period.end" in parsed_dates
+                and parsed_dates["period.end"] < parsed_dates["period.start"]
+            ):
+                raise CanonicalValidationError(
+                    issues=[
+                        Issue(
+                            path="period.end",
+                            issue="before_start",
+                            http_status=422,
+                        )
+                    ],
+                    message="Coverage end date cannot be before its start date.",
+                )
             stored = create_coverage(
                 tenant_id=tenant_id,
                 patient_fhir_id=patient_fhir_id,
@@ -351,8 +489,8 @@ class CoverageListCreateView(APIView):
                 member_id=str(member_id),
                 actor=_actor(request),
                 plan_name=body.get("planName") or body.get("plan_name"),
-                effective_from=period.get("start"),
-                effective_to=period.get("end"),
+                effective_from=effective_from,
+                effective_to=effective_to,
                 status=body.get("status") or "active",
             )
             row = Coverage.objects.select_related("payer", "patient").get(

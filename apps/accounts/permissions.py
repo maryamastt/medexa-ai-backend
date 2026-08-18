@@ -1,9 +1,38 @@
 from django.conf import settings
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
+from apps.common.tenancy import set_tenant_context
+
 
 def auth_disabled() -> bool:
     return not getattr(settings, "AUTH_REQUIRED", False)
+
+
+def current_request_user(request):
+    """Return the authenticated user or the configured server-side mock user."""
+    user = getattr(request, "user", None)
+    if user and getattr(user, "is_authenticated", False):
+        if getattr(user, "tenant_id", None):
+            set_tenant_context(user.tenant_id)
+        return user
+    if not auth_disabled():
+        return None
+
+    from apps.accounts.models import AppUser, Tenant
+
+    tenant = Tenant.objects.filter(slug=settings.MOCK_AUTH_TENANT_SLUG).first()
+    if tenant is None:
+        return None
+    set_tenant_context(tenant.id)
+    mock_user = AppUser.objects.filter(
+        tenant=tenant,
+        email__iexact=settings.MOCK_AUTH_USER_EMAIL,
+    ).first()
+    if mock_user is None:
+        return None
+    set_tenant_context(mock_user.tenant_id)
+    request.user = mock_user
+    return mock_user
 
 
 class IsAuthenticatedIfAuthEnabled(BasePermission):

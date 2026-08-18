@@ -2,7 +2,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanAccessVisits
+from apps.accounts.permissions import CanAccessVisits, current_request_user
 from apps.eligibility.visit_serializers import EligibilityOperationSerializer
 from apps.eligibility.visit_services import VisitEligibilityError, VisitEligibilityService
 from .visit_serializers import VisitCreateSerializer, VisitSerializer
@@ -10,8 +10,8 @@ from .visit_services import VisitDomainError, VisitService
 
 
 def authenticated_context(request):
-    user = getattr(request, "user", None)
-    if not user or not getattr(user, "is_authenticated", False):
+    user = current_request_user(request)
+    if user is None:
         raise VisitDomainError("AUTHENTICATION_REQUIRED", "Authentication is required.", 401)
     if not getattr(user, "tenant_id", None):
         raise VisitDomainError("TENANT_CONTEXT_REQUIRED", "The authenticated user has no tenant context.", 403)
