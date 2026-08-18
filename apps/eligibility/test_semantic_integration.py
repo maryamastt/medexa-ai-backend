@@ -14,7 +14,8 @@ from apps.eligibility.visit_services import VisitEligibilityService
 
 
 @override_settings(
-    ELIGIBILITY_ENABLE_MOCK_SCENARIOS=True,
+    DEPLOYMENT_ENVIRONMENT="test",
+    ELIGIBILITY_QA_MODE=True,
     PAYER_PROVIDER="mock",
     MODEL_PROVIDER="mock",
 )

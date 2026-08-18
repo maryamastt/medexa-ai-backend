@@ -33,6 +33,7 @@ from apps.common.enums import (
 from apps.encounters.models import Visit
 
 from .adapters import get_payer_adapter
+from .adapters.mock_payer import MOCK_SCENARIOS
 from .contracts import API_TO_CHECK, API_TO_RESULT, CHECK_TO_API, RESULT_TO_API, outcome_api
 from .models import (
     EligibilityBenefit,
@@ -65,23 +66,37 @@ def _result(check_type, result, rule, evidence=None, failure_reason=""):
     return {"type": check_type, "result": result, "rule": rule, "evidence": evidence or {}, "failureReason": failure_reason}
 
 
+QA_SCENARIO_ENVIRONMENTS = frozenset({"qa", "demo", "development", "test"})
+QA_PLAN_SCENARIOS = {
+    "ELIGIBLE": "eligible",
+    "NOT-ELIGIBLE": "inactive_member",
+    "AMBIGUOUS": "multiple_records",
+    "PENDING": "timeout",
+    # Emergency bypass is never automatic. The marker makes the initial
+    # eligibility operation unresolved so the authorized bypass endpoint can
+    # be exercised explicitly.
+    "EMERGENCY-BYPASS": "timeout",
+}
+
+
+def qa_scenarios_enabled():
+    return (
+        settings.DEPLOYMENT_ENVIRONMENT in QA_SCENARIO_ENVIRONMENTS
+        and settings.PAYER_PROVIDER == "mock"
+        and settings.ELIGIBILITY_QA_MODE
+    )
+
+
 def _scenario_allowed(value, visit=None):
-    if settings.DEPLOYMENT_ENVIRONMENT in {"production", "prod"}:
+    if not qa_scenarios_enabled():
         return "eligible"
-    if not (settings.ELIGIBILITY_ENABLE_MOCK_SCENARIOS or settings.ELIGIBILITY_QA_MODE):
-        return "eligible"
-    if value:
-        return str(value).strip().lower()
     plan_name = str(getattr(getattr(visit, "coverage", None), "plan_name", "") or "")
     marker = "MEDEXA-QA-SCENARIO-"
     if plan_name.startswith(marker):
-        return {
-            "ELIGIBLE": "eligible",
-            "NOT-ELIGIBLE": "inactive_member",
-            "AMBIGUOUS": "multiple_records",
-            "PENDING": "timeout",
-            "EMERGENCY-BYPASS": "timeout",
-        }.get(plan_name[len(marker):].upper(), "eligible")
+        return QA_PLAN_SCENARIOS.get(plan_name[len(marker):].upper(), "eligible")
+    requested = str(value or "").strip().lower()
+    if requested in MOCK_SCENARIOS:
+        return requested
     return "eligible"
 
 
@@ -281,6 +296,8 @@ class VisitEligibilityService:
         record = payer.records[0] if len(payer.records) == 1 else None
         benefit = record.benefit_details if record else {}
         uncertain = list(benefit.get("uncertain_fields", []))
+        if len(payer.records) > 1 and "payerCandidate" not in uncertain:
+            uncertain.append("payerCandidate")
         retry = {}
         if outcome == EligibilityOutcome.PENDING:
             attempt = (self._current_for_visit(visit).retry_metadata.get("attempt", 0) if self._current_for_visit(visit) else 0) + 1

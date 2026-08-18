@@ -39,7 +39,7 @@ class VisitEligibilityView(EligibilityBaseView):
     def post(self, request, visit_id):
         try:
             user, tenant_id = self.context(request)
-            operation = VisitEligibilityService().execute(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario") or request.query_params.get("scenario"), idempotency_key=request.headers.get("Idempotency-Key"))
+            operation = VisitEligibilityService().execute(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario"), idempotency_key=request.headers.get("Idempotency-Key"))
             return Response(EligibilityOperationSerializer(operation).data, status=status.HTTP_200_OK if operation.idempotent_replay else status.HTTP_201_CREATED)
         except VisitEligibilityError as exc:
             return error_response(exc)
@@ -93,7 +93,7 @@ class VisitEligibilityReconcileView(EligibilityBaseView):
     def post(self, request, visit_id):
         try:
             user, tenant_id = self.context(request)
-            operation = VisitEligibilityService().reconcile(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario") or request.query_params.get("scenario"))
+            operation = VisitEligibilityService().reconcile(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario"))
             return Response(EligibilityOperationSerializer(operation).data)
         except VisitEligibilityError as exc:
             return error_response(exc)
