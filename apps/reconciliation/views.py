@@ -72,7 +72,8 @@ class RemittanceWorklistView(APIView):
         )
         if tenant_id:
             qs = qs.filter(tenant_id=tenant_id)
-        return Response(RemittanceWorklistSerializer(qs[:200], many=True).data)
+        page = attach_worklist_context(list(qs[:200]))
+        return Response(RemittanceWorklistSerializer(page, many=True).data)
 
 
 class ReconciliationDetailView(APIView):
