@@ -1028,3 +1028,23 @@ def review_agent_decision(
         detail=override_reason or decision,
     )
     return {"status": decision, "remittance_id": remittance.id}
+
+
+def ingest_era(*, tenant_id, payer_code=None, era_data, actor="live_runner", correlation_id=None):
+    """Alias for ingest_remittance using tenant_id and era_data."""
+    from apps.accounts.models import Tenant
+    tenant = Tenant.objects.filter(id=tenant_id).first() if not isinstance(tenant_id, Tenant) else tenant_id
+    if not tenant:
+        raise ValueError(f"Tenant {tenant_id} not found")
+    return ingest_remittance(era_data, tenant=tenant)
+
+
+def rollup_claim(*, tenant_id, remittance_id):
+    """Perform line classification and rollup for a remittance."""
+    from apps.reconciliation.models import Remittance
+    remit = Remittance.objects.filter(id=remittance_id).first()
+    if remit:
+        classify_lines(remit)
+        return rollup(remit)
+    return None
+

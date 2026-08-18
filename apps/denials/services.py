@@ -548,3 +548,67 @@ def transition_state(denial_case: DenialCase, new_status: str, actor_id=None, ac
         appeal.save(update_fields=['status', 'updated_at'])
 
     return denial_case
+
+
+def draft_appeal_with_groq(*, denial_case, context=None):
+    """Generate a live appeal letter using Groq or fallback logic."""
+    import logging
+    import os
+    import urllib.request
+    import json
+    
+    log = logging.getLogger(__name__)
+    agent = DenialAppealAgent(denial_case)
+    agent.categorize_denial()
+    agent.assemble_evidence()
+    
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    model = os.getenv("GROQ_MODEL", "allam-2-7b").strip()
+    
+    service_code = (context or {}).get("service_code", "70551")
+    denial_code = (context or {}).get("denial_code", denial_case.denial_code_id or "PRCE-002")
+    payer_code = (context or {}).get("payer", getattr(denial_case.payer, "payer_code", "DAMAN"))
+    variance_amount = (context or {}).get("variance_amount", str(denial_case.amount_aed or "250.00"))
+    
+    prompt = (
+        f"Draft a formal, professional healthcare payer appeal letter for UAE RCM. "
+        f"Payer: {payer_code}. Service code: {service_code} (MRI Brain). Denial Code: {denial_code}. "
+        f"Underpayment amount: AED {variance_amount}. "
+        f"Cite DHA/HAAD regulatory guidelines regarding schedule rate reimbursement and medical necessity. "
+        f"Keep the appeal concise, firm, and compliant in 2-3 paragraphs."
+    )
+    
+    if api_key:
+        try:
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": "You are the Medexa Denial Appeal & Recovery Agent drafting formal UAE healthcare insurance appeals."},
+                    {"role": "user", "content": prompt}
+                ],
+                "max_tokens": 250,
+                "temperature": 0.2,
+            }
+            req = urllib.request.Request(
+                "https://api.groq.com/openai/v1/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                text = data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                if text:
+                    agent.appeal.appeal_draft = text
+                    agent.appeal.save(update_fields=["appeal_draft", "updated_at"])
+                    return text
+        except Exception as e:
+            log.warning("Groq appeal drafting failed, using fallback: %s", e)
+            
+    agent.draft_appeal()
+    return agent.appeal.appeal_draft
+

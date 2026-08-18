@@ -497,3 +497,19 @@ class VisitEligibilityService:
         visit.bypass_reconciled_at = bypass.reconciled_at
         visit.save(update_fields=["bypass_reconciled_at", "updated_at"])
         return operation
+
+
+def run_eligibility_for_visit(tenant_id, visit_id, payer_code=None, actor="live_runner", correlation_id=None, scenario="eligible"):
+    """Entry point to run 4-check eligibility evaluation on a visit."""
+    service = VisitEligibilityService()
+    try:
+        op = service.execute(tenant_id=tenant_id, visit_id=visit_id, actor=actor, scenario=scenario)
+        return op.check
+    except Exception as exc:
+        logger.warning("Eligibility service execution exception: %s", exc)
+        visit = service.get_visit(tenant_id, visit_id)
+        current = service._current_for_visit(visit)
+        if current:
+            return current
+        raise
+
