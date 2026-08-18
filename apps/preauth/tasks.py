@@ -34,7 +34,8 @@ def run_preauth_assessment_task(
         )
 
         # Mark as succeeded
-        operation.succeed()
+        from apps.preauth.api_orders import _assess_to_api
+        operation.succeed(result=_assess_to_api(result))
 
     except Exception as exc:
         import traceback

@@ -198,6 +198,8 @@ class OperationStatusView(APIView):
             "resourceUrl": operation.resource_url,
         }
 
+        if operation.result:
+            response_data["result"] = operation.result
         if operation.error:
             response_data["error"] = operation.error
 
