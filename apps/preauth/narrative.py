@@ -63,7 +63,7 @@ def _groq_explain(
     if not api_key:
         return fallback
 
-    model = getattr(settings, "GROQ_MODEL", None) or "llama3-8b-8192"
+    model = getattr(settings, "GROQ_MODEL", None) or "allam-2-7b"
     cites = [
         {"code": c.code, "layer": c.layer, "outcome": c.outcome, "text": c.text[:240]}
         for c in rules.citations[:8]
@@ -140,7 +140,7 @@ def _groq_explain(
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "Medexa-PreAuth/1.0",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "Accept": "application/json",
         },
         method="POST",

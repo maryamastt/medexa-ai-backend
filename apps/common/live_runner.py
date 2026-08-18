@@ -443,16 +443,16 @@ class LiveRCMPipeline:
 
     # ------------------------------------------------------------------ helpers
     def _fire_divergence(self, agent, tenant_id, agent_decision, human_decision, note):
-        """Queue divergence learning task for this agent step."""
+        """Record divergence learning signal for this agent step."""
         try:
             from apps.common.live_tasks import run_divergence_learning_task
-            run_divergence_learning_task.delay(
+            run_divergence_learning_task(
                 agent=agent, tenant_id=tenant_id,
                 agent_decision=agent_decision, human_decision=human_decision,
                 note=note, correlation_id=self.operation_ref,
             )
-        except Exception:
-            logger.warning("[LiveRCM] Could not queue divergence task for %s", agent)
+        except Exception as e:
+            logger.warning("[LiveRCM] Could not execute divergence task for %s: %s", agent, e)
 
     @staticmethod
     def _build_era(*, submission, payer, shortfall: bool) -> dict:
