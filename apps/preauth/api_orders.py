@@ -362,3 +362,89 @@ class AuthorizationSubmitView(APIView):
                 {"error": {"code": "VALIDATION", "message": str(exc)}},
                 status=422,
             )
+
+
+class LiveDemoPipelineView(APIView):
+    """
+    POST /v1/demo/run-live-pipeline/
+
+    Triggers the full 5-Agent live RCM pipeline asynchronously.
+    No authentication required for demo — uses mock login context.
+
+    Body (optional):
+        { "scenario": "DEMO-PA-DOC-REQ", "tenantId": "<uuid>" }
+
+    Returns 202 Accepted with an operationId to poll for real-time status.
+    """
+
+    def post(self, request: Request) -> Response:
+        body = request.data if isinstance(request.data, dict) else {}
+        scenario = str(body.get("scenario") or "DEMO-PA-DOC-REQ")
+
+        try:
+            tenant_id = _tenant_id(request, body)
+        except ValueError:
+            # For demo: auto-create the demo tenant if no tenant header is set
+            from apps.accounts.models import Tenant
+            tenant, _ = Tenant.objects.get_or_create(
+                slug="live-rcm-demo", defaults={"name": "Live RCM Demo"}
+            )
+            tenant_id = tenant.id
+
+        from apps.common.models import AsyncOperation
+        from apps.common.live_tasks import run_live_rcm_pipeline_task
+
+        operation = AsyncOperation.open(
+            tenant_id=tenant_id,
+            kind="LIVE_RCM_PIPELINE",
+            resource_url="/v1/demo/result/",
+            status_path="/v1/demo/status",
+        )
+
+        run_live_rcm_pipeline_task.delay(
+            tenant_id=str(tenant_id),
+            scenario=scenario,
+            operation_id=str(operation.id),
+        )
+
+        return Response(
+            {
+                "operationId": operation.operation_ref,
+                "status": operation.status,
+                "statusUrl": operation.status_url,
+                "scenario": scenario,
+                "message": "Live 5-Agent pipeline started. Poll statusUrl for real-time updates.",
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class LiveDemoStatusView(APIView):
+    """
+    GET /v1/demo/status/<operation_id>/
+
+    Polls the status of a running live demo pipeline operation.
+    Returns the full per-agent step result once completed.
+    """
+
+    def get(self, request: Request, operation_id: str) -> Response:
+        from apps.common.models import AsyncOperation
+
+        operation = AsyncOperation.objects.filter(operation_ref=operation_id).first()
+        if not operation:
+            return Response(
+                {"error": {"code": "NOT_FOUND", "message": "Operation not found"}},
+                status=404,
+            )
+
+        resp = {
+            "operationId": operation.operation_ref,
+            "status": operation.status,
+            "statusUrl": operation.status_url,
+        }
+        if operation.result:
+            resp["result"] = operation.result
+        if operation.error:
+            resp["error"] = operation.error
+
+        return Response(resp)
