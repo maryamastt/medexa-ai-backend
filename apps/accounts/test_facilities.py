@@ -78,6 +78,20 @@ class MockFacilityApiTests(TestCase):
 
 @override_settings(AUTH_REQUIRED=True)
 class AuthenticatedFacilityApiTests(TestCase):
+    def test_unauthenticated_request_returns_structured_401(self):
+        response = APIClient().get("/api/facilities/", {"active": "true"})
+
+        self.assertEqual(response.status_code, 401, response.data)
+        self.assertEqual(
+            response.data,
+            {
+                "error": {
+                    "code": "AUTHENTICATION_REQUIRED",
+                    "message": "Authentication is required.",
+                }
+            },
+        )
+
     def test_authenticated_user_only_sees_own_tenant(self):
         tenant = Tenant.objects.create(name="Authenticated", slug="facility-auth")
         other = Tenant.objects.create(name="Other Auth", slug="facility-auth-other")
@@ -108,6 +122,17 @@ class AuthenticatedFacilityApiTests(TestCase):
     MODEL_PROVIDER="mock",
 )
 class EligibilityQaFacilitySeedTests(TestCase):
+    def test_seeded_qa_facility_is_returned_through_mock_auth(self):
+        call_command("seed_eligibility_qa", stdout=StringIO())
+
+        response = APIClient().get("/api/facilities/", {"active": "true"})
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            response.data,
+            [{"id": "QA-FACILITY", "name": "Medexa QA Facility"}],
+        )
+
     def test_seed_is_idempotent_and_ensures_active_qa_facility(self):
         call_command("seed_eligibility_qa", stdout=StringIO())
         call_command("seed_eligibility_qa", stdout=StringIO())

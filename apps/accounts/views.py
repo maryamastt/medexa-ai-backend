@@ -1,11 +1,16 @@
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status, viewsets
+from rest_framework.exceptions import NotAuthenticated
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import Facility, Tenant
-from apps.accounts.permissions import CanAccessVisits, current_request_user
+from apps.accounts.permissions import (
+    AuthenticationContextError,
+    CanAccessVisits,
+    authenticated_context,
+)
 from apps.accounts.serializers import (
     AppUserSerializer,
     FacilitySerializer,
@@ -64,31 +69,28 @@ class MeView(APIView):
 class FacilityListView(APIView):
     permission_classes = [CanAccessVisits]
 
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        if isinstance(exc, NotAuthenticated):
+            response.data = {
+                "error": {
+                    "code": "AUTHENTICATION_REQUIRED",
+                    "message": "Authentication is required.",
+                }
+            }
+        return response
+
     @extend_schema(
         summary="List facilities for the authenticated tenant",
         responses={200: FacilitySerializer(many=True)},
     )
     def get(self, request):
-        user = current_request_user(request)
-        if user is None:
+        try:
+            user = authenticated_context(request)
+        except AuthenticationContextError as exc:
             return Response(
-                {
-                    "error": {
-                        "code": "AUTHENTICATION_REQUIRED",
-                        "message": "Authentication is required.",
-                    }
-                },
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-        if not getattr(user, "tenant_id", None):
-            return Response(
-                {
-                    "error": {
-                        "code": "TENANT_CONTEXT_REQUIRED",
-                        "message": "The authenticated user has no tenant context.",
-                    }
-                },
-                status=status.HTTP_403_FORBIDDEN,
+                {"error": {"code": exc.code, "message": exc.message}},
+                status=exc.http_status,
             )
         facilities = Facility.objects.filter(tenant_id=user.tenant_id)
         if request.query_params.get("active", "").lower() == "true":
