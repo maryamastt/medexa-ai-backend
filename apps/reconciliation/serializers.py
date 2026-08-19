@@ -128,9 +128,8 @@ class ReconExceptionSerializer(serializers.ModelSerializer):
 
 
 class FlagVarianceSerializer(serializers.Serializer):
-    # `variance_reason` kept for the existing FE contract (free-text
-    # rationale); `reason_code` is the new WP-84/85 routing enum — computed
-    # from the line's denial code when the caller doesn't supply one.
+    # `variance_reason` kept for the existing FE contract (snake or label);
+    # `reason_code` is the WP-84/85 routing enum.
     variance_reason = serializers.CharField(required=False, allow_blank=True, default="")
     reason_code = serializers.ChoiceField(
         choices=("ContractualWriteOff", "GenuineUnderpayment", "PayerError"),
@@ -140,6 +139,19 @@ class FlagVarianceSerializer(serializers.Serializer):
     reasoning = serializers.CharField(required=False, allow_blank=True, default="")
     owner_name = serializers.CharField(required=False, allow_blank=True, default="")
     due_date = serializers.DateField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        if attrs.get("reason_code"):
+            return attrs
+        raw = (attrs.get("variance_reason") or "").strip().lower().replace("-", " ").replace("_", " ")
+        mapped = {
+            "payer error": "PayerError",
+            "genuine underpayment": "GenuineUnderpayment",
+            "contractual write off": "ContractualWriteOff",
+        }.get(raw)
+        if mapped:
+            attrs["reason_code"] = mapped
+        return attrs
 
 
 class ResolveExceptionSerializer(serializers.Serializer):
@@ -250,6 +262,7 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
     variance_amount = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     claim_status = serializers.SerializerMethodField()
+    payment_status = serializers.SerializerMethodField()
     paid_at = serializers.DateField(source="date_settlement", read_only=True)
     posted_at = serializers.SerializerMethodField()
     decision = serializers.SerializerMethodField()
@@ -266,6 +279,7 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
     appeal_status = serializers.SerializerMethodField()
     investigation_status = serializers.SerializerMethodField()
     open_exception_count = serializers.SerializerMethodField()
+    denial_codes = serializers.SerializerMethodField()
 
     class Meta:
         model = Remittance
@@ -281,6 +295,7 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
             "variance_amount",
             "status",
             "claim_status",
+            "payment_status",
             "paid_at",
             "posted_at",
             "created_at",
@@ -298,6 +313,7 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
             "appeal_status",
             "investigation_status",
             "open_exception_count",
+            "denial_codes",
         )
 
     def _recon(self, obj: Remittance) -> Reconciliation | None:
@@ -357,6 +373,10 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
     def get_claim_status(self, obj):
         recon = self._recon(obj)
         return recon.case.status if recon and recon.case_id else ""
+
+    def get_payment_status(self, obj):
+        recon = self._recon(obj)
+        return recon.case.payment_status if recon and recon.case_id else ""
 
     def get_posted_at(self, obj):
         recon = self._recon(obj)
@@ -453,3 +473,14 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
         if recon is None:
             return 0
         return ReconException.objects.filter(reconciliation=recon, status="Open").count()
+
+    def get_denial_codes(self, obj):
+        """Distinct ERA denial codes on this remittance's lines (order preserved)."""
+        codes: list[str] = []
+        seen: set[str] = set()
+        for line in obj.lines.all():
+            code = line.denial_code_id
+            if code and code not in seen:
+                seen.add(code)
+                codes.append(code)
+        return codes

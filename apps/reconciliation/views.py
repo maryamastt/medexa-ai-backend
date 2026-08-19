@@ -165,12 +165,22 @@ class ReconciliationFlagVarianceView(APIView):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         claim.refresh_from_db()
+        denial_payload = None
+        if variance.appeal_id:
+            from apps.denials.models import DenialCase
+            from apps.denials.services import denial_fe_payload
+
+            denial = DenialCase.objects.filter(appeals__id=variance.appeal_id).first()
+            if denial is not None:
+                denial_payload = denial_fe_payload(denial)
         return Response(
             {
                 "claim_status": claim.status,
+                "payment_status": claim.payment_status,
                 "variance": VarianceSerializer(variance).data,
                 "denial_routed": variance.routed_to_appeal,
                 "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+                "denial": denial_payload,
             }
         )
 
@@ -217,6 +227,7 @@ class ReconciliationResolveVarianceView(APIView):
         return Response(
             {
                 "claim_status": claim.status,
+                "payment_status": claim.payment_status,
                 "variance": VarianceSerializer(variance).data,
                 "outcome": variance.status,
             }

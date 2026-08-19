@@ -99,8 +99,12 @@ def denial_fe_payload(denial: DenialCase) -> dict:
         "patientName": patient or "—",
         "payer": denial.payer.name if denial.payer_id else "—",
         "amountAed": float(denial.amount_aed),
+<<<<<<< Updated upstream
         # FE toDenialCase reads camelCase denialCode (string), not the FK object.
         "denialCode": denial.denial_code_id or "—",
+=======
+        "denialCode": str(getattr(denial, "denial_code_id", None) or denial.denial_code or "—"),
+>>>>>>> Stashed changes
         "denialReason": denial.category,
         "status": denial.status,
         "filedAt": denial.created_at.isoformat() if denial.created_at else timezone.now().isoformat(),
