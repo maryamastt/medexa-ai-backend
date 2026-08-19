@@ -7,7 +7,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from apps.accounts.models import Tenant
+from apps.accounts.models import Facility, Tenant
 from apps.common.enums import EligibilityOutcome, VisitType
 from apps.common.tenancy import set_tenant_context
 from apps.eligibility.models import EligibilityCheck, EligibilityReview
@@ -34,11 +34,18 @@ class SeededEligibilityQaScenarioTests(TestCase):
     def setUpTestData(cls):
         call_command("seed_eligibility_qa", stdout=StringIO())
         cls.tenant = Tenant.objects.get(slug="eligibility-qa")
+        cls.facility = Facility.objects.get(
+            tenant=cls.tenant, code="QA-FACILITY"
+        )
         cls.user = cls.tenant.users.get(email__iexact="eligibility.qa@medexa.local")
 
     def setUp(self):
         set_tenant_context(self.tenant.id)
         self.client = APIClient()
+
+    def test_qa_facility_seed_is_canonical_and_active(self):
+        self.assertEqual(self.facility.name, "Medexa QA Facility")
+        self.assertTrue(self.facility.active)
 
     def visit(self, index: int) -> Visit:
         return Visit.objects.select_related("coverage", "patient").get(

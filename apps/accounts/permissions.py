@@ -35,6 +35,30 @@ def current_request_user(request):
     return mock_user
 
 
+class AuthenticationContextError(ValueError):
+    def __init__(self, code: str, message: str, http_status: int):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.http_status = http_status
+
+
+def authenticated_context(request):
+    """Resolve the authenticated/mock principal and its server-owned tenant."""
+    user = current_request_user(request)
+    if user is None:
+        raise AuthenticationContextError(
+            "AUTHENTICATION_REQUIRED", "Authentication is required.", 401
+        )
+    if not getattr(user, "tenant_id", None):
+        raise AuthenticationContextError(
+            "TENANT_CONTEXT_REQUIRED",
+            "The authenticated user has no tenant context.",
+            403,
+        )
+    return user
+
+
 class IsAuthenticatedIfAuthEnabled(BasePermission):
     def has_permission(self, request, view):
         if auth_disabled():

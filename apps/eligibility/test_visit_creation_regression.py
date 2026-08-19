@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.accounts.models import AppUser, Tenant
+from apps.accounts.models import AppUser, Facility, Tenant
 from apps.agents.models import AgentRun
 from apps.claims.models import Coverage, Payer
 from apps.common.enums import VisitType
@@ -51,6 +51,9 @@ class CanonicalVisitEligibilityRegressionTests(TestCase):
             cognito_sub="mock:visit-regression",
             email="visit-regression@medexa.local",
             display_name="Visit Regression User",
+        )
+        Facility.objects.create(
+            tenant=self.tenant, code="2222", name="Visit Regression Facility"
         )
         self.payer = Payer.objects.create(
             payer_code="VISIT-REGRESSION-PAYER",
@@ -201,6 +204,23 @@ class CanonicalVisitEligibilityRegressionTests(TestCase):
 
         self.assertEqual(response.status_code, 400, response.data)
         self.assertEqual(response.data["error"]["code"], "INVALID_SERVICE_TYPE")
+        self.assertEqual(Visit.objects.count(), 0)
+
+    def test_cross_tenant_or_unknown_facility_is_rejected(self):
+        _patient, coverage = self.create_patient_and_coverage()
+        other_tenant = Tenant.objects.create(
+            name="Other Facility Tenant", slug="other-facility-tenant"
+        )
+        Facility.objects.create(
+            tenant=other_tenant, code="FAC-OTHER", name="Other Facility"
+        )
+        payload = self.visit_payload(coverage.data["rowId"])
+        payload["facilityId"] = "FAC-OTHER"
+
+        response = self.client.post(self.visits_url, payload, format="json")
+
+        self.assertEqual(response.status_code, 404, response.data)
+        self.assertEqual(response.data["error"]["code"], "FACILITY_NOT_FOUND")
         self.assertEqual(Visit.objects.count(), 0)
 
     @patch("apps.encounters.visit_views.VisitEligibilityService.execute")

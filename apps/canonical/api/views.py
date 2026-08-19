@@ -12,7 +12,11 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanAccessVisits, current_request_user
+from apps.accounts.permissions import (
+    AuthenticationContextError,
+    CanAccessVisits,
+    authenticated_context,
+)
 from apps.audit.services import log_event
 from apps.canonical.errors import CanonicalValidationError, Issue
 from apps.canonical.identifiers import DefaultIdentifierService, normalize_emirates_id
@@ -51,12 +55,13 @@ def _authenticated_tenant_id(
     request: Request, body: dict | None = None
 ) -> uuid.UUID:
     """Derive tenant ownership from the authenticated user, never browser input."""
-    user = current_request_user(request)
-    if user is None:
-        raise NotAuthenticated("Mock authentication context is unavailable.")
-    tid = getattr(user, "tenant_id", None)
-    if not tid:
-        raise PermissionDenied("The authenticated user has no tenant context.")
+    try:
+        user = authenticated_context(request)
+    except AuthenticationContextError as exc:
+        if exc.http_status == status.HTTP_401_UNAUTHORIZED:
+            raise NotAuthenticated(exc.message) from exc
+        raise PermissionDenied(exc.message) from exc
+    tid = user.tenant_id
     authenticated_tenant = uuid.UUID(str(tid))
     body = body or {}
     raw = body.get("tenant") or body.get("tenantId")
