@@ -3,7 +3,7 @@ from __future__ import annotations
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from apps.accounts.models import AppUser, Tenant
+from apps.accounts.models import AppUser, Facility, Tenant
 from apps.claims.models import Coverage, Patient, Payer
 from apps.common.tenancy import set_tenant_context
 from apps.encounters.models import Visit
@@ -319,6 +319,9 @@ class MockAuthPatientCoverageApiTests(TestCase):
             display_name="Demo User",
             tenant=self.tenant,
             cognito_sub="mock:demo@medexa.com",
+        )
+        Facility.objects.create(
+            tenant=self.tenant, code="FAC-MOCK-1", name="Mock Auth Facility"
         )
         self.payer = Payer.objects.create(
             payer_code="MOCK-AUTH-PAYER",

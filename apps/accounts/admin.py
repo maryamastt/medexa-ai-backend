@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from apps.accounts.models import AppUser, LoginAudit, Role, Session, Tenant, UserRole
+from apps.accounts.models import AppUser, Facility, LoginAudit, Role, Session, Tenant, UserRole
 
 
 @admin.register(AppUser)
@@ -24,6 +24,7 @@ class AppUserAdmin(admin.ModelAdmin):
 
 
 admin.site.register(Tenant)
+admin.site.register(Facility)
 admin.site.register(Role)
 admin.site.register(UserRole)
 admin.site.register(Session)

@@ -1,8 +1,8 @@
 """
 Tenancy & Identity — finalDatabaseStruct.txt §3.3.1.
 
-Models: Tenant, AppUser, Role, UserRole, Session, LoginAudit.
-Deleted (no target equivalent): Facility, OrganizationSettings, OAuthIdentity, IntegrationConnection.
+Models: Tenant, Facility, AppUser, Role, UserRole, Session, LoginAudit.
+Deleted (no target equivalent): OrganizationSettings, OAuthIdentity, IntegrationConnection.
 """
 from __future__ import annotations
 
@@ -35,6 +35,32 @@ class Tenant(SoftDeleteModel):
     def __str__(self):
         return self.name
 
+
+
+class Facility(TimestampedModel):
+    """Tenant-owned canonical facility identifier used by Visit.facility_id."""
+
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.CASCADE,
+        related_name="facilities",
+        db_column="tenant_id",
+    )
+    code = models.CharField(max_length=128)
+    name = models.TextField()
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "facility"
+        ordering = ("name", "code")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("tenant", "code"), name="uniq_facility_tenant_code"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
 
 
 class AppUserManager(BaseUserManager):
@@ -248,4 +274,4 @@ class LoginAudit(models.Model):
 
 # Deleted models (no target-schema equivalent) — stubs kept so old imports fail loudly
 # rather than silently resolving to Nowhere:
-# Facility, OrganizationSettings, OAuthIdentity, IntegrationConnection
+# OrganizationSettings, OAuthIdentity, IntegrationConnection

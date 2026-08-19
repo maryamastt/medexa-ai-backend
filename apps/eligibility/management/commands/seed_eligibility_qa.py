@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from apps.accounts.models import AppUser, Tenant
+from apps.accounts.models import AppUser, Facility, Tenant
 from apps.claims.models import Coverage, Patient, Payer
 from apps.common.enums import CoverageStatus, Gender, VisitType
 from apps.common.encryption import hash_value
@@ -26,6 +26,11 @@ class Command(BaseCommand):
                 "ELIGIBILITY_QA_MODE=true."
             )
         tenant, _ = Tenant.objects.get_or_create(slug=options["tenant_slug"], defaults={"name": "Eligibility QA"})
+        Facility.objects.update_or_create(
+            tenant=tenant,
+            code="QA-FACILITY",
+            defaults={"name": "Medexa QA Facility", "active": True},
+        )
         user, _ = AppUser.objects.get_or_create(
             cognito_sub="eligibility-qa-reviewer", defaults={"tenant": tenant, "email": "eligibility.qa@medexa.local", "display_name": "Eligibility QA Reviewer"}
         )
