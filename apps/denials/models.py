@@ -64,6 +64,36 @@ class DenialCase(TenantScopedModel):
         default=AppealStatus.DRAFT,
     )
     appeal_status_updated_at = models.DateTimeField(null=True, blank=True)
+    appeal_draft = models.TextField(null=True, blank=True)
+    urgency_score = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    winnability_score = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    priority_rank = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    value_at_stake = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    eclaim_payload_id = models.UUIDField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    transaction_reference = models.TextField(null=True, blank=True)
+    outcome_status = models.CharField(
+        max_length=32,
+        choices=OutcomeStatus.choices,
+        null=True,
+        blank=True,
+    )
+    outcome_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    time_to_resolution = models.IntegerField(null=True, blank=True)
+    impact_roi = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
     fwa_flag = models.BooleanField(default=False)
     hical_reference = models.TextField(null=True, blank=True)
     hical_filed_at = models.DateTimeField(null=True, blank=True)
@@ -353,3 +383,39 @@ class DenialCaseHistory(TenantScopedModel):
         indexes = [
             models.Index(fields=["tenant", "denial_case", "action_timestamp"]),
         ]
+
+
+class HicalSubmission(TenantScopedModel):
+    """DHIC FWA / Dispute Submission (WP-93). Group J Core Table."""
+
+    denial_case = models.ForeignKey(
+        DenialCase,
+        on_delete=models.CASCADE,
+        related_name="hical_submissions",
+        db_column="denial_case_id",
+    )
+    submission_reference = models.TextField(unique=True)
+    submission_content = models.JSONField(default=dict, blank=True)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(
+        max_length=32,
+        choices=[
+            ("FILED", "Filed"),
+            ("ACKNOWLEDGED", "Acknowledged"),
+            ("UNDER_INVESTIGATION", "Under Investigation"),
+            ("RESOLVED", "Resolved"),
+        ],
+        default="FILED",
+    )
+    dhic_response = models.TextField(blank=True, default="")
+    response_received_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "hical_submission"
+        indexes = [
+            models.Index(fields=["tenant", "denial_case"]),
+            models.Index(fields=["status"]),
+        ]
+
+    def __str__(self):
+        return f"{self.submission_reference} ({self.status})"

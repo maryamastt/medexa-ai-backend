@@ -9,6 +9,7 @@ import uuid
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from apps.common.encryption import decrypt, encrypt, hash_value
 from apps.common.enums import *  # noqa: F403
@@ -84,11 +85,17 @@ class DictIrdrg(models.Model):
 
 
 class DenialCode(models.Model):
-    """DHA denial-reason code dictionary. Global."""
+    """DHA denial-reason code dictionary. Global. Group J compliant."""
 
     code = models.TextField(primary_key=True)
     description = models.TextField()
-    family = models.CharField(max_length=8, choices=DenialFamily.choices)
+    family = models.CharField(max_length=8, choices=DenialFamily.choices, db_column="root_cause_family")
+    evidence_category = models.CharField(max_length=100, null=True, blank=True)
+    fwa_flag = models.BooleanField(default=False)
+    payer_specific_note = models.TextField(null=True, blank=True)
+    effective_from = models.DateField(null=True, blank=True)
+    effective_to = models.DateField(null=True, blank=True)
+    imported_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         db_table = "denial_code"

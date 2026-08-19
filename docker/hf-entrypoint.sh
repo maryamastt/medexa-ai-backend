@@ -17,13 +17,12 @@ python manage.py migrate --noinput
 
 RUNTIME_ENV="/app/frontend/public/runtime-env.js"
 mkdir -p "$(dirname "$RUNTIME_ENV")" || true
-if [[ "${SEED_DEMO:-1}" == "1" ]]; then
-  echo "[medexa] seed dictionaries & full RCM demo suite…"
+if [[ "${SEED_DEMO:-0}" == "1" ]]; then
+  echo "[medexa] seed_dictionaries…"
   python manage.py seed_dictionaries || true
-  python manage.py seed_rcm_demo --prefix "${SEED_PREFIX:-DEMO}" || true
-  python manage.py seed_preauth_demo --assess || true
-  # Capture the Bearer line the command prints (last non-empty JWT-looking line).
-  SEED_OUT="$(python manage.py seed_recon_demo --prefix "${SEED_PREFIX:-HF}" 2>&1 | tee /dev/stderr)" || true
+
+  echo "[medexa] seed_rcm_demo (unified end-to-end master seeder)…"
+  SEED_OUT="$(python manage.py seed_rcm_demo --prefix "${SEED_PREFIX:-HF}" --tenant-slug "${MOCK_AUTH_TENANT_SLUG:-rcm-demo}" 2>&1 | tee /dev/stderr)" || true
   TOKEN="$(printf '%s\n' "$SEED_OUT" | grep -Eo 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' | tail -n1 || true)"
   if [[ -n "${TOKEN}" ]]; then
     printf 'window.__MEDEXA_API_TOKEN__=%s;\n' "$(python -c "import json,sys; print(json.dumps(sys.argv[1]))" "$TOKEN")" >"$RUNTIME_ENV"
