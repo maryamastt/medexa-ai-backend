@@ -91,7 +91,8 @@ TEMPLATES = [
 # migration/ops role), so MIGRATOR_DATABASE_URL (superuser) is used instead
 # when one of those commands is what's actually running.
 _MIGRATION_COMMANDS = {
-    "migrate", "makemigrations", "sqlmigrate", "showmigrations", "dbshell", "seed_dictionaries",
+    "migrate", "makemigrations", "sqlmigrate", "showmigrations", "dbshell",
+    "seed_dictionaries", "seed_rcm_demo", "seed_recon_demo", "seed_preauth_demo", "seed_baseline_rules",
 }
 if len(sys.argv) > 1 and sys.argv[1] in _MIGRATION_COMMANDS and os.getenv("MIGRATOR_DATABASE_URL"):
     _DATABASE_URL = os.getenv("MIGRATOR_DATABASE_URL")
@@ -188,10 +189,15 @@ CORS_ALLOWED_ORIGINS = [
     o.strip()
     for o in os.getenv(
         "CORS_ALLOWED_ORIGINS",
-        "http://localhost:3000,http://127.0.0.1:3000,https://ijaza-fe.vercel.app",
+        "http://localhost:3000,http://127.0.0.1:3000,https://medexa-fe-ast-team-ryvg.vercel.app,https://ijaza-fe.vercel.app",
     ).split(",")
     if o.strip()
 ]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://.*\.vercel\.app$",
+    r"^https://.*\.hf\.space$",
+]
+CORS_ALLOW_ALL_ORIGINS = os.getenv("CORS_ALLOW_ALL_ORIGINS", "True").lower() in ("1", "true", "yes")
 CORS_ALLOW_CREDENTIALS = True
 
 # Cognito (ijaza-fe login)

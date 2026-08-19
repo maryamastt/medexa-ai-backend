@@ -866,19 +866,21 @@ def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
     recon = variance.reconciliation
     denial_code = variance.denial_code_id
     if not denial_code:
-        # #region agent log
-        _agent_dbg(
-            "B",
-            "services.py:route_to_appeal:no_code",
-            "route skipped — no denial code (WP-85)",
-            {
-                "variance_id": str(variance.id),
-                "claim_id": recon.claim_id if recon else None,
-                "reason_code": variance.reason_code,
-            },
+        # Reviewer named a payer error: there is something to recover even when
+        # the ERA line had no CARC. Use the dictionary payer-pricing code rather
+        # than inventing UNSPECIFIED (denial_case.denial_code is NOT NULL).
+        if variance.reason_code != VarianceReasonCode.PAYER_ERROR:
+            return variance
+        from apps.claims.models import DenialCode
+        from apps.common.enums import DenialFamily
+
+        DenialCode.objects.get_or_create(
+            code="PRCE-002",
+            defaults={"description": "Payer pricing / payment error", "family": DenialFamily.PRCE},
         )
-        # #endregion
-        return variance
+        denial_code = "PRCE-002"
+        variance.denial_code_id = denial_code
+        variance.save(update_fields=["denial_code", "updated_at"])
 
     category = DenialCategory.CODING
     code_u = (denial_code or "").upper()
@@ -1028,3 +1030,23 @@ def review_agent_decision(
         detail=override_reason or decision,
     )
     return {"status": decision, "remittance_id": remittance.id}
+
+
+def ingest_era(*, tenant_id, payer_code=None, era_data, actor="live_runner", correlation_id=None):
+    """Alias for ingest_remittance using tenant_id and era_data."""
+    from apps.accounts.models import Tenant
+    tenant = Tenant.objects.filter(id=tenant_id).first() if not isinstance(tenant_id, Tenant) else tenant_id
+    if not tenant:
+        raise ValueError(f"Tenant {tenant_id} not found")
+    return ingest_remittance(era_data, tenant=tenant)
+
+
+def rollup_claim(*, tenant_id, remittance_id):
+    """Perform line classification and rollup for a remittance."""
+    from apps.reconciliation.models import Remittance
+    remit = Remittance.objects.filter(id=remittance_id).first()
+    if remit:
+        classify_lines(remit)
+        return rollup(remit)
+    return None
+

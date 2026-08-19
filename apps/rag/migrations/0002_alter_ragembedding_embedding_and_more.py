@@ -5,6 +5,15 @@ import pgvector.django.vector
 from django.db import migrations
 
 
+def apply_vector_if_available(apps, schema_editor):
+    with schema_editor.connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector';")
+        if not cursor.fetchone():
+            return
+    schema_editor.execute('ALTER TABLE "rag_embedding" DROP COLUMN IF EXISTS "embedding";')
+    schema_editor.execute('ALTER TABLE "rag_embedding" ADD COLUMN "embedding" vector(1024);')
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -13,20 +22,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        # vector extension already created (best-effort) by apps.common 0001_extensions.
-        # jsonb -> vector has no implicit cast; table is empty so drop/re-add
-        # instead of ALTER COLUMN ... USING (which Postgres rejects outright).
-        migrations.RemoveField(
-            model_name='ragembedding',
-            name='embedding',
-        ),
-        migrations.AddField(
-            model_name='ragembedding',
-            name='embedding',
-            field=pgvector.django.vector.VectorField(dimensions=1024),
-        ),
-        migrations.AddIndex(
-            model_name='ragembedding',
-            index=pgvector.django.indexes.HnswIndex(ef_construction=64, fields=['embedding'], m=16, name='rag_embedding_hnsw_cosine', opclasses=['vector_cosine_ops']),
-        ),
+        migrations.RunPython(apply_vector_if_available, migrations.RunPython.noop),
     ]

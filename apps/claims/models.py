@@ -287,25 +287,37 @@ class Patient(TenantScopedModel):
         self.emirates_id_hash = hash_value(plain)
 
     def get_emirates_id(self) -> str | None:
-        return decrypt(self.emirates_id_enc)
+        try:
+            return decrypt(self.emirates_id_enc)
+        except ValueError:
+            return None
 
     def set_full_name(self, plain: str) -> None:
         self.full_name_enc = encrypt(plain)
 
     def get_full_name(self) -> str | None:
-        return decrypt(self.full_name_enc)
+        try:
+            return decrypt(self.full_name_enc)
+        except ValueError:
+            return None
 
     def set_passport_number(self, plain: str | None) -> None:
         self.passport_number_enc = encrypt(plain) if plain else None
 
     def get_passport_number(self) -> str | None:
-        return decrypt(self.passport_number_enc)
+        try:
+            return decrypt(self.passport_number_enc)
+        except ValueError:
+            return None
 
     def set_contact_phone(self, plain: str | None) -> None:
         self.contact_phone_enc = encrypt(plain) if plain else None
 
     def get_contact_phone(self) -> str | None:
-        return decrypt(self.contact_phone_enc)
+        try:
+            return decrypt(self.contact_phone_enc)
+        except ValueError:
+            return None
 
     def __str__(self):
         return f"Patient {self.mrn or self.pk}"

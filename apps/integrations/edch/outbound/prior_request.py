@@ -65,10 +65,10 @@ class PriorRequestDispatchResult:
     status: str
     authorization_id: str
     queued: bool
-    payload: dict[str, Any] = field(repr=False)
     via_tpa: bool = False
     signed: bool = False
     eclaim_payload_id: str | None = None
+    payload: dict[str, Any] = field(default_factory=dict, repr=False)
     xml_bytes: bytes = field(default=b"", repr=False)
 
     def __repr__(self) -> str:

@@ -17,6 +17,7 @@ from apps.reconciliation.services import (
     run_reconciliation,
 )
 from apps.reconciliation.serializers import (
+    attach_worklist_context,
     FlagVarianceSerializer,
     PostPaymentSerializer,
     ReconExceptionSerializer,
@@ -72,7 +73,8 @@ class RemittanceWorklistView(APIView):
         )
         if tenant_id:
             qs = qs.filter(tenant_id=tenant_id)
-        return Response(RemittanceWorklistSerializer(qs[:200], many=True).data)
+        page = attach_worklist_context(list(qs[:200]))
+        return Response(RemittanceWorklistSerializer(page, many=True).data)
 
 
 class ReconciliationDetailView(APIView):
@@ -135,6 +137,7 @@ class ReconciliationPostPaymentView(APIView):
         return Response(
             {
                 "claim_status": claim.status,
+                "payment_status": claim.payment_status,
                 "posted_at": recon.posted_at,
                 "reconciliation_id": str(recon.id),
             }
@@ -163,12 +166,22 @@ class ReconciliationFlagVarianceView(APIView):
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         claim.refresh_from_db()
+        denial_payload = None
+        if variance.appeal_id:
+            from apps.denials.models import DenialCase
+            from apps.denials.services import denial_fe_payload
+
+            denial = DenialCase.objects.filter(appeals__id=variance.appeal_id).first()
+            if denial is not None:
+                denial_payload = denial_fe_payload(denial)
         return Response(
             {
                 "claim_status": claim.status,
+                "payment_status": claim.payment_status,
                 "variance": VarianceSerializer(variance).data,
                 "denial_routed": variance.routed_to_appeal,
                 "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+                "denial": denial_payload,
             }
         )
 
@@ -215,6 +228,7 @@ class ReconciliationResolveVarianceView(APIView):
         return Response(
             {
                 "claim_status": claim.status,
+                "payment_status": claim.payment_status,
                 "variance": VarianceSerializer(variance).data,
                 "outcome": variance.status,
             }
