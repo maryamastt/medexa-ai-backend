@@ -11,6 +11,8 @@ from __future__ import annotations
 from django.test import RequestFactory, TestCase
 from rest_framework.test import force_authenticate
 
+from apps.audit.models import AuditEvent
+from apps.claim_submission.models import ClaimSubmission
 from apps.claim_submission.tests._fixtures import (
     make_approved_case,
     make_open_documentation_query,
@@ -20,7 +22,9 @@ from apps.claim_submission.tests._fixtures import (
     make_tenant,
 )
 from apps.claim_submission.views import ClaimSubmissionView
+from apps.common.enums import AuditAction, EligibilityOutcome
 from apps.common.tenancy import set_tenant_context
+from apps.eligibility.contracts import outcome_api
 
 
 class SubmissionApiTests(TestCase):
@@ -66,6 +70,42 @@ class SubmissionApiTests(TestCase):
         self.assertIsNone(response.data["statusUrl"])
         self.assertEqual(response.data["result"]["apiStatus"], "SUBMITTED")
         self.assertEqual(response["Location"], request_path(case.id))
+
+    def test_post_allows_bypassed_visit(self):
+        case = self._case("CASE-BYPASS")
+        case.visit.eligibility_state = EligibilityOutcome.BYPASSED
+        case.visit.save(update_fields=["eligibility_state", "updated_at"])
+
+        response = self._post_submission(case.id)
+
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertEqual(response.data["status"], "SUCCEEDED")
+
+    def test_post_fails_closed_for_every_unverified_visit_state(self):
+        blocked_states = (
+            EligibilityOutcome.PENDING,
+            EligibilityOutcome.AMBIGUOUS,
+            EligibilityOutcome.NOT_ELIGIBLE,
+        )
+        for index, eligibility_state in enumerate(blocked_states, start=1):
+            with self.subTest(eligibility_state=eligibility_state):
+                case = self._case(f"CASE-SUBAPI-ELIGIBILITY-{index}")
+                case.visit.eligibility_state = eligibility_state
+                case.visit.save(update_fields=["eligibility_state", "updated_at"])
+
+                response = self._post_submission(case.id)
+
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.data["error"]["code"], "ELIGIBILITY_NOT_VERIFIED")
+                self.assertEqual(response.data["error"]["currentState"], outcome_api(eligibility_state))
+                self.assertFalse(ClaimSubmission.objects.filter(case=case).exists())
+                self.assertTrue(
+                    AuditEvent.objects.filter(
+                        case=case,
+                        action=AuditAction.CLAIM_SCRUB_BLOCKED,
+                        detail__startswith="ELIGIBILITY_NOT_VERIFIED:",
+                    ).exists()
+                )
 
     def test_post_is_rejected_the_second_time(self):
         case = self._case("CASE-SUBAPI-2")

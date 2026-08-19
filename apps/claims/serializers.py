@@ -267,6 +267,8 @@ class ClaimSerializer(serializers.ModelSerializer):
             "payer_detail",
             "coverage",
             "encounter",
+            "visit",
+            "eligibility_reference",
             "service_summary",
             "workflow_step",
             "risk_level",

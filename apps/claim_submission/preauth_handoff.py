@@ -119,3 +119,45 @@ def handle_preauth_domain_event(event: dict) -> Case | None:
         case,
         correlation_id=str(event.get("correlationId") or new_correlation_id()),
     )
+
+
+def build_case_from_auth(*, tenant_id, order_id, actor="live_runner") -> Case:
+    """Build or retrieve the Case ready for Claim Submission from an approved ServiceOrder."""
+    import uuid
+    from apps.claims.models import Case
+    from apps.encounters.models import ServiceOrder
+
+    t_id = UUID(str(tenant_id)) if not isinstance(tenant_id, UUID) else tenant_id
+    o_id = UUID(str(order_id)) if not isinstance(order_id, UUID) else order_id
+
+    order = ServiceOrder.objects.filter(tenant_id=t_id, id=o_id).select_related("visit", "visit__patient", "visit__coverage", "encounter").first()
+    if not order:
+        raise ValueError(f"ServiceOrder {order_id} not found")
+
+    case = Case.objects.filter(tenant_id=t_id, visit_id=order.visit_id).order_by("-created_at").first()
+    if case is None:
+        patient = order.visit.patient if order.visit else None
+        coverage = order.visit.coverage if order.visit else None
+        payer = coverage.payer if coverage else None
+        case = Case.objects.create(
+            tenant_id=t_id,
+            visit=order.visit,
+            encounter=order.encounter,
+            patient=patient,
+            coverage=coverage,
+            payer=payer,
+            case_ref=f"CLM-{uuid.uuid4().hex[:6].upper()}",
+            workflow_step="ClaimSubmission",
+            review_status="Accepted",
+            submission_status="Ready",
+            status="Approved",
+        )
+    else:
+        case.workflow_step = "ClaimSubmission"
+        case.review_status = "Accepted"
+        case.submission_status = "Ready"
+        case.status = "Approved"
+        case.save(update_fields=["workflow_step", "review_status", "submission_status", "status", "updated_at"])
+
+    return case
+

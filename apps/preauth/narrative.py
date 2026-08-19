@@ -63,7 +63,7 @@ def _groq_explain(
     if not api_key:
         return fallback
 
-    model = getattr(settings, "GROQ_MODEL", None) or "llama-3.3-70b-versatile"
+    model = getattr(settings, "GROQ_MODEL", None) or "allam-2-7b"
     cites = [
         {"code": c.code, "layer": c.layer, "outcome": c.outcome, "text": c.text[:240]}
         for c in rules.citations[:8]
@@ -73,6 +73,7 @@ def _groq_explain(
         "Explain a deterministic prior-authorization assessment for a UAE RCM reviewer. "
         "You MUST NOT change, invent, or contradict the requirement, recommendation, "
         "rule outcomes, or missing documents. Rules decide; you only explain. "
+        "CRITICAL INSTRUCTION: You MUST explicitly cite the specific rule codes (e.g. [Rule ECL-VR-001], [Rule MED-001]) from the provided citations in your narrative to justify the outcome. "
         "Write 2-4 short paragraphs in plain clinical English."
     )
     user = {
@@ -89,6 +90,36 @@ def _groq_explain(
         "readiness": score.readiness,
         "topFactors": list(score.top_factors)[:6],
     }
+
+    from apps.common.deidentification import tokenize_text, assert_outbound_phi_safe
+
+    identifiers = []
+    if snapshot.patient_id:
+        from apps.claims.models import Patient
+        patient = Patient.objects.filter(id=snapshot.patient_id).first()
+        if patient:
+            name = patient.get_full_name()
+            if name:
+                identifiers.append(("PATIENT", name))
+            if patient.date_of_birth:
+                identifiers.append(("DOB", str(patient.date_of_birth)))
+            if patient.contact_email:
+                identifiers.append(("EMAIL", patient.contact_email))
+            phone = patient.get_contact_phone()
+            if phone:
+                identifiers.append(("PHONE", phone))
+            emirates_id = patient.get_emirates_id()
+            if emirates_id:
+                identifiers.append(("EMIRATES_ID", emirates_id))
+            if patient.mrn:
+                identifiers.append(("MRN", patient.mrn))
+
+    raw_payload_str = json.dumps(user, ensure_ascii=False)
+    deidentified = tokenize_text(raw_payload_str, identifiers)
+    safe_text = deidentified.text
+
+    assert_outbound_phi_safe(json.loads(safe_text))
+
     payload = {
         "model": model,
         "temperature": 0.2,
@@ -99,7 +130,7 @@ def _groq_explain(
                 "content": (
                     "Explain this pre-auth assessment for HITL review. "
                     "Do not decide approve/deny. Facts:\n"
-                    + json.dumps(user, ensure_ascii=False)
+                    + safe_text
                 ),
             },
         ],
@@ -110,7 +141,7 @@ def _groq_explain(
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "Medexa-PreAuth/1.0",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "Accept": "application/json",
         },
         method="POST",
@@ -131,6 +162,10 @@ def _groq_explain(
                 model_invocation_id=None,
                 cited_excerpts=fallback.cited_excerpts,
             )
+
+        for token, raw in deidentified.token_map.items():
+            text = text.replace(token, raw)
+
         return NarrativeResult(
             text=text,
             unavailable=False,
@@ -154,7 +189,7 @@ def _groq_explain(
             model_invocation_id=None,
             cited_excerpts=fallback.cited_excerpts,
         )
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as exc:
+    except Exception as exc:
         import logging
 
         logging.getLogger("medexa.preauth.narrative").warning(
