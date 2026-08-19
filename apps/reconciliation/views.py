@@ -17,6 +17,7 @@ from apps.reconciliation.services import (
     run_reconciliation,
 )
 from apps.reconciliation.serializers import (
+    attach_worklist_context,
     FlagVarianceSerializer,
     PostPaymentSerializer,
     ReconExceptionSerializer,
