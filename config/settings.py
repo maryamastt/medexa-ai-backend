@@ -221,9 +221,9 @@ AUTH_REQUIRED = os.getenv(
 
 # Server-owned identity for the existing frontend mock-auth mode. The browser
 # never supplies tenant ownership; these values must identify a pre-seeded user.
-MOCK_AUTH_TENANT_SLUG = os.getenv("MOCK_AUTH_TENANT_SLUG", "eligibility-qa").strip()
+MOCK_AUTH_TENANT_SLUG = os.getenv("MOCK_AUTH_TENANT_SLUG", "rcm-demo").strip()
 MOCK_AUTH_USER_EMAIL = os.getenv(
-    "MOCK_AUTH_USER_EMAIL", "eligibility.qa@medexa.local"
+    "MOCK_AUTH_USER_EMAIL", "reviewer@rcm-demo.medexa.local"
 ).strip().lower()
 
 REST_FRAMEWORK = {
