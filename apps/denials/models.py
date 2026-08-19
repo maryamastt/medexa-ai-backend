@@ -49,7 +49,9 @@ class DenialCase(TenantScopedModel):
         to_field="code",
         related_name="denial_cases",
     )
-    root_cause = models.CharField(max_length=64, choices=DenialFamily.choices)
+    root_cause = models.CharField(
+        max_length=64, choices=DenialFamily.choices, default=DenialFamily.CODE
+    )
     evidence_template_id = models.CharField(max_length=100, null=True, blank=True)
     amount_aed = models.DecimalField(max_digits=12, decimal_places=2)
     deadline_at = models.DateTimeField(null=True, blank=True)
