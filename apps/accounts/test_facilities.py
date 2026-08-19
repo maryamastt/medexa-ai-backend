@@ -10,6 +10,7 @@ from apps.common.tenancy import set_tenant_context
 
 @override_settings(
     AUTH_REQUIRED=False,
+    DEPLOYMENT_ENVIRONMENT="test",
     MOCK_AUTH_TENANT_SLUG="facility-mock",
     MOCK_AUTH_USER_EMAIL="facility.mock@medexa.local",
 )
@@ -19,7 +20,7 @@ class MockFacilityApiTests(TestCase):
     def setUp(self):
         self.tenant = Tenant.objects.create(name="Facility Mock", slug="facility-mock")
         set_tenant_context(self.tenant.id)
-        AppUser.objects.create_user(
+        self.mock_user = AppUser.objects.create_user(
             tenant=self.tenant,
             cognito_sub="mock:facility-mock",
             email="facility.mock@medexa.local",
@@ -42,7 +43,8 @@ class MockFacilityApiTests(TestCase):
         self.client = APIClient()
 
     def test_mock_auth_lists_only_its_tenant_facilities(self):
-        response = self.client.get(self.url)
+        with self.assertLogs("apps.accounts.permissions", level="INFO") as captured:
+            response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(
@@ -52,6 +54,16 @@ class MockFacilityApiTests(TestCase):
                 {"id": "FAC-INACTIVE", "name": "Inactive Facility"},
             ],
         )
+        diagnostic = " ".join(captured.output)
+        self.assertIn("[medexa.auth.mock]", diagnostic)
+        self.assertIn("AUTH_REQUIRED=False", diagnostic)
+        self.assertIn("tenant_slug=facility-mock", diagnostic)
+        self.assertIn("mock_email=facility.mock@medexa.local", diagnostic)
+        self.assertIn("request_authenticated=False", diagnostic)
+        self.assertIn("tenant_found=True", diagnostic)
+        self.assertIn(f"tenant_id={self.tenant.id}", diagnostic)
+        self.assertIn("mock_user_found=True", diagnostic)
+        self.assertIn(f"mock_user_id={self.mock_user.id}", diagnostic)
 
     def test_active_filter_excludes_inactive_facilities(self):
         response = self.client.get(self.url, {"active": "true"})
