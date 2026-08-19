@@ -1,4 +1,4 @@
-"""Accounts serializers — Tenant / AppUser (§3.3.1). Facility APIs removed."""
+"""Accounts serializers for tenant identity and canonical facilities."""
 from __future__ import annotations
 
 import re
@@ -7,7 +7,7 @@ import uuid
 from django.db import transaction
 from rest_framework import serializers
 
-from apps.accounts.models import AppUser, Role, Tenant, UserRole
+from apps.accounts.models import AppUser, Facility, Role, Tenant, UserRole
 from apps.common.enums import TenantStatus
 from apps.common.tenancy import set_tenant_context
 
@@ -28,6 +28,14 @@ class TenantSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = ("created_at", "updated_at")
+
+
+class FacilitySerializer(serializers.ModelSerializer):
+    id = serializers.CharField(source="code", read_only=True)
+
+    class Meta:
+        model = Facility
+        fields = ("id", "name")
 
 
 # Back-compat alias for old import paths.

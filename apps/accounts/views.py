@@ -1,12 +1,19 @@
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status, viewsets
+from rest_framework.exceptions import NotAuthenticated
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import Tenant
+from apps.accounts.models import Facility, Tenant
+from apps.accounts.permissions import (
+    AuthenticationContextError,
+    CanAccessVisits,
+    authenticated_context,
+)
 from apps.accounts.serializers import (
     AppUserSerializer,
+    FacilitySerializer,
     TenantSerializer,
     WorkspaceSignupSerializer,
 )
@@ -57,3 +64,35 @@ class MeView(APIView):
         if not request.user or not request.user.is_authenticated:
             return Response({"detail": "Not authenticated."}, status=401)
         return Response(AppUserSerializer(request.user).data)
+
+
+class FacilityListView(APIView):
+    permission_classes = [CanAccessVisits]
+
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        if isinstance(exc, NotAuthenticated):
+            response.data = {
+                "error": {
+                    "code": "AUTHENTICATION_REQUIRED",
+                    "message": "Authentication is required.",
+                }
+            }
+        return response
+
+    @extend_schema(
+        summary="List facilities for the authenticated tenant",
+        responses={200: FacilitySerializer(many=True)},
+    )
+    def get(self, request):
+        try:
+            user = authenticated_context(request)
+        except AuthenticationContextError as exc:
+            return Response(
+                {"error": {"code": exc.code, "message": exc.message}},
+                status=exc.http_status,
+            )
+        facilities = Facility.objects.filter(tenant_id=user.tenant_id)
+        if request.query_params.get("active", "").lower() == "true":
+            facilities = facilities.filter(active=True)
+        return Response(FacilitySerializer(facilities, many=True).data)

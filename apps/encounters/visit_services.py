@@ -4,6 +4,7 @@ import unicodedata
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.accounts.models import Facility
 from apps.claims.models import Coverage, Patient
 from apps.claims.validators import EmiratesIdValidationError, validate_emirates_id
 from apps.common.encryption import hash_value
@@ -58,8 +59,17 @@ class VisitService:
             service = parse_requested_service(service_type)
         except RequestedServiceValidationError as exc:
             raise VisitDomainError("INVALID_SERVICE_TYPE", str(exc)) from exc
+        facility_id = str(facility_id or "").strip()
         if not facility_id:
             raise VisitDomainError("FACILITY_REQUIRED", "facilityId is required.")
+        if not Facility.objects.filter(
+            tenant_id=tenant_id, code=facility_id, active=True
+        ).exists():
+            raise VisitDomainError(
+                "FACILITY_NOT_FOUND",
+                "The selected facility is not active for this tenant.",
+                404,
+            )
         patient = Patient.objects.filter(tenant_id=tenant_id, emirates_id_hash=hash_value(emirates_id)).first()
         if patient is None:
             raise VisitDomainError("PATIENT_NOT_FOUND", "No patient was found for the supplied Emirates ID.", 404)
@@ -77,7 +87,7 @@ class VisitService:
         registered_on = timezone.localtime(checked_in_at).date()
         lookup = dict(tenant_id=tenant_id, patient=patient, department_key=department_key, registered_on=registered_on)
         defaults = dict(
-            coverage=coverage, facility_id=str(facility_id), department=department,
+            coverage=coverage, facility_id=facility_id, department=department,
             requested_cpt_code=service.cpt_code, service_description=service.description,
             benefit_category=service.benefit_category, service_context_source=service_context_source,
             visit_type=internal_visit_type, checked_in_at=checked_in_at, checked_in_by=user,
