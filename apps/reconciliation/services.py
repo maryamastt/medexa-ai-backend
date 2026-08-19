@@ -866,21 +866,6 @@ def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
     recon = variance.reconciliation
     denial_code = variance.denial_code_id
     if not denial_code:
-<<<<<<< Updated upstream
-        # #region agent log
-        _agent_dbg(
-            "B",
-            "services.py:route_to_appeal:no_code",
-            "route skipped — no denial code (WP-85)",
-            {
-                "variance_id": str(variance.id),
-                "claim_id": recon.claim_id if recon else None,
-                "reason_code": variance.reason_code,
-            },
-        )
-        # #endregion
-        return variance
-=======
         # Reviewer named a payer error: there is something to recover even when
         # the ERA line had no CARC. Use the dictionary payer-pricing code rather
         # than inventing UNSPECIFIED (denial_case.denial_code is NOT NULL).
@@ -896,7 +881,6 @@ def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
         denial_code = "PRCE-002"
         variance.denial_code_id = denial_code
         variance.save(update_fields=["denial_code", "updated_at"])
->>>>>>> Stashed changes
 
     category = DenialCategory.CODING
     code_u = (denial_code or "").upper()
