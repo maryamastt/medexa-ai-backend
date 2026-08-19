@@ -174,13 +174,18 @@ class ReconciliationFlagVarianceView(APIView):
             denial = DenialCase.objects.filter(appeals__id=variance.appeal_id).first()
             if denial is not None:
                 denial_payload = denial_fe_payload(denial)
+        appeal_display_id = (
+            denial_payload.get("id")
+            if denial_payload
+            else (str(variance.appeal_id) if variance.appeal_id else None)
+        )
         return Response(
             {
                 "claim_status": claim.status,
                 "payment_status": claim.payment_status,
                 "variance": VarianceSerializer(variance).data,
                 "denial_routed": variance.routed_to_appeal,
-                "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+                "appeal_id": appeal_display_id,
                 "denial": denial_payload,
             }
         )

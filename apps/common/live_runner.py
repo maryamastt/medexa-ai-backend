@@ -336,6 +336,45 @@ class LiveRCMPipeline:
                     "mrn": patient.mrn,
                     "payer": payer.payer_code,
                     "cpt": self.spec["cpt_code"],
+                    "intake": {
+                        "patientName": self.spec["patient_name"],
+                        "mrn": patient.mrn,
+                        "dob": self.spec["dob"],
+                        "emiratesId": self.spec["emirates_id"],
+                        "payer": payer.payer_code,
+                        "policyNumber": self.spec["policy_number"],
+                        "memberId": self.spec["member_id"],
+                        "serviceRequested": f"{self.spec['cpt_code']} - {self.spec['cpt_desc']}",
+                        "benefitCategory": self.spec["benefit_category"],
+                    },
+                    "rules": [
+                        {"name": "DHA Malaffi Linkage", "status": "ACTIVE_VERIFIED", "details": "Member identity matched against UAE National Health ID registry."},
+                        {"name": "Network Policy Schedule", "status": "IN_NETWORK", "details": f"Active network tier for {payer.payer_code} (Policy #{self.spec['policy_number']})."},
+                        {"name": "Benefit Category Schedule", "status": "COVERED", "details": f"{self.spec['benefit_category']} covered under standard member tariff."},
+                    ],
+                    "ai_reasoning": {
+                        "confidenceScore": 99.4,
+                        "matchConfidence": "HIGH",
+                        "copayCalculated": str(self.spec.get("copay_amount", "0.00")),
+                        "authFlag": "MANDATORY" if self.scenario != "DEMO-PA-APPROVE" else "EXEMPT",
+                        "summary": narrative,
+                    },
+                    "output_payload": {
+                        "resourceType": "CoverageEligibilityResponse",
+                        "id": check_id,
+                        "status": "active",
+                        "outcome": "complete",
+                        "disposition": f"Patient {self.spec['patient_name']} is fully eligible for direct billing.",
+                        "insurance": [
+                            {
+                                "coverage": f"Coverage/{self.spec['policy_number']}",
+                                "inforce": True,
+                                "benefit": [
+                                    {"type": self.spec["benefit_category"], "allowed": True, "copay": str(self.spec.get("copay_amount", "0.00"))}
+                                ],
+                            }
+                        ],
+                    },
                 },
                 error=None,
             )
@@ -471,6 +510,32 @@ class LiveRCMPipeline:
                         "approvalLikelihood": likelihood,
                         "missingDocs": missing_docs,
                         "reviewStatus": "PENDING_ATTACHMENTS",
+                        "intake": {
+                            "orderCode": self.spec["cpt_code"],
+                            "orderDescription": self.spec["cpt_desc"],
+                            "diagnosisCode": self.spec["icd_code"],
+                            "diagnosisDescription": self.spec["icd_desc"],
+                            "orderingClinician": "Dr. Tariq Farooq (Consultant)",
+                            "facility": "Medexa Regional Medical Center (FAC-AUH-001)",
+                            "payer": self.spec["payer_code"],
+                        },
+                        "rules": [
+                            {"name": "Prior-Auth Requirement Policy", "status": "MANDATORY", "details": f"CPT {self.spec['cpt_code']} requires prior-authorization under {self.spec['payer_code']} clinical radiology policy."},
+                            {"name": "Clinical Attachment Check", "status": "FAIL_MISSING", "details": f"Missing required documents: {', '.join(missing_docs)}."},
+                        ],
+                        "ai_reasoning": {
+                            "readinessScore": readiness,
+                            "approvalLikelihood": likelihood,
+                            "clinicalNecessity": "Incomplete documentation to establish medical necessity for MRI brain.",
+                            "recommendation": "HOLD_PENDING_ATTACHMENTS",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "orderStatus": "BLOCKED",
+                            "releaseState": "PENDING_ATTACHMENTS",
+                            "missingDocuments": missing_docs,
+                            "notification": "Clinician pinged via EHR inbox for missing specialist neuro notes.",
+                        },
                     },
                     error=None,
                 )
@@ -494,6 +559,7 @@ class LiveRCMPipeline:
                     decision,
                     "Auto-approved by rules engine",
                 )
+                auth_id = f"AUTH-AUTO-{uuid.uuid4().hex[:6].upper()}"
                 return AgentStepResult(
                     agent=agent,
                     status="succeeded",
@@ -501,12 +567,38 @@ class LiveRCMPipeline:
                     narrative=narrative,
                     data={
                         "orderId": str(order.id),
-                        "authRequestId": f"AUTH-AUTO-{uuid.uuid4().hex[:6].upper()}",
+                        "authRequestId": auth_id,
                         "readinessScore": readiness,
                         "approvalLikelihood": likelihood,
                         "reviewStatus": "AUTO_APPROVED",
                         "ruleOutcome": "EXEMPT_APPROVED",
                         "missingDocs": [],
+                        "intake": {
+                            "orderCode": self.spec["cpt_code"],
+                            "orderDescription": self.spec["cpt_desc"],
+                            "diagnosisCode": self.spec["icd_code"],
+                            "diagnosisDescription": self.spec["icd_desc"],
+                            "orderingClinician": "Dr. Tariq Farooq (Consultant)",
+                            "facility": "Medexa Regional Medical Center",
+                            "payer": self.spec["payer_code"],
+                        },
+                        "rules": [
+                            {"name": "ADNIC Outpatient Exemption List", "status": "PASS_EXEMPT", "details": f"CPT {self.spec['cpt_code']} is on the pre-approved standard consultation schedule."},
+                            {"name": "Diagnosis Consistency Rule", "status": "PASS", "details": f"ICD-10 {self.spec['icd_code']} matches evaluation & management scope."},
+                        ],
+                        "ai_reasoning": {
+                            "readinessScore": readiness,
+                            "approvalLikelihood": likelihood,
+                            "clinicalNecessity": "Level 3 outpatient visit meets clinical justification guidelines without prior authorization barrier.",
+                            "recommendation": "AUTO_APPROVE",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "authorizationReference": auth_id,
+                            "validUntil": (timezone.now() + timezone.timedelta(days=30)).strftime("%Y-%m-%d"),
+                            "status": "APPROVED",
+                            "approvedAmountAed": str(self.spec["billed_amount"]),
+                        },
                     },
                     error=None,
                 )
@@ -527,6 +619,7 @@ class LiveRCMPipeline:
                     "APPROVED_OVERRIDE",
                     "Clinician override on severe Grade IV surgical indication",
                 )
+                auth_deny_id = f"AUTH-DENY-{uuid.uuid4().hex[:6].upper()}"
                 return AgentStepResult(
                     agent=agent,
                     status="succeeded",
@@ -534,12 +627,41 @@ class LiveRCMPipeline:
                     narrative=narrative,
                     data={
                         "orderId": str(order.id),
-                        "authRequestId": f"AUTH-DENY-{uuid.uuid4().hex[:6].upper()}",
+                        "authRequestId": auth_deny_id,
                         "agentRecommendation": "DENY",
                         "ruleOutcome": "AUTH-001_STEP_THERAPY_FAIL",
                         "clinicianDecision": "OVERRIDE_APPROVED",
                         "overrideReason": "Grade IV tricompartmental osteoarthritis with intractable pain",
                         "divergenceLogged": True,
+                        "intake": {
+                            "orderCode": self.spec["cpt_code"],
+                            "orderDescription": self.spec["cpt_desc"],
+                            "diagnosisCode": self.spec["icd_code"],
+                            "diagnosisDescription": self.spec["icd_desc"],
+                            "orderingClinician": "Dr. Tariq Farooq (Consultant Orthopedic Surgeon)",
+                            "facility": "Medexa Regional Medical Center (Inpatient Wing)",
+                            "payer": self.spec["payer_code"],
+                        },
+                        "rules": [
+                            {"name": "Payer Step Therapy Policy (AUTH-001)", "status": "FAIL_CRITERIA", "details": "Conservative physical therapy for 6 months not verified in claims history."},
+                            {"name": "Clinician Override Directive", "status": "OVERRIDDEN", "details": "Consultant justification overrides step therapy based on Grade IV radiological collapse."},
+                        ],
+                        "ai_reasoning": {
+                            "readinessScore": 58,
+                            "approvalLikelihood": 25,
+                            "clinicalNecessity": "Agent recommended denial due to step therapy policy. Clinician documented severe structural joint degeneration justifying surgical intervention.",
+                            "recommendation": "CLINICIAN_OVERRIDE",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "authorizationReference": auth_deny_id,
+                            "status": "OVERRIDE_APPROVED",
+                            "overrideDetails": {
+                                "clinician": "Dr. Tariq Farooq",
+                                "justification": "Kellgren-Lawrence Grade IV tricompartmental OA with acute mobility loss",
+                                "divergenceLogged": True,
+                            },
+                        },
                     },
                     error=None,
                 )
@@ -578,6 +700,32 @@ class LiveRCMPipeline:
                         "reviewStatus": "APPROVED",
                         "ruleOutcome": "RULES_PASSED",
                         "missingDocs": [],
+                        "intake": {
+                            "orderCode": self.spec["cpt_code"],
+                            "orderDescription": self.spec["cpt_desc"],
+                            "diagnosisCode": self.spec["icd_code"],
+                            "diagnosisDescription": self.spec["icd_desc"],
+                            "orderingClinician": "Dr. Tariq Farooq (Consultant Neurologist)",
+                            "facility": "Medexa Regional Medical Center",
+                            "payer": self.spec["payer_code"],
+                        },
+                        "rules": [
+                            {"name": "DAMAN Neuroimaging Pre-Auth Guideline", "status": "PASS", "details": f"Indications met for MRI Brain without contrast (CPT {self.spec['cpt_code']})."},
+                            {"name": "Prior Authorization Rule PA-RAD-04", "status": "APPROVED", "details": "Full authorization granted under standard Gold schedule."},
+                        ],
+                        "ai_reasoning": {
+                            "readinessScore": readiness,
+                            "approvalLikelihood": likelihood,
+                            "clinicalNecessity": "Red-flag symptoms justify expedited diagnostic neuroimaging under DHA clinical practice guidelines.",
+                            "recommendation": "APPROVE",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "authorizationReference": auth_ref,
+                            "approvedAmountAed": str(self.spec["billed_amount"]),
+                            "status": "APPROVED",
+                            "validUntil": (timezone.now() + timezone.timedelta(days=60)).strftime("%Y-%m-%d"),
+                        },
                     },
                     error=None,
                 )
@@ -627,6 +775,24 @@ class LiveRCMPipeline:
                         "status": "HELD",
                         "gate": "PRE_AUTH_BLOCK",
                         "reason": "Missing required clinical attachments",
+                        "intake": {
+                            "patientName": self.spec["patient_name"],
+                            "cptCode": self.spec["cpt_code"],
+                            "payer": payer.payer_code,
+                            "preauthGateState": "BLOCKED",
+                        },
+                        "rules": [
+                            {"name": "Pre-Submission Authorization Gate", "status": "BLOCKED", "details": "eClaimLink transmission prohibited without authorized prior-auth token."},
+                        ],
+                        "ai_reasoning": {
+                            "blockersCount": 1,
+                            "reason": "Gated by Pre-Auth agent missing documents",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "submissionState": "HELD_PENDING_ATTACHMENTS",
+                            "claimId": None,
+                        },
                     },
                     error=None,
                 )
@@ -732,6 +898,26 @@ class LiveRCMPipeline:
                 )
 
             self._fire_divergence(agent, str(tenant.id), "SUBMITTED", "SUBMITTED", "Claim submitted cleanly")
+            xml_snippet = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Claim.Submission xmlns="http://www.eclaimlink.ae/DHA/v1.0" ID="{claim_id}">
+  <Header>
+    <SenderID>FAC-AUH-001</SenderID>
+    <ReceiverID>{payer.payer_code}</ReceiverID>
+    <TransactionDate>{timezone.now().strftime('%Y-%m-%dT%H:%M:%S')}</TransactionDate>
+    <RecordCount>1</RecordCount>
+  </Header>
+  <Claim ID="{claim_id}">
+    <IDPayer>{payer.payer_code}</IDPayer>
+    <MemberID>{self.spec['member_id']}</MemberID>
+    <Gross>{self.spec['billed_amount']}</Gross>
+    <PatientShare>{self.spec.get('copay_amount', '0.00')}</PatientShare>
+    <Net>{self.spec['billed_amount'] - self.spec.get('copay_amount', Decimal('0.00'))}</Net>
+    <Encounter Type="1" StartDate="{timezone.now().strftime('%Y-%m-%d')}" />
+    <Diagnosis Type="Principal" Code="{self.spec['icd_code']}" />
+    <Activity ID="1" StartDate="{timezone.now().strftime('%Y-%m-%d')}" Code="{self.spec['cpt_code']}" Quantity="1" Net="{self.spec['billed_amount']}" />
+  </Claim>
+</Claim.Submission>""".strip()
+
             return AgentStepResult(
                 agent=agent,
                 status="succeeded",
@@ -745,6 +931,33 @@ class LiveRCMPipeline:
                     "railRef": rail_ref,
                     "scrubFlags": 0,
                     "status": "ACKNOWLEDGED",
+                    "intake": {
+                        "caseRef": case_ref,
+                        "patientName": self.spec["patient_name"],
+                        "cptCode": self.spec["cpt_code"],
+                        "icdCode": self.spec["icd_code"],
+                        "payer": payer.payer_code,
+                        "grossAed": str(self.spec["billed_amount"]),
+                        "netAed": str(submission.net_aed),
+                    },
+                    "rules": [
+                        {"name": "DHA BRVR-001 (Schema Validation)", "status": "PASS", "details": "194 ECL-VR rules validated without blocking errors."},
+                        {"name": "BRVR-042 Laterality & Modifier", "status": "PASS", "details": "Mandatory anatomical and procedure modifiers verified."},
+                        {"name": "BRVR-118 Prior-Auth Linkage", "status": "PASS", "details": "Valid authorization reference token attached."},
+                    ],
+                    "ai_reasoning": {
+                        "readinessScore": 100,
+                        "scrubScore": 100,
+                        "blockersCount": 0,
+                        "pkiSignature": f"SHA256-RSA-KMS-{uuid.uuid4().hex[:12].upper()}",
+                        "summary": narrative,
+                    },
+                    "output_payload": {
+                        "claimId": claim_id,
+                        "xmlPayload": xml_snippet,
+                        "clearinghouseRail": "EDCH-SOAP-TRANS",
+                        "status": "TRANSMITTED_ACKNOWLEDGED",
+                    },
                 },
                 error=None,
             )
@@ -789,7 +1002,14 @@ class LiveRCMPipeline:
                     status="succeeded",
                     decision=decision,
                     narrative=narrative,
-                    data={"status": "AWAITING_SUBMISSION", "expectedRemittance": None},
+                    data={
+                        "status": "AWAITING_SUBMISSION",
+                        "expectedRemittance": None,
+                        "intake": {"status": "PA_HOLD", "payer": payer.payer_code},
+                        "rules": [{"name": "ERA Match Queue", "status": "WAITING", "details": "Awaiting claim generation."}],
+                        "ai_reasoning": {"summary": narrative},
+                        "output_payload": {"reconciliationStatus": "PENDING_UPSTREAM"},
+                    },
                     error=None,
                 )
 
@@ -834,6 +1054,37 @@ class LiveRCMPipeline:
                         "varianceAed": "0.00",
                         "matchedLines": 1,
                         "status": "POSTED",
+                        "intake": {
+                            "remittanceReference": pay_ref,
+                            "payer": payer.payer_code,
+                            "billedAed": str(self.spec["billed_amount"]),
+                            "cptCode": self.spec["cpt_code"],
+                        },
+                        "rules": [
+                            {"name": "Line Item Matching Algorithm", "status": "100%_MATCH", "details": f"Remit line 1 matched to service line CPT {self.spec['cpt_code']}."},
+                            {"name": "Zero-Variance Auto-Post Rule", "status": "AUTO_POSTED", "details": "Claim is balanced with zero variance and posted directly to patient ledger."},
+                        ],
+                        "ai_reasoning": {
+                            "matchingConfidence": 100.0,
+                            "varianceFound": False,
+                            "actionTaken": "AUTO_POST_PAYMENT",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "ledgerPostingId": f"POST-{uuid.uuid4().hex[:6].upper()}",
+                            "postedAmountAed": str(self.spec["paid_amount"]),
+                            "postingStatus": "SETTLED_POSTED",
+                            "lines": [
+                                {
+                                    "activityId": "1",
+                                    "cpt": self.spec["cpt_code"],
+                                    "billed": str(self.spec["billed_amount"]),
+                                    "paid": str(self.spec["paid_amount"]),
+                                    "variance": "0.00",
+                                    "status": "MATCHED_PAID",
+                                }
+                            ],
+                        },
                     },
                     error=None,
                 )
@@ -867,6 +1118,28 @@ class LiveRCMPipeline:
                         "denialCode": "AUTH-001",
                         "denialReason": self.spec["denial_reason"],
                         "status": "DENIAL_WITHHELD",
+                        "intake": {
+                            "remittanceReference": pay_ref,
+                            "payer": payer.payer_code,
+                            "billedAed": str(self.spec["billed_amount"]),
+                            "reportedPaidAed": "0.00",
+                        },
+                        "rules": [
+                            {"name": "CARC/RARC Mapping Rule", "status": "DENIAL_FLAG", "details": "Code AUTH-001 mapped to Authorization / Step-Therapy criteria non-satisfaction."},
+                            {"name": "Automated Dispute Handoff", "status": "ROUTED_TO_APPEAL", "details": "Full variance routed to Denial Appeal agent for evidence assembly."},
+                        ],
+                        "ai_reasoning": {
+                            "matchingConfidence": 100.0,
+                            "varianceFound": True,
+                            "shortfallAed": str(self.spec["billed_amount"]),
+                            "recommendation": "OPEN_APPEAL_CASE",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "disputeCaseRef": f"VAR-{uuid.uuid4().hex[:6].upper()}",
+                            "withheldAmountAed": str(self.spec["billed_amount"]),
+                            "routedToAppeal": True,
+                        },
                     },
                     error=None,
                 )
@@ -902,35 +1175,28 @@ class LiveRCMPipeline:
                         "denialReason": self.spec["denial_reason"],
                         "matchedLines": 1,
                         "status": "SHORTFALL_DISPUTED",
-                    },
-                    error=None,
-                )
-                narrative = (
-                    f"ERA Remittance Advice ingested (ref {pay_ref}). Line-by-line reconciliation completed "
-                    f"against CPT {self.spec['cpt_code']}. Shortfall of AED {variance_aed} detected (Billed AED {self.spec['billed_amount']} "
-                    f"vs Paid AED {self.spec['paid_amount']} under PRCE-002: {self.spec['denial_reason']}). Disputed variance case opened."
-                )
-                self._fire_divergence(
-                    agent,
-                    str(tenant.id),
-                    "SHORTFALL_DETECTED",
-                    "SHORTFALL_DETECTED",
-                    "Pricing variance auto-detected",
-                )
-                return AgentStepResult(
-                    agent=agent,
-                    status="succeeded",
-                    decision=decision,
-                    narrative=narrative,
-                    data={
-                        "paymentRef": pay_ref,
-                        "billedAed": str(self.spec["billed_amount"]),
-                        "paidAed": str(self.spec["paid_amount"]),
-                        "varianceAed": str(variance_aed),
-                        "denialCode": "PRCE-002",
-                        "denialReason": self.spec["denial_reason"],
-                        "matchedLines": 1,
-                        "status": "SHORTFALL_DISPUTED",
+                        "intake": {
+                            "remittanceReference": pay_ref,
+                            "payer": payer.payer_code,
+                            "billedAed": str(self.spec["billed_amount"]),
+                            "paidAed": str(self.spec["paid_amount"]),
+                        },
+                        "rules": [
+                            {"name": "Payer Fee Schedule Verification", "status": "TARIFF_DISCREPANCY", "details": f"Contracted tariff for CPT {self.spec['cpt_code']} is AED {self.spec['billed_amount']}, but payer adjudicated AED {self.spec['paid_amount']}."},
+                            {"name": "Underpayment Threshold Check", "status": "DISPUTABLE", "details": f"Shortfall of AED {variance_aed} exceeds recovery cost threshold."},
+                        ],
+                        "ai_reasoning": {
+                            "matchingConfidence": 100.0,
+                            "varianceFound": True,
+                            "shortfallAed": str(variance_aed),
+                            "recommendation": "DRAFT_TARIFF_APPEAL",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "varianceCaseId": f"VAR-{uuid.uuid4().hex[:6].upper()}",
+                            "underpaidAmountAed": str(variance_aed),
+                            "action": "ROUTED_TO_TARIFF_APPEAL",
+                        },
                     },
                     error=None,
                 )
@@ -970,7 +1236,14 @@ class LiveRCMPipeline:
                     status="succeeded",
                     decision=decision,
                     narrative=narrative,
-                    data={"status": "NOT_APPLICABLE", "appealRequired": False},
+                    data={
+                        "status": "NOT_APPLICABLE",
+                        "appealRequired": False,
+                        "intake": {"status": "NO_VARIANCE"},
+                        "rules": [{"name": "Denial Triage Rule", "status": "NOT_TRIGGERED", "details": "No variance or remittance denial received."}],
+                        "ai_reasoning": {"summary": narrative},
+                        "output_payload": {"appealStatus": "NOT_REQUIRED"},
+                    },
                     error=None,
                 )
 
@@ -987,7 +1260,15 @@ class LiveRCMPipeline:
                     status="succeeded",
                     decision=decision,
                     narrative=narrative,
-                    data={"status": "CLEAN_SETTLED", "appealRequired": False, "roiImpactAed": "0.00"},
+                    data={
+                        "status": "CLEAN_SETTLED",
+                        "appealRequired": False,
+                        "roiImpactAed": "0.00",
+                        "intake": {"status": "ZERO_VARIANCE", "amount": "0.00"},
+                        "rules": [{"name": "Settlement Balance Check", "status": "100%_SETTLED", "details": "Claim balance is zero."}],
+                        "ai_reasoning": {"summary": narrative},
+                        "output_payload": {"appealStatus": "NOT_REQUIRED", "lifecycleComplete": True},
+                    },
                     error=None,
                 )
 
@@ -1041,6 +1322,33 @@ class LiveRCMPipeline:
                         "disputedAmountAed": str(self.spec["billed_amount"]),
                         "governingRule": "DHA DIR-2024-SURG",
                         "appealPackageReady": True,
+                        "intake": {
+                            "denialCode": "AUTH-001",
+                            "disputedAmountAed": str(self.spec["billed_amount"]),
+                            "cptCode": self.spec["cpt_code"],
+                            "patient": self.spec["patient_name"],
+                            "payer": payer.payer_code,
+                        },
+                        "rules": [
+                            {"name": "DHA Health Insurance Directive DIR-2024-SURG", "status": "CITED", "details": "Mandates expedited peer-to-peer review for Grade IV surgical indications."},
+                            {"name": "Clinical Evidence Sufficiency Rule", "status": "MET", "details": "Radiographic evidence and specialist physical exam attached."},
+                        ],
+                        "ai_reasoning": {
+                            "winnabilityScore": 88.5,
+                            "urgencyScore": 92.0,
+                            "priorityRank": "HIGH",
+                            "appealStrategy": "Clinical peer-to-peer appeal with radiographic documentation of end-stage joint disease",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "appealLetterMarkdown": narrative,
+                            "evidenceItems": [
+                                {"type": "CLINICAL", "citation": "Weight-bearing bilateral knee radiographs showing severe Grade IV osteophytes & bone-on-bone contact."},
+                                {"type": "REGULATORY", "citation": "DHA Health Insurance Directive DIR-2024-SURG §4.2 Surgical Necessity Exemption."},
+                                {"type": "COVERAGE", "citation": f"Active Gold Network Comprehensive Inpatient Policy #{self.spec['policy_number']}."},
+                            ],
+                            "status": "APPEAL_PACKAGE_READY",
+                        },
                     },
                     error=None,
                 )
@@ -1094,6 +1402,32 @@ class LiveRCMPipeline:
                         "disputedAmountAed": str(variance_aed),
                         "governingRule": "REG-DHA-311",
                         "appealPackageReady": True,
+                        "intake": {
+                            "denialCode": "PRCE-002",
+                            "shortfallAed": str(variance_aed),
+                            "cptCode": self.spec["cpt_code"],
+                            "patient": self.spec["patient_name"],
+                            "payer": payer.payer_code,
+                        },
+                        "rules": [
+                            {"name": "DHA Standard Fee Schedule Circular REG-DHA-311", "status": "CITED", "details": f"Standard MRI Brain tariff is AED {self.spec['billed_amount']} per contracted Annex B rate."},
+                            {"name": "Unilateral Discount Rejection Rule", "status": "NON_COMPLIANT", "details": "Payer applied unauthorized 22% tariff discount without bilateral addendum."},
+                        ],
+                        "ai_reasoning": {
+                            "winnabilityScore": 94.0,
+                            "urgencyScore": 85.0,
+                            "priorityRank": "HIGH",
+                            "appealStrategy": "Contractual fee schedule audit recovery citing DHA regulatory circulars",
+                            "summary": narrative,
+                        },
+                        "output_payload": {
+                            "appealLetterMarkdown": narrative,
+                            "evidenceItems": [
+                                {"type": "REGULATORY", "citation": "DHA Health Insurance Circular REG-DHA-311 (Mandatory Tariff Schedules)."},
+                                {"type": "CONTRACTUAL", "citation": f"{payer.payer_code} 2026 Provider Network Agreement Annex B (Radiology Rate Table)."},
+                            ],
+                            "status": "APPEAL_PACKAGE_READY",
+                        },
                     },
                     error=None,
                 )
