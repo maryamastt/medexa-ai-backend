@@ -198,8 +198,10 @@ from apps.claims.models import (
 )
 from apps.denials.models import (
     Appeal,
+    AppealAssignment,
     ComplaintCase,
     DenialCase,
+    EvidenceItem,
     HicalReport,
     HicalSubmission,
     RecoveryCase,
@@ -630,6 +632,161 @@ class Command(BaseCommand):
                 sec.save()
 
             return visit, encounter, note
+
+        def _category_for_code(code: str) -> str:
+            u = (code or "").upper()
+            if u.startswith("AUTH"):
+                return DenialCategory.AUTHORIZATION
+            if u.startswith("MNEC"):
+                return DenialCategory.MEDICAL_NECESSITY
+            if u.startswith("PRCE") or u.startswith("BENX"):
+                return DenialCategory.BENEFIT_LIMIT
+            return DenialCategory.CODING
+
+        def make_appeal_package(
+            *,
+            case_obj,
+            claim_id_str,
+            payer_obj,
+            denial_code_str,
+            amount_val,
+            appeal_status,
+            scenario_name,
+        ):
+            root_cause_val = (
+                DenialFamily.AUTH if "AUTH" in denial_code_str
+                else DenialFamily.CODE if ("CODE" in denial_code_str or denial_code_str == "CO-151")
+                else DenialFamily.MNEC if "MNEC" in denial_code_str
+                else DenialFamily.PRCE
+            )
+            is_won = appeal_status == AppealStatus.WON
+            is_lost = appeal_status == AppealStatus.LOST
+
+            urgency = Decimal("88.00") if not is_won and not is_lost else Decimal("10.00")
+            winnability = Decimal("92.50") if is_won else Decimal("35.00") if is_lost else Decimal("78.00")
+            priority = Decimal("89.40") if is_won else Decimal("42.00") if is_lost else Decimal("84.20")
+            recovered = amount_val if is_won else Decimal("0.00")
+            appeal_cost = Decimal("100.00")
+            roi = Decimal(str(round(((recovered - appeal_cost) / appeal_cost) * 100, 2))) if is_won else Decimal("-100.00") if is_lost else Decimal("0.00")
+            resolution_days = 11 if (is_won or is_lost) else None
+            outcome_date = now - timedelta(hours=1) if (is_won or is_lost) else None
+
+            denial_case_rec, _ = DenialCase.objects.update_or_create(
+                tenant=tenant,
+                case=case_obj,
+                claim_id=claim_id_str,
+                defaults={
+                    "payer": payer_obj,
+                    "denial_code_id": denial_code_str,
+                    "root_cause": root_cause_val,
+                    "amount_aed": amount_val,
+                    "value_at_stake": amount_val,
+                    "winnability": winnability,
+                    "urgency_score": urgency,
+                    "winnability_score": winnability,
+                    "priority_rank": priority,
+                    "impact_roi": roi,
+                    "time_to_resolution": resolution_days,
+                    "outcome_status": "WON" if is_won else "LOST" if is_lost else "PENDING",
+                    "outcome_amount": recovered,
+                    "decided_at": outcome_date,
+                    "submitted_at": now - timedelta(days=14),
+                    "deadline_at": now + timedelta(days=16),
+                    "status": appeal_status,
+                },
+            )
+
+            appeal_letter = f"""
+To Whom It May Concern at {payer_obj.name},
+
+RE: FORMAL REVENUE RECOVERY APPEAL FOR CLAIM {claim_id_str} ({case_obj.case_ref})
+Service: {scenario_name}
+Disputed Reason: Denial / Underpayment Code {denial_code_str}
+Disputed Amount: AED {amount_val}
+
+We are writing on behalf of Medexa Regional Medical Center to appeal the adjudication outcome on the above-referenced claim.
+Upon comprehensive re-scrub and clinical review of the patient's medical records:
+1. All rendered services satisfy DHA Healthcare Guidelines and applicable clinical criteria.
+2. Treatment plan and clinical indications were fully validated by the attending consultant physician.
+3. Relevant authorization numbers and policy fee schedule tariffs are attached as supporting evidence.
+
+We respectfully request full reprocessing and payment release in the amount of AED {amount_val}.
+
+Sincerely,
+Medexa AI Denial Management & Recovery Team
+""".strip()
+
+            appeal_rec, _ = Appeal.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                defaults={
+                    "status": appeal_status,
+                    "drafted_by": AppealAuthor.AGENT,
+                    "appeal_draft": appeal_letter,
+                    "recovered_aed": recovered,
+                    "urgency_score": urgency,
+                    "winnability_score": winnability,
+                    "priority_score": priority,
+                    "impact_roi": roi,
+                    "time_to_resolution": resolution_days,
+                    "outcome_at": outcome_date,
+                    "submitted_at": now - timedelta(days=14),
+                    "evidence": [{"type": "CLINICAL"}, {"type": "REGULATORY"}, {"type": "COVERAGE"}],
+                },
+            )
+
+            # 3 Rich Evidence Items (Clinical, Regulatory, Coverage)
+            EvidenceItem.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                evidence_type="CLINICAL",
+                source_type="ENCOUNTER",
+                defaults={
+                    "citation": f"Consultation note & clinical exam report for {case_obj.case_ref} (Attending: Dr. Tariq Farooq)",
+                    "relevance_score": Decimal("94.00"),
+                    "extracted_at": now - timedelta(hours=3),
+                },
+            )
+            EvidenceItem.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                evidence_type="REGULATORY",
+                source_type="RULE",
+                defaults={
+                    "citation": f"DHA Health Insurance Directive & Fee Schedule Rule for {denial_code_str}",
+                    "relevance_score": Decimal("88.50"),
+                    "extracted_at": now - timedelta(hours=3),
+                },
+            )
+            EvidenceItem.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                evidence_type="COVERAGE",
+                source_type="POLICY",
+                defaults={
+                    "citation": f"Active Gold Network Coverage Certificate #{case_obj.coverage.get_policy_number() if case_obj.coverage else 'POL-ACTIVE'}",
+                    "relevance_score": Decimal("91.00"),
+                    "extracted_at": now - timedelta(hours=3),
+                },
+            )
+
+            # Skill-Based Queue Assignment (WP-96)
+            assign_reason = (
+                "Routed to Pre-Auth Specialist" if "AUTH" in denial_code_str
+                else "Routed to Senior Coding Reviewer" if ("CODE" in denial_code_str or denial_code_str == "CO-151")
+                else "Routed to Medical Necessity Clinical Lead" if "MNEC" in denial_code_str
+                else "Routed to Payer Tariff Recovery Desk"
+            )
+            AppealAssignment.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                assigned_reviewer_id=reviewer_user.id,
+                defaults={
+                    "assignment_reason": assign_reason,
+                    "status": "APPROVED" if is_won else "REJECTED" if is_lost else "ASSIGNED",
+                },
+            )
+            return denial_case_rec, appeal_rec
 
         self.stdout.write(self.style.MIGRATE_HEADING("\n[4/8] Building all 26 RCM Lifecycle Test Scenarios..."))
 
@@ -1080,28 +1237,15 @@ class Command(BaseCommand):
                                     "routed_to_appeal": True,
                                 },
                             )
-                            denial_case, _ = DenialCase.objects.get_or_create(
-                                tenant=tenant,
-                                case=case,
-                                claim_id=case_ref,
-                                defaults={
-                                    "payer": payer_obj,
-                                    "denial_code_id": denial_code_str,
-                                    "root_cause": DenialFamily.CODE if denial_code_str == "CO-151" else DenialFamily.MNEC,
-                                    "amount_aed": Decimal(billed_str) - Decimal(paid_str),
-                                    "status": AppealStatus.WON if recon_mode == "underpaid" else AppealStatus.LOST if recon_mode == "underpaid_lost" else AppealStatus.SUBMITTED,
-                                },
-                            )
-                            Appeal.objects.get_or_create(
-                                tenant=tenant,
-                                denial_case=denial_case,
-                                defaults={
-                                    "status": AppealStatus.WON if recon_mode == "underpaid" else AppealStatus.LOST if recon_mode == "underpaid_lost" else AppealStatus.SUBMITTED,
-                                    "drafted_by": AppealAuthor.AGENT,
-                                    "appeal_draft": f"Appeal against underpayment on {case_ref}. Full clinical documentation attached.",
-                                    "recovered_aed": Decimal(billed_str) - Decimal(paid_str) if recon_mode == "underpaid" else Decimal("0.00"),
-                                    "outcome_at": now - timedelta(hours=1) if recon_mode in ("underpaid", "underpaid_lost") else None,
-                                },
+                            app_status = AppealStatus.WON if recon_mode == "underpaid" else AppealStatus.LOST if recon_mode == "underpaid_lost" else AppealStatus.SUBMITTED
+                            make_appeal_package(
+                                case_obj=case,
+                                claim_id_str=case_ref,
+                                payer_obj=payer_obj,
+                                denial_code_str=denial_code_str,
+                                amount_val=Decimal(billed_str) - Decimal(paid_str),
+                                appeal_status=app_status,
+                                scenario_name=scenario_desc,
                             )
 
                     if recon_mode == "short_paid":
@@ -1213,22 +1357,20 @@ class Command(BaseCommand):
                         "submitted_to": "DHIC",
                     },
                 )
-                den_case_obj, _ = DenialCase.objects.get_or_create(
-                    tenant=tenant,
-                    case=case,
-                    claim_id=case_ref,
-                    defaults={
-                        "payer": payer_obj,
-                        "denial_code": DenialCode.objects.get(code="PRCE-002"),
-                        "root_cause": DenialFamily.PRCE,
-                        "amount_aed": Decimal("12400.00"),
-                        "value_at_stake": Decimal("12400.00"),
-                        "status": AppealStatus.SUBMITTED,
-                        "fwa_flag": True,
-                        "hical_reference": f"DHIC-SUB-{prefix}-2026-001",
-                        "hical_filed_at": now - timedelta(days=2),
-                    },
+                den_case_obj, _ = make_appeal_package(
+                    case_obj=case,
+                    claim_id_str=case_ref,
+                    payer_obj=payer_obj,
+                    denial_code_str="PRCE-002",
+                    amount_val=Decimal("12400.00"),
+                    appeal_status=AppealStatus.SUBMITTED,
+                    scenario_name=scenario_desc,
                 )
+                den_case_obj.fwa_flag = True
+                den_case_obj.hical_reference = f"DHIC-SUB-{prefix}-2026-001"
+                den_case_obj.hical_filed_at = now - timedelta(days=2)
+                den_case_obj.save()
+
                 HicalSubmission.objects.get_or_create(
                     tenant=tenant,
                     denial_case=den_case_obj,
@@ -1242,6 +1384,30 @@ class Command(BaseCommand):
                         "status": "FILED",
                         "dhic_response": "Under investigation by DHIC Regulatory Division",
                     },
+                )
+
+            # Pre-Auth Denied Appeal
+            if pa_mode == "denied":
+                make_appeal_package(
+                    case_obj=case,
+                    claim_id_str=case_ref,
+                    payer_obj=payer_obj,
+                    denial_code_str="AUTH-001",
+                    amount_val=Decimal(billed_str),
+                    appeal_status=AppealStatus.SUBMITTED,
+                    scenario_name=scenario_desc,
+                )
+
+            # Multiline Mixed Appeal
+            if case_suffix == "MULTILINE-MIXED-21":
+                make_appeal_package(
+                    case_obj=case,
+                    claim_id_str=case_ref,
+                    payer_obj=payer_obj,
+                    denial_code_str="AUTH-001",
+                    amount_val=Decimal("300.00"),
+                    appeal_status=AppealStatus.SUBMITTED,
+                    scenario_name=scenario_desc,
                 )
 
             # Complaint
@@ -1378,12 +1544,15 @@ class Command(BaseCommand):
             AgentDecision.objects.filter(tenant=tenant).delete()
 
             ComplaintCase.objects.filter(tenant=tenant).delete()
+            HicalSubmission.objects.filter(tenant=tenant).delete()
             HicalReport.objects.filter(tenant=tenant).delete()
             RecoveryCase.objects.filter(tenant=tenant).delete()
+            EvidenceItem.objects.filter(tenant=tenant).delete()
+            AppealAssignment.objects.filter(tenant=tenant).delete()
             Appeal.objects.filter(tenant=tenant).delete()
             DenialCase.objects.filter(tenant=tenant).delete()
 
-            ReconException.objects.filter(reconciliation__tenant=tenant).delete()
+            ReconException.objects.filter(tenant=tenant).delete()
             Variance.objects.filter(tenant=tenant).delete()
             Reconciliation.objects.filter(tenant=tenant).delete()
             RemitLine.objects.filter(tenant=tenant).delete()
