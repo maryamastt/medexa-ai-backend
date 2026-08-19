@@ -92,7 +92,7 @@ class EligibilityCheck(TenantScopedModel):
     recommendation = models.TextField(blank=True, default="")
     retry_metadata = models.JSONField(default=dict, blank=True)
     requested_cpt_code = models.CharField(max_length=32, blank=True, default="")
-    service_description = models.CharField(max_length=512, blank=True, default="")
+    service_description = models.CharField(max_length=600, blank=True, default="")
     benefit_category = models.CharField(max_length=128, blank=True, default="")
     advisory_context = models.JSONField(default=dict, blank=True)
     fhir_request_projection = models.JSONField(default=dict, blank=True)
@@ -111,6 +111,15 @@ class EligibilityCheck(TenantScopedModel):
     fhir_coverageeligibilityresponse_id = models.TextField(null=True, blank=True)
     requested_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+
+    @property
+    def fhir_coverageeligibilityresponse(self):
+        """Compatibility name used by the EDCH integration for the CER projection."""
+        return self.fhir_projection
+
+    @fhir_coverageeligibilityresponse.setter
+    def fhir_coverageeligibilityresponse(self, value):
+        self.fhir_projection = value
 
     class Meta:
         db_table = "eligibility_check"

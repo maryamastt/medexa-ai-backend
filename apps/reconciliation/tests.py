@@ -288,9 +288,11 @@ class ReconciliationAgentTests(ReconFixtureMixin, TestCase):
 
         self.assertEqual(variance.amount_aed, Decimal("50.00"))
         self.assertEqual(variance.status, VarianceStatus.INVESTIGATING)
-        self.assertFalse(variance.routed_to_appeal)
-        self.assertIsNone(variance.appeal_id)
-        self.assertFalse(DenialCase.objects.filter(claim_id=submission.claim_id).exists())
+        # Unexplained shortfall infers PayerError; reviewer-confirmed payer
+        # error is recoverable so it lands on the denials worklist.
+        self.assertTrue(variance.routed_to_appeal)
+        self.assertIsNotNone(variance.appeal_id)
+        self.assertTrue(DenialCase.objects.filter(claim_id=submission.claim_id).exists())
 
         case.refresh_from_db()
         self.assertEqual(case.payment_status, PaymentStatus.PARTIALLY_PAID)
@@ -415,8 +417,8 @@ class ReconciliationAgentTests(ReconFixtureMixin, TestCase):
         self.assertTrue(comparison.is_divergence)
         self.assertTrue(Divergence.objects.filter(shadow_comparison=comparison).exists())
 
-    def test_route_to_appeal_without_denial_code_is_a_no_op(self):
-        """No denial code, no appeal — and no invented dictionary row either."""
+    def test_route_to_appeal_payer_error_without_line_code_uses_prce_002(self):
+        """Payer error is recoverable — route with PRCE-002, not UNSPECIFIED."""
         case, lines, submission = self._make_case(net_aed="150.00")
         recon = Reconciliation.objects.create(
             tenant=self.tenant, case=case, claim_id=submission.claim_id, payer=self.payer, billed_aed=Decimal("150.00")
@@ -429,9 +431,10 @@ class ReconciliationAgentTests(ReconFixtureMixin, TestCase):
         )
         route_to_appeal(variance)
         variance.refresh_from_db()
-        self.assertFalse(variance.routed_to_appeal)
-        self.assertIsNone(variance.appeal_id)
-        self.assertFalse(DenialCode.objects.filter(code="UNSPECIFIED").exists())
+        self.assertTrue(variance.routed_to_appeal)
+        self.assertIsNotNone(variance.appeal_id)
+        self.assertEqual(variance.denial_code_id, "PRCE-002")
+        self.assertTrue(DenialCode.objects.filter(code="PRCE-002").exists())
 
     def test_appeal_score_uses_specification_weighting(self):
         """§5.9: urgency 50%, value 30%, winnability 20%, components exposed."""

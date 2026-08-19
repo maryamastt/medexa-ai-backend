@@ -17,5 +17,21 @@ class TenantContextMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        reset_tenant_context()
+        from apps.accounts.models import Tenant
+        from apps.common.tenancy import reset_tenant_context, set_tenant_context
+
+        # Set RLS context to the demo tenant so unauthenticated requests (like demo frontends)
+        # can read seeded cases and remittances instead of being filtered to 0 rows by RLS.
+        # If the request carries a valid Bearer JWT, CognitoJWTAuthentication will overwrite this
+        # with the token's specific user tenant later in the request lifecycle.
+        demo_tenant = (
+            Tenant.objects.filter(slug="recon-demo").first()
+            or Tenant.objects.filter(slug="medexa-demo").first()
+            or Tenant.objects.first()
+        )
+        if demo_tenant:
+            set_tenant_context(demo_tenant.id)
+        else:
+            reset_tenant_context()
+
         return self.get_response(request)

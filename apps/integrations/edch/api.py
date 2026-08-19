@@ -157,7 +157,7 @@ class EligibilityCoverageResponseView(SpecApiView, APIView):
         check = qs.first()
         if check is None:
             raise ApiError(ErrorCode.NOT_FOUND, f"No eligibility check {check_id}.")
-        fhir = check.fhir_coverageeligibilityresponse
+        fhir = check.fhir_projection
         if not isinstance(fhir, dict) or not fhir:
             raise ApiError(
                 ErrorCode.NOT_FOUND,

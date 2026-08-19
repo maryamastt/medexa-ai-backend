@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -13,7 +14,8 @@ from apps.eligibility.visit_services import VisitEligibilityService
 
 
 @override_settings(
-    ELIGIBILITY_ENABLE_MOCK_SCENARIOS=True,
+    DEPLOYMENT_ENVIRONMENT="test",
+    ELIGIBILITY_QA_MODE=True,
     PAYER_PROVIDER="mock",
     MODEL_PROVIDER="mock",
 )
@@ -65,6 +67,38 @@ class EligibilitySemanticIntegrationTests(TestCase):
         self.assertEqual(check.outcome, EligibilityOutcome.PENDING)
         self.assertGreater(check.retry_metadata["backoffSeconds"], 0)
         self.assertEqual(check.advisory_context["abstained"], True)
+
+    def test_seeded_qa_plan_selects_scenario_without_a_client_header(self):
+        visit = self.visit("6")
+        visit.coverage.plan_name = "MEDEXA-QA-SCENARIO-NOT-ELIGIBLE"
+        visit.coverage.save(update_fields=["plan_name", "updated_at"])
+
+        check = VisitEligibilityService().execute(
+            self.tenant.id, visit.id, self.user
+        ).check
+
+        self.assertEqual(check.outcome, EligibilityOutcome.NOT_ELIGIBLE)
+
+    @override_settings(PAYER_PROVIDER="edch")
+    @patch("apps.integrations.tasks.submit_eligibility_task.delay")
+    def test_edch_provider_returns_pending_and_enqueues_the_existing_check(self, delay):
+        visit = self.visit("5")
+        with self.captureOnCommitCallbacks(execute=True):
+            check = VisitEligibilityService().execute(
+                self.tenant.id, visit.id, self.user, scenario="eligible"
+            ).check
+
+        self.assertEqual(check.outcome, EligibilityOutcome.PENDING)
+        self.assertEqual(check.source, "PAYER_REALTIME")
+        self.assertEqual(check.retry_metadata["errorCode"], "EDCH_PENDING")
+        self.assertEqual(delay.call_count, 1)
+        self.assertEqual(delay.call_args.args[2], str(check.id))
+        replay = VisitEligibilityService().execute(
+            self.tenant.id, visit.id, self.user
+        )
+        self.assertTrue(replay.idempotent_replay)
+        self.assertEqual(replay.check.id, check.id)
+        self.assertEqual(delay.call_count, 1)
 
     def test_candidate_resolution_updates_fhir_parity(self):
         visit = self.visit("3")

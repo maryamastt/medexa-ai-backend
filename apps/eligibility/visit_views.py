@@ -3,8 +3,13 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanAuthorizeEmergencyBypass, CanOperateEligibility, IsReviewerOrAdmin
-from apps.encounters.visit_views import authenticated_context
+from apps.accounts.permissions import (
+    AuthenticationContextError,
+    CanAuthorizeEmergencyBypass,
+    CanOperateEligibility,
+    IsReviewerOrAdmin,
+    authenticated_context,
+)
 from apps.encounters.visit_services import VisitDomainError
 from .models import EligibilityReview
 from .visit_serializers import (
@@ -25,7 +30,7 @@ class EligibilityBaseView(APIView):
         try:
             user = authenticated_context(request)
             return user, user.tenant_id
-        except VisitDomainError as exc:
+        except (AuthenticationContextError, VisitDomainError) as exc:
             raise VisitEligibilityError(exc.code, exc.message, exc.http_status) from exc
 
 
@@ -39,7 +44,7 @@ class VisitEligibilityView(EligibilityBaseView):
     def post(self, request, visit_id):
         try:
             user, tenant_id = self.context(request)
-            operation = VisitEligibilityService().execute(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario") or request.query_params.get("scenario"), idempotency_key=request.headers.get("Idempotency-Key"))
+            operation = VisitEligibilityService().execute(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario"), idempotency_key=request.headers.get("Idempotency-Key"))
             return Response(EligibilityOperationSerializer(operation).data, status=status.HTTP_200_OK if operation.idempotent_replay else status.HTTP_201_CREATED)
         except VisitEligibilityError as exc:
             return error_response(exc)
@@ -93,7 +98,7 @@ class VisitEligibilityReconcileView(EligibilityBaseView):
     def post(self, request, visit_id):
         try:
             user, tenant_id = self.context(request)
-            operation = VisitEligibilityService().reconcile(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario") or request.query_params.get("scenario"))
+            operation = VisitEligibilityService().reconcile(tenant_id, visit_id, user, scenario=request.headers.get("X-Eligibility-Scenario"))
             return Response(EligibilityOperationSerializer(operation).data)
         except VisitEligibilityError as exc:
             return error_response(exc)
@@ -106,7 +111,7 @@ class EligibilityReviewerInboxView(APIView):
             user = authenticated_context(request)
             reviews = EligibilityReview.objects.filter(tenant_id=user.tenant_id, status="OPEN").order_by("-priority", "created_at")
             return Response(EligibilityReviewSerializer(reviews, many=True).data)
-        except VisitDomainError as exc:
+        except (AuthenticationContextError, VisitDomainError) as exc:
             return Response({"error": {"code": exc.code, "message": exc.message}}, status=exc.http_status)
 
 
@@ -124,5 +129,5 @@ class EligibilityReviewResolveView(APIView):
             review.reviewer, review.resolved_at = user, timezone.now()
             review.save(update_fields=["status", "decision", "explanation", "reviewer", "resolved_at", "updated_at"])
             return Response(EligibilityReviewSerializer(review).data)
-        except VisitDomainError as exc:
+        except (AuthenticationContextError, VisitDomainError) as exc:
             return Response({"error": {"code": exc.code, "message": exc.message}}, status=exc.http_status)

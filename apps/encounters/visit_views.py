@@ -2,22 +2,15 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import CanAccessVisits
+from apps.accounts.permissions import (
+    AuthenticationContextError,
+    CanAccessVisits,
+    authenticated_context,
+)
 from apps.eligibility.visit_serializers import EligibilityOperationSerializer
 from apps.eligibility.visit_services import VisitEligibilityError, VisitEligibilityService
 from .visit_serializers import VisitCreateSerializer, VisitSerializer
 from .visit_services import VisitDomainError, VisitService
-
-
-def authenticated_context(request):
-    user = getattr(request, "user", None)
-    if not user or not getattr(user, "is_authenticated", False):
-        raise VisitDomainError("AUTHENTICATION_REQUIRED", "Authentication is required.", 401)
-    if not getattr(user, "tenant_id", None):
-        raise VisitDomainError("TENANT_CONTEXT_REQUIRED", "The authenticated user has no tenant context.", 403)
-    return user
-
-
 class VisitCollectionView(APIView):
     permission_classes = [CanAccessVisits]
 
@@ -25,7 +18,7 @@ class VisitCollectionView(APIView):
         try:
             user = authenticated_context(request)
             return Response(VisitSerializer(VisitService().list(user.tenant_id), many=True).data)
-        except VisitDomainError as exc:
+        except (AuthenticationContextError, VisitDomainError) as exc:
             return Response({"error": {"code": exc.code, "message": exc.message}}, status=exc.http_status)
 
     def post(self, request):
@@ -51,7 +44,7 @@ class VisitCollectionView(APIView):
             else:
                 data["eligibilityOperation"] = None
             return Response(data, status=status.HTTP_200_OK if result.reused else status.HTTP_201_CREATED)
-        except (VisitDomainError, VisitEligibilityError) as exc:
+        except (AuthenticationContextError, VisitDomainError, VisitEligibilityError) as exc:
             return Response({"error": {"code": exc.code, "message": exc.message}}, status=exc.http_status)
 
 
@@ -64,5 +57,5 @@ class VisitDetailView(APIView):
             if visit is None:
                 raise VisitDomainError("VISIT_NOT_FOUND", "The Visit was not found.", 404)
             return Response(VisitSerializer(visit).data)
-        except VisitDomainError as exc:
+        except (AuthenticationContextError, VisitDomainError) as exc:
             return Response({"error": {"code": exc.code, "message": exc.message}}, status=exc.http_status)
