@@ -76,6 +76,47 @@ class RemittanceWorklistView(APIView):
         page = attach_worklist_context(list(qs[:200]))
         return Response(RemittanceWorklistSerializer(page, many=True).data)
 
+# interface AuthenticatedRequest extends Request {
+#   user?: {
+#     tenantId?: string;
+#     organizationId?: string;
+#   };
+# }
+
+# export async function getRemittanceWorklist(
+#   req: AuthenticatedRequest, 
+#   res: Response
+# ): Promise<Response> {
+#   try {
+#     const tenantId = req.user?.tenantId ?? req.user?.organizationId;
+
+#     const remittances = await prisma.remittance.findMany({
+#       where: {
+#         ...(tenantId ? { tenantId } : {})
+#       },
+#       include: {
+#         claimSubmission: {
+#           include: {
+#             case: true,
+#             payer: true,
+#           }
+#         },
+#         lines: true,
+#       },
+#       orderBy: {
+#         receivedAt: 'desc',
+#       },
+#       take: 200, // list(qs[:200])
+#     });
+#     const enrichedPage = await attachWorklistContext(remittances);
+#     // Zod serialization/validation (replaces DRF Serializer(many=True).data)
+#     const serializedData: RemittanceWorklistDTO[] = RemittanceWorklistOutputSchema.array().parse(enrichedPage);
+#     return res.status(200).json(serializedData);
+#   } catch (error) {
+#     return res.status(500).json({ message: 'Internal Server Error' });
+#   }
+# }
+
 
 class ReconciliationDetailView(APIView):
     @extend_schema(tags=["reconciliation"], responses={200: RemittanceSerializer})

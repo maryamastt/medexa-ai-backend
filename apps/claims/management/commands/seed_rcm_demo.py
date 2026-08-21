@@ -1224,20 +1224,45 @@ Medexa AI Denial Management & Recovery Team
                     if "underpaid" in recon_mode:
                         recon_obj = Reconciliation.objects.filter(remittance=remittance).first()
                         if recon_obj:
-                            var_obj, _ = Variance.objects.get_or_create(
-                                tenant=tenant,
-                                reconciliation=recon_obj,
-                                defaults={
-                                    "amount_aed": Decimal(billed_str) - Decimal(paid_str),
-                                    "denial_code_id": denial_code_str,
-                                    "reason_code": VarianceReasonCode.GENUINE_UNDERPAYMENT,
-                                    "reason": "Payer underpayment with CARC code - appealing based on authorized treatment plan",
-                                    "status": VarianceStatus.RECOVERED if recon_mode == "underpaid" else VarianceStatus.WRITTEN_OFF if recon_mode == "underpaid_lost" else VarianceStatus.INVESTIGATING,
-                                    "owner": reviewer_user,
-                                    "routed_to_appeal": True,
-                                },
+                            var_status = (
+                                VarianceStatus.RECOVERED
+                                if recon_mode == "underpaid"
+                                else (
+                                    VarianceStatus.WRITTEN_OFF
+                                    if recon_mode == "underpaid_lost"
+                                    else VarianceStatus.INVESTIGATING
+                                )
                             )
-                            app_status = AppealStatus.WON if recon_mode == "underpaid" else AppealStatus.LOST if recon_mode == "underpaid_lost" else AppealStatus.SUBMITTED
+                            var_obj = Variance.objects.filter(tenant=tenant, reconciliation=recon_obj).first()
+                            if not var_obj:
+                                var_obj = Variance.objects.create(
+                                    tenant=tenant,
+                                    reconciliation=recon_obj,
+                                    amount_aed=Decimal(billed_str) - Decimal(paid_str),
+                                    denial_code_id=denial_code_str,
+                                    reason_code=VarianceReasonCode.GENUINE_UNDERPAYMENT,
+                                    reason="Payer underpayment with CARC code - appealing based on authorized treatment plan",
+                                    status=var_status,
+                                    owner=reviewer_user,
+                                    routed_to_appeal=True,
+                                )
+                            else:
+                                var_obj.status = var_status
+                                var_obj.amount_aed = Decimal(billed_str) - Decimal(paid_str)
+                                var_obj.denial_code_id = denial_code_str
+                                var_obj.reason_code = VarianceReasonCode.GENUINE_UNDERPAYMENT
+                                var_obj.routed_to_appeal = True
+                                var_obj.save()
+
+                            app_status = (
+                                AppealStatus.WON
+                                if recon_mode == "underpaid"
+                                else (
+                                    AppealStatus.LOST
+                                    if recon_mode == "underpaid_lost"
+                                    else AppealStatus.SUBMITTED
+                                )
+                            )
                             make_appeal_package(
                                 case_obj=case,
                                 claim_id_str=case_ref,
@@ -1251,34 +1276,45 @@ Medexa AI Denial Management & Recovery Team
                     if recon_mode == "short_paid":
                         recon_obj = Reconciliation.objects.filter(remittance=remittance).first()
                         if recon_obj:
-                            Variance.objects.get_or_create(
-                                tenant=tenant,
-                                reconciliation=recon_obj,
-                                defaults={
-                                    "amount_aed": Decimal(billed_str) - Decimal(paid_str),
-                                    "reason_code": VarianceReasonCode.PAYER_ERROR,
-                                    "reason": "Short-paid remittance without CARC code. Payer tariff discrepancy suspected.",
-                                    "status": VarianceStatus.INVESTIGATING,
-                                    "owner": reviewer_user,
-                                },
-                            )
+                            var_obj = Variance.objects.filter(tenant=tenant, reconciliation=recon_obj).first()
+                            if not var_obj:
+                                Variance.objects.create(
+                                    tenant=tenant,
+                                    reconciliation=recon_obj,
+                                    amount_aed=Decimal(billed_str) - Decimal(paid_str),
+                                    reason_code=VarianceReasonCode.PAYER_ERROR,
+                                    reason="Short-paid remittance without CARC code. Payer tariff discrepancy suspected.",
+                                    status=VarianceStatus.INVESTIGATING,
+                                    owner=reviewer_user,
+                                )
+                            else:
+                                var_obj.amount_aed = Decimal(billed_str) - Decimal(paid_str)
+                                var_obj.reason_code = VarianceReasonCode.PAYER_ERROR
+                                var_obj.status = VarianceStatus.INVESTIGATING
+                                var_obj.save()
 
                     if recon_mode == "write_off":
                         recon_obj = Reconciliation.objects.filter(remittance=remittance).first()
                         if recon_obj:
-                            Variance.objects.get_or_create(
-                                tenant=tenant,
-                                reconciliation=recon_obj,
-                                defaults={
-                                    "amount_aed": Decimal(billed_str) - Decimal(paid_str),
-                                    "denial_code_id": "CO-45",
-                                    "reason_code": VarianceReasonCode.CONTRACTUAL_WRITE_OFF,
-                                    "reason": "Contractual fee schedule adjustment (CO-45) accepted.",
-                                    "status": VarianceStatus.WRITTEN_OFF,
-                                    "owner": reviewer_user,
-                                    "routed_to_appeal": False,
-                                },
-                            )
+                            var_obj = Variance.objects.filter(tenant=tenant, reconciliation=recon_obj).first()
+                            if not var_obj:
+                                Variance.objects.create(
+                                    tenant=tenant,
+                                    reconciliation=recon_obj,
+                                    amount_aed=Decimal(billed_str) - Decimal(paid_str),
+                                    denial_code_id="CO-45",
+                                    reason_code=VarianceReasonCode.CONTRACTUAL_WRITE_OFF,
+                                    reason="Contractual fee schedule adjustment (CO-45) accepted.",
+                                    status=VarianceStatus.WRITTEN_OFF,
+                                    owner=reviewer_user,
+                                    routed_to_appeal=False,
+                                )
+                            else:
+                                var_obj.amount_aed = Decimal(billed_str) - Decimal(paid_str)
+                                var_obj.denial_code_id = "CO-45"
+                                var_obj.reason_code = VarianceReasonCode.CONTRACTUAL_WRITE_OFF
+                                var_obj.status = VarianceStatus.WRITTEN_OFF
+                                var_obj.save()
 
             # Inpatient Stays
             if "INPATIENT" in case_suffix:
