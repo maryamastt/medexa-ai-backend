@@ -29,3 +29,6 @@ npm-debug.log*
 # Test / cache
 .nyc_output/
 .cache/
+
+# Images
+*.png
