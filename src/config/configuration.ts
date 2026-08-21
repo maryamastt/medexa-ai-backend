@@ -1,0 +1,40 @@
+export default () => ({
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  port: parseInt(process.env.PORT ?? '3000', 10),
+  apiPrefix: process.env.API_PREFIX ?? 'api/v1',
+  corsAllowedOrigins: process.env.CORS_ALLOWED_ORIGINS ?? 'http://localhost:3001',
+  aws: {
+    region: process.env.AWS_REGION ?? 'me-central-1',
+  },
+  bedrock: {
+    /** Claude Sonnet — reasoning / drafting. Never send clear PHI. */
+    sonnetModelId: process.env.BEDROCK_SONNET_MODEL_ID,
+    /** Claude Haiku — classification. Never send clear PHI. */
+    haikuModelId: process.env.BEDROCK_HAIKU_MODEL_ID,
+    guardrailId: process.env.BEDROCK_GUARDRAIL_ID,
+    guardrailVersion: process.env.BEDROCK_GUARDRAIL_VERSION,
+  },
+  database: {
+    url: process.env.DATABASE_URL,
+  },
+  redis: {
+    url: process.env.REDIS_URL ?? 'redis://localhost:6379',
+  },
+  cognito: {
+    userPoolId: process.env.COGNITO_USER_POOL_ID,
+    clientId: process.env.COGNITO_CLIENT_ID,
+    issuer: process.env.COGNITO_ISSUER,
+  },
+  stepFunctions: {
+    stateMachineArn: process.env.STEP_FUNCTIONS_STATE_MACHINE_ARN,
+  },
+  sqs: {
+    agentTasksUrl: process.env.SQS_AGENT_TASKS_URL,
+  },
+  s3: {
+    documentsBucket: process.env.S3_DOCUMENTS_BUCKET,
+  },
+  tenancy: {
+    tenantHeader: process.env.DEFAULT_TENANT_HEADER ?? 'x-tenant-id',
+  },
+});

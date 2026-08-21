@@ -1,0 +1,44 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
+import { TransformResolution } from '../compat';
+import { VarianceStatus } from '../enums';
+
+export enum VarianceResolutionOutcome {
+  RECOVERED = 'RECOVERED',
+  WRITTEN_OFF = 'WRITTEN_OFF',
+}
+
+export class ResolveVarianceDto {
+  @ApiProperty({
+    description: 'Variance resolution outcome (RECOVERED / WRITTEN_OFF, or Django recovered / written_off)',
+    enum: VarianceResolutionOutcome,
+    example: VarianceResolutionOutcome.RECOVERED,
+  })
+  @TransformResolution()
+  @IsEnum(VarianceStatus)
+  resolution!: VarianceStatus;
+
+  @ApiPropertyOptional({ description: 'Actual amount recovered in AED', example: 210.0 })
+  @IsNumber()
+  @IsOptional()
+  resolvedAed?: number;
+
+  @ApiPropertyOptional({ description: 'Resolution explanation / audit notes', example: 'Payer reprocessed and paid in full' })
+  @IsString()
+  @IsOptional()
+  notes?: string;
+}
+
+export class ResolveVarianceResponseDto {
+  @ApiProperty({ example: '3fa85f64-5717-4562-b3fc-2c963f66afa6' })
+  varianceId!: string;
+
+  @ApiProperty({ example: 'RECOVERED' })
+  status!: string;
+
+  @ApiPropertyOptional({ example: 210.0 })
+  resolvedAed?: number | null;
+
+  @ApiProperty({ example: '2026-08-21T12:00:00.000Z' })
+  resolvedAt!: string;
+}
