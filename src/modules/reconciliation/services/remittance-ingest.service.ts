@@ -34,37 +34,57 @@ export class RemittanceIngestService {
     if (!options.tenantId) {
       throw new BadRequestException('tenantId is required for remittance ingestion.');
     }
-    if (!dto.paymentReference) {
+    const paymentReference =
+      dto.paymentReference ?? dto.payment_reference ?? dto.remittance_number;
+    const claimRef = dto.claimRef ?? dto.claim_ref ?? dto.claim_id;
+    const transactionReference =
+      dto.transactionReference ?? dto.transaction_reference;
+    const allowReplay = dto.allowReplay ?? dto.allow_replay ?? options.allowReplay;
+    const dateSettlement =
+      dto.dateSettlement ?? dto.date_settlement ?? dto.paid_at;
+    const idPayer = dto.idPayer ?? dto.id_payer;
+
+    if (!paymentReference) {
       throw new BadRequestException('paymentReference is required.');
     }
 
     // 1. Transaction Replay Deduplication Check
     if (
-      dto.transactionReference &&
-      !options.allowReplay &&
-      options.existingTransactionReferences?.has(dto.transactionReference)
+      transactionReference &&
+      !allowReplay &&
+      options.existingTransactionReferences?.has(transactionReference)
     ) {
       throw new ConflictException(
-        `Remittance transaction '${dto.transactionReference}' was already ingested.`,
+        `Remittance transaction '${transactionReference}' was already ingested.`,
       );
     }
 
     const now = new Date();
-    const settlementDate = dto.dateSettlement ? new Date(dto.dateSettlement) : now;
+    const settlementDate = dateSettlement ? new Date(dateSettlement) : now;
     const remittanceId = `remit-${Date.now()}`;
     const quarantinedErrors: string[] = [];
     const remitLines: RemitLineEntity[] = [];
 
+    const lines = dto.lines ?? [];
+
     // 2. Resilient Line Item Parsing
-    for (let idx = 0; idx < dto.lines.length; idx++) {
-      const lineDto = dto.lines[idx];
+    for (let idx = 0; idx < lines.length; idx++) {
+      const lineDto: any = lines[idx];
       try {
-        const activityId = String(lineDto.activityId ?? '').trim();
+        const activityId = String(
+          lineDto.activityId ?? lineDto.activity_id ?? '',
+        ).trim();
         if (!activityId) {
           throw new Error(`Line ${idx + 1}: missing activity_id`);
         }
-        const netAed = Number(lineDto.netAed);
-        const paymentAmountAed = Number(lineDto.paymentAmountAed);
+        const netAed = Number(
+          lineDto.netAed ?? lineDto.net_aed ?? lineDto.billed_amount,
+        );
+        const paymentAmountAed = Number(
+          lineDto.paymentAmountAed ??
+            lineDto.payment_amount_aed ??
+            lineDto.paid_amount,
+        );
 
         if (Number.isNaN(netAed) || Number.isNaN(paymentAmountAed)) {
           throw new Error(
@@ -72,17 +92,22 @@ export class RemittanceIngestService {
           );
         }
 
+        const denialCode = lineDto.denialCode ?? lineDto.denial_code;
+        const adjustmentReason =
+          lineDto.adjustmentReason ?? lineDto.adjustment_reason;
+
         remitLines.push({
           id: `line-${remittanceId}-${idx + 1}`,
           tenantId: options.tenantId,
           remittanceId,
           activityId,
-          code: String(lineDto.code ?? '').trim() || 'UNKNOWN',
+          code:
+            String(lineDto.code ?? lineDto.cpt_code ?? '').trim() || 'UNKNOWN',
           netAed: Math.round(netAed * 100) / 100,
           paymentAmountAed: Math.round(paymentAmountAed * 100) / 100,
-          denialCodeId: lineDto.denialCode ? String(lineDto.denialCode).trim() : null,
+          denialCodeId: denialCode ? String(denialCode).trim() : null,
           status: RemitLineStatus.UNMATCHED,
-          adjustmentReason: lineDto.adjustmentReason ? String(lineDto.adjustmentReason).trim() : null,
+          adjustmentReason: adjustmentReason ? String(adjustmentReason).trim() : null,
           createdAt: now,
         });
       } catch (err: unknown) {
@@ -100,11 +125,11 @@ export class RemittanceIngestService {
       id: remittanceId,
       tenantId: options.tenantId,
       claimSubmissionId: options.claimSubmission.id,
-      paymentReference: dto.paymentReference,
-      transactionReference: dto.transactionReference ?? null,
-      idPayer: dto.idPayer ?? null,
+      paymentReference,
+      transactionReference: transactionReference ?? null,
+      idPayer: idPayer ?? null,
       dateSettlement: settlementDate,
-      xmlS3Key: dto.xmlS3Key ?? `era/${dto.paymentReference}.xml`,
+      xmlS3Key: dto.xmlS3Key ?? dto.xml_s3_key ?? `era/${paymentReference}.xml`,
       receivedAt: now,
       parseStatus,
       parseError,

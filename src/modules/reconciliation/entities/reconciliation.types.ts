@@ -70,6 +70,13 @@ export interface ReconciliationEntity {
   investigationStatus: InvestigationStatus;
   createdAt: Date;
   updatedAt: Date;
+  decision?: string | null;
+  confidence?: number | null;
+  recommendedAction?: string | null;
+  explanation?: string | null;
+  riskFlags?: string[];
+  citedRuleIds?: string[];
+  humanReviewStatus?: 'pending' | 'accepted' | 'rejected' | null;
   humanDecision?: string | null;
   overrideReason?: string | null;
   reviewedById?: string | null;
@@ -131,6 +138,8 @@ export interface CaseReference {
   caseRef: string;
   tenantId: string;
   payerId: string;
+  patientName?: string;
+  payerName?: string;
   paymentStatus: PaymentStatus;
   status: string;
   submissionStatus: SubmissionStatus;

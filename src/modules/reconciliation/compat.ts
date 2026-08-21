@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { VarianceReasonCode, VarianceStatus } from './enums';
+import { ReconExceptionResolutionKind, VarianceReasonCode, VarianceStatus } from './enums';
 
 /** Map Django title-case / snake / label reason codes onto Nest enums. */
 export function coerceVarianceReasonCode(raw?: string | null): VarianceReasonCode | undefined {
@@ -32,4 +32,22 @@ export const TransformResolution = () =>
     coerceVarianceResolution(value ?? obj.resolution ?? obj.outcome),
   );
 
+export function coerceResolutionKind(raw?: string | null): ReconExceptionResolutionKind | undefined {
+  if (!raw) return undefined;
+  const key = raw.trim().toLowerCase().replace(/[-_\s]/g, '');
+  if (key === 'correlated') return ReconExceptionResolutionKind.CORRELATED;
+  if (key === 'unpaidactivity') return ReconExceptionResolutionKind.UNPAID_ACTIVITY;
+  if (key === 'datadiscrepancy') return ReconExceptionResolutionKind.DATA_DISCREPANCY;
+  if ((Object.values(ReconExceptionResolutionKind) as string[]).includes(raw)) {
+    return raw as ReconExceptionResolutionKind;
+  }
+  return undefined;
+}
+
+export const TransformResolutionKind = () =>
+  Transform(({ obj, value }) =>
+    coerceResolutionKind(value ?? obj.resolutionKind ?? obj.resolution_kind),
+  );
+
 export const firstPresent = (...vals: unknown[]) => vals.find((v) => v !== undefined && v !== null);
+

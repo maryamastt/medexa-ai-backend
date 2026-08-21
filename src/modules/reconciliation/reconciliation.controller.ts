@@ -71,13 +71,13 @@ export class ReconciliationController {
     return this.service.ingestRemittance(dto, tenantId);
   }
 
-  @Get('remittances')
+  @Get(['remittances', 'reconciliation'])
   @ApiOperation({ summary: 'List Remittances Worklist', description: 'Query ERA settlements with rollup status and investigation alerts.' })
   @ApiResponse({ status: 200, type: [RemittanceWorklistSummaryDto] })
   async listRemittances(
     @Query() query: RemittanceWorklistQueryDto,
     @Headers('x-tenant-id') tenantHeader?: string,
-  ): Promise<RemittanceWorklistSummaryDto[]> {
+  ) {
     const tenantId = tenantHeader ?? 'tenant-default';
     return this.service.getRemittanceWorklist(tenantId, query);
   }
@@ -93,7 +93,7 @@ export class ReconciliationController {
     return this.service.getRemittanceById(id, tenantId);
   }
 
-  @Get('cases/:caseId/reconciliation')
+  @Get(['cases/:caseId/reconciliation', 'claim/:caseId/reconciliation'])
   @ApiOperation({ summary: 'Retrieve Claim Reconciliation Comparison' })
   @ApiParam({ name: 'caseId', description: 'Clinical case ID or claim reference (e.g. CLM-1002)' })
   async getCaseReconciliation(
@@ -104,7 +104,24 @@ export class ReconciliationController {
     return this.service.getCaseReconciliation(caseId, tenantId);
   }
 
-  @Post('cases/:caseId/reconciliation/post')
+  @Post(['cases/:caseId/reconciliation/run', 'claim/:caseId/reconciliation/run'])
+  @ApiOperation({ summary: 'Re-run Reconciliation Pipeline' })
+  @ApiParam({ name: 'caseId', description: 'Clinical case ID' })
+  async runReconciliation(
+    @Param('caseId') caseId: string,
+    @Body() body: { remittance_id?: string; remittanceId?: string },
+    @Headers('x-tenant-id') tenantHeader?: string,
+  ) {
+    const tenantId = tenantHeader ?? 'tenant-default';
+    return this.service.rerunReconciliation(caseId, body?.remittance_id ?? body?.remittanceId, tenantId);
+  }
+
+  @Post([
+    'cases/:caseId/reconciliation/post',
+    'cases/:caseId/reconciliation/post-payment',
+    'claim/:caseId/reconciliation/post',
+    'claim/:caseId/reconciliation/post-payment',
+  ])
   @ApiOperation({
     summary: 'Post Payment Settlement',
     description:
@@ -123,7 +140,7 @@ export class ReconciliationController {
     return this.service.postPayment(caseId, dto, tenantId, reviewerId);
   }
 
-  @Post('cases/:caseId/reconciliation/flag-variance')
+  @Post(['cases/:caseId/reconciliation/flag-variance', 'claim/:caseId/reconciliation/flag-variance'])
   @ApiOperation({
     summary: 'Flag Disputed Variance & Route to Appeal',
     description:
@@ -142,7 +159,21 @@ export class ReconciliationController {
     return this.service.flagVariance(caseId, dto, tenantId, reviewerId);
   }
 
-  @Post('cases/:caseId/reconciliation/review-decision')
+  @Post(['cases/:caseId/reconciliation/resolve-variance', 'claim/:caseId/reconciliation/resolve-variance'])
+  @ApiOperation({ summary: 'Resolve Variance via Case ID' })
+  @ApiParam({ name: 'caseId', description: 'Clinical case ID' })
+  async resolveVarianceForCase(
+    @Param('caseId') caseId: string,
+    @Body() body: any,
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-user-id') userId?: string,
+  ) {
+    const tenantId = tenantHeader ?? 'tenant-default';
+    const actorId = userId ?? 'user-reviewer';
+    return this.service.resolveVarianceForCase(caseId, body, tenantId, actorId);
+  }
+
+  @Post(['cases/:caseId/reconciliation/review-decision', 'claim/:caseId/reconciliation/review-decision'])
   @ApiOperation({ summary: 'Record Human Review of Agent Decision' })
   @ApiParam({ name: 'caseId', description: 'Clinical case ID' })
   async reviewDecision(
@@ -156,7 +187,7 @@ export class ReconciliationController {
     return this.service.reviewAgentDecision(caseId, dto, tenantId, reviewerId);
   }
 
-  @Get('cases/:caseId/reconciliation/exceptions')
+  @Get(['cases/:caseId/reconciliation/exceptions', 'claim/:caseId/reconciliation/exceptions'])
   @ApiOperation({ summary: 'List Unmatched Line Exceptions for Claim', description: 'WP-86 Worklist of ExtraRemitLine, MissingRemitLine, and ParseFailure items.' })
   @ApiParam({ name: 'caseId', description: 'Clinical case ID' })
   async getExceptions(
@@ -167,7 +198,10 @@ export class ReconciliationController {
     return this.service.getExceptions(caseId, tenantId);
   }
 
-  @Post('cases/:caseId/reconciliation/exceptions/:exceptionId/resolve')
+  @Post([
+    'cases/:caseId/reconciliation/exceptions/:exceptionId/resolve',
+    'claim/:caseId/reconciliation/exceptions/:exceptionId/resolve',
+  ])
   @ApiOperation({ summary: 'Resolve Unmatched Exception & Clear Gate', description: 'WP-86 Resolves discrepancy and unlocks payment posting gate if all exceptions cleared.' })
   @ApiParam({ name: 'caseId', description: 'Clinical case ID' })
   @ApiParam({ name: 'exceptionId', description: 'Exception record UUID' })

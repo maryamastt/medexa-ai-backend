@@ -11,13 +11,19 @@ export class FlagVarianceDto {
 
   @ApiPropertyOptional({
     description: 'Variance reason code (Nest enum or Django ContractualWriteOff / GenuineUnderpayment / PayerError)',
-    enum: VarianceReasonCode,
-    example: VarianceReasonCode.GENUINE_UNDERPAYMENT,
+    example: 'GENUINE_UNDERPAYMENT',
   })
-  @TransformReasonCode()
-  @IsEnum(VarianceReasonCode)
   @IsOptional()
   reasonCode?: VarianceReasonCode;
+
+  @IsOptional()
+  reason_code?: string;
+
+  @IsOptional()
+  variance_reason?: string;
+
+  @IsOptional()
+  varianceReason?: string;
 
   @ApiPropertyOptional({ description: 'Clinical or billing reasoning description', example: 'Underpaid by 210 AED due to fee schedule discrepancy' })
   @IsString()

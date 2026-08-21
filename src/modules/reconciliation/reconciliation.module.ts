@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { DenialsModule } from '../denials/denials.module';
 import { ReconciliationController } from './reconciliation.controller';
 import { ReconciliationService } from './reconciliation.service';
 import { AppealScoringService } from './services/appeal-scoring.service';
@@ -12,6 +13,7 @@ import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
 
 @Module({
+  imports: [DenialsModule],
   controllers: [ReconciliationController],
   providers: [
     ReconciliationService,

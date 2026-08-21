@@ -25,4 +25,16 @@ export class PostPaymentResponseDto {
 
   @ApiProperty({ example: 'CLM-1001' })
   claimId!: string;
+
+  @ApiPropertyOptional({ example: 'Paid' })
+  claim_status?: string;
+
+  @ApiPropertyOptional({ example: 'Paid' })
+  payment_status?: string;
+
+  @ApiPropertyOptional({ example: '2026-08-21T12:00:00.000Z' })
+  posted_at?: string;
+
+  @ApiPropertyOptional({ example: '3fa85f64-5717-4562-b3fc-2c963f66afa6' })
+  reconciliation_id?: string;
 }

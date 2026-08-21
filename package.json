@@ -1,10 +1,11 @@
 {
-  "name": "node-medexa-backend",
+  "name": "node-backend",
   "version": "0.1.0",
   "description": "Medexa NestJS backend — modular monolith (Bedrock AI, Aurora Postgres, ECS Fargate)",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
+    "dev": "nest start --watch",
     "build": "nest build",
     "start": "nest start",
     "start:dev": "nest start --watch",

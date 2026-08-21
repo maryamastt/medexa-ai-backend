@@ -1,15 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { TransformResolutionKind } from '../compat';
 import { ReconExceptionResolutionKind } from '../enums';
 
 export class ResolveExceptionDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: 'Exception resolution categorization',
-    enum: ReconExceptionResolutionKind,
-    example: ReconExceptionResolutionKind.CORRELATED,
+    example: 'CORRELATED',
   })
-  @IsEnum(ReconExceptionResolutionKind)
-  resolutionKind!: ReconExceptionResolutionKind;
+  @IsOptional()
+  resolutionKind?: ReconExceptionResolutionKind;
+
+  @ApiPropertyOptional({ description: 'Alias for resolutionKind', example: 'Correlated' })
+  @IsOptional()
+  resolution_kind?: string;
 
   @ApiPropertyOptional({ description: 'Audit notes describing how the exception was cleared', example: 'Matched Activity 99999 to submitted ServiceLine manually' })
   @IsString()

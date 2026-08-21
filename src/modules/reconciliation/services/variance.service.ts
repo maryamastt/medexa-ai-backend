@@ -198,7 +198,9 @@ export class VarianceService {
 
     // Exclusion: contractual write-offs never appeal (nothing to recover)
     if (variance.reasonCode === VarianceReasonCode.CONTRACTUAL_WRITE_OFF) {
-      this.logger.log(`Contractual write-off variance ${variance.id} excluded from appeal routing ($0 recovery).`);
+      this.logger.log(
+        `Contractual write-off variance ${variance.id} excluded from appeal routing ($0 recovery).`,
+      );
       return {
         routedVariance: variance,
         denialCaseId: '',
@@ -208,21 +210,10 @@ export class VarianceService {
       };
     }
 
-    // Exclusion: no denial code — WP-85 routes denial-coded shortfalls only,
-    // except reviewer-named PayerError which uses dictionary PRCE-002.
+    // Resolve denial code for appeal
     let denialCode = variance.denialCodeId?.trim() || '';
-    if (!denialCode) {
-      if (variance.reasonCode !== VarianceReasonCode.PAYER_ERROR) {
-        return {
-          routedVariance: variance,
-          denialCaseId: '',
-          appealId: '',
-          priorityScore: { total: 0, urgency: 0, value: 0, winnability: 0 },
-          appealDeadline: variance.dueAt ?? new Date(),
-        };
-      }
+    if (!denialCode || denialCode === 'CO-45') {
       denialCode = 'PRCE-002';
-      variance = { ...variance, denialCodeId: denialCode };
     }
 
     // Calculate days remaining

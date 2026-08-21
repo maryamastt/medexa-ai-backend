@@ -17,6 +17,27 @@ export class RemittanceWorklistQueryDto {
   @IsEnum(InvestigationStatus)
   @IsOptional()
   investigationStatus?: InvestigationStatus;
+
+  @ApiPropertyOptional({ description: 'Max records to return', example: 200 })
+  @IsOptional()
+  limit?: number;
+
+  @ApiPropertyOptional({ description: 'Record offset for pagination', example: 0 })
+  @IsOptional()
+  offset?: number;
+
+  @ApiPropertyOptional({ description: 'Search term', example: 'Sara' })
+  @IsString()
+  @IsOptional()
+  q?: string;
+
+  @ApiPropertyOptional({ description: 'Page index' })
+  @IsOptional()
+  page?: number;
+
+  @ApiPropertyOptional({ description: 'Page size' })
+  @IsOptional()
+  page_size?: number;
 }
 
 export class RemittanceWorklistSummaryDto {
