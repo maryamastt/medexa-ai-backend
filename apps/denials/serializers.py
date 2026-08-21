@@ -29,6 +29,7 @@ class DenialSerializer(serializers.ModelSerializer):
     patient_name = serializers.SerializerMethodField()
     payer_name = serializers.CharField(source="payer.name", read_only=True)
     appeals = AppealSerializer(many=True, read_only=True)
+    category = serializers.CharField(source="root_cause", read_only=True)
     amount = serializers.DecimalField(
         source="amount_aed", max_digits=12, decimal_places=2, read_only=True
     )
@@ -46,15 +47,35 @@ class DenialSerializer(serializers.ModelSerializer):
             "payer",
             "payer_name",
             "denial_code",
+            "root_cause",
             "category",
+            "evidence_template_id",
             "amount",
             "amount_aed",
+            "value_at_stake",
             "deadline_at",
             "winnability",
+            "winnability_score",
+            "urgency_score",
+            "priority_rank",
+            "appeal_draft",
             "status",
+            "appeal_status_updated_at",
+            "eclaim_payload_id",
+            "submitted_at",
+            "transaction_reference",
+            "outcome_status",
+            "outcome_amount",
+            "time_to_resolution",
+            "impact_roi",
+            "decided_at",
+            "fwa_flag",
+            "hical_reference",
+            "hical_filed_at",
             "appeals",
             "fe_case",
             "created_at",
+            "updated_at",
         )
 
     def get_patient_name(self, obj: DenialCase) -> str:

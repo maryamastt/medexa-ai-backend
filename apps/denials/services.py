@@ -88,13 +88,47 @@ def create_denial_from_handoff(*args, **kwargs):
     )
 
 
+def format_appeal_display_id(denial_or_id, claim_id: str | None = None) -> str:
+    """Format a clean display ID for an appeal (e.g. APL-1003, APL-1014) instead of a raw UUID."""
+    import re
+    c_id = ""
+    d_id = ""
+    if hasattr(denial_or_id, "claim_id"):
+        c_id = str(denial_or_id.claim_id or "")
+        d_id = str(denial_or_id.id or "")
+    else:
+        d_id = str(denial_or_id or "")
+        c_id = str(claim_id or "")
+
+    # 1. If claim_id contains numbers (e.g. CLM-1003, HF-UNDER-08, DEMO-03, 1003):
+    m = re.findall(r"\d+", c_id)
+    if m:
+        num_str = m[-1]
+        num = int(num_str)
+        if num < 1000:
+            num = 1000 + num
+        return f"APL-{num}"
+
+    # 2. Deterministic 4-digit ID from UUID:
+    clean_hex = d_id.replace("-", "")
+    if clean_hex:
+        try:
+            num = 1000 + (int(clean_hex[:6], 16) % 9000)
+            return f"APL-{num}"
+        except Exception:
+            pass
+    return "APL-1001"
+
+
 def denial_fe_payload(denial: DenialCase) -> dict:
     appeal = denial.appeals.order_by("created_at").first()
     patient = _patient_name(denial.case)
+    display_id = format_appeal_display_id(denial)
     return {
-        "id": str(appeal.id) if appeal else str(denial.id),
+        "id": display_id,
         "denial_id": str(denial.id),
-        "denial_number": f"APL-{str(denial.id)[:8]}",
+        "denial_number": display_id,
+        "appeal_id": str(appeal.id) if appeal else str(denial.id),
         "claimId": denial.claim_id,
         "patientName": patient or "—",
         "payer": denial.payer.name if denial.payer_id else "—",

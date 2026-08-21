@@ -448,7 +448,10 @@ class RemittanceWorklistSerializer(serializers.ModelSerializer):
 
     def get_denial_number(self, obj):
         d = self._latest_denial(obj)
-        return f"APL-{str(d.id)[:8]}" if d else None
+        if not d:
+            return None
+        from apps.denials.services import format_appeal_display_id
+        return format_appeal_display_id(d)
 
     def get_denial_status(self, obj):
         d = self._latest_denial(obj)

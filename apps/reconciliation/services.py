@@ -913,7 +913,6 @@ def route_to_appeal(variance: Variance, *, reviewer=None) -> Variance:
         claim_id=recon.claim_id,
         payer=recon.payer,
         denial_code_id=denial_code,
-        category=category,
         amount_aed=variance.amount_aed,
         deadline_at=deadline,
         winnability=score["winnability"],

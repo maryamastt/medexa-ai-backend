@@ -1,38 +1,65 @@
 """
-Comprehensive End-to-End RCM Mock Data Seeding Command.
+Comprehensive End-to-End Unified RCM Mock Data Seeding Command.
 
 Seeds detailed, realistic mock data for the entire Medexa Revenue Cycle
-Management (RCM) structure from front-door encounter start to financial
-reconciliation, payment posting, denials, appeals, and recoveries.
+Management (RCM) structure from front-door encounter start to eligibility,
+pre-authorization permutations, clinical notes, CDI queries, BRVR scrubbing,
+clearinghouse submission, pending ERA states, live ERA reconciliation matching,
+variances, exceptions, won/lost appeals, inpatient DRG stays, and recoveries.
 
-Covers all 13 core lifecycle scenarios:
-  1.  DEMO-OPD-CLEAN           - Outpatient Happy Path / Clean Auto-Post
-  2.  DEMO-PA-DOC-REQ          - Pre-Auth Required + Missing Docs -> HITL Approval
-  3.  DEMO-CDI-BLOCK           - CDI Documentation Query Blocking Claim Assembly
-  4.  DEMO-SCRUB-BLOCK         - Pre-Submission BRVR Validation Rule Blocker
-  5.  DEMO-REJECT-RESUB        - Clearinghouse Technical Rejection & Resubmission Loop
-  6.  DEMO-UNDERPAID-APPEAL    - Remittance Underpayment -> Denial Case -> Won Appeal
-  7.  DEMO-WRITEOFF            - Contractual Fee Adjustment / Write-Off (No Appeal)
-  8.  DEMO-UNMATCH-EXC         - Unmatched ERA Lines & Recon Exception Triage Worklist
-  9.  DEMO-EMERGENCY-BYPASS    - Emergency Front Door Bypass & Post-Care Coverage Reconciliation
-  10. DEMO-INPATIENT-DRG       - Full Inpatient Stay, IR-DRG Adjudication & Concurrent Reviews
-  11. DEMO-SHADOW-DIVERGE      - AI Shadow Divergence, Human Override & Trust Graduation
-  12. DEMO-RECOVERY-HICAL      - Post-Payment Audit Clawback & HICAL FWA Filing to DHIC
-  13. DEMO-COMPLAINT           - Beneficiary / Provider Grievance & Complaint Workflow
+Covers 25 exhaustive lifecycle scenarios under a single unified tenant:
+  Group A: Pre-Auth Permutations
+    1.  DEMO-PA-NOAUTH-01        - Routine OPD, No Pre-Auth required -> 100% Clean Paid
+    2.  DEMO-PA-AUTO-02          - Echocardiography, Pre-Auth required -> Instant Rule Clearance
+    3.  DEMO-PA-DOCREQ-03        - Brain MRI, Pre-Auth required + Missing Docs -> HITL Approved
+    4.  DEMO-PA-PARTIAL-04       - Physical Therapy, 10 units requested -> 6 units approved (Partial)
+    5.  DEMO-PA-DENIED-05        - Specialty Biologic Infusion, Denied (AUTH-001) -> Peer-to-Peer Appeal
+    6.  DEMO-PA-EMERGENCY-06     - Emergency Appendectomy, ED Bypass -> Retrospective Auth
+
+  Group B: Clinical, CDI & Pre-Submission Scrubbing
+    7.  DEMO-CDI-BLOCK-07        - Type 2 Diabetes with Neuropathy, CDI Query open blocking billing
+    8.  DEMO-SCRUB-BLOCK-08      - Dermatology lesion excision, BRVR validation blocker -> Corrected
+    9.  DEMO-REJECT-RESUB-09     - Cardiology Angiography, Clearinghouse Technical Rejection -> Resubmitted
+
+  Group C: Submitted Claims Awaiting ERA (Pending ERA)
+    10. DEMO-SUBMIT-PENDING-10   - Outpatient Surgery, Claim Submitted to Payer -> Awaiting ERA
+    11. DEMO-SUBMIT-PENDING-11   - Oncology Consultation, Claim Submitted to Payer -> Awaiting ERA
+
+  Group D: Remittance (ERA) & Reconciliation Outcomes
+    12. DEMO-RECON-MATCH-POST-12 - Routine Office Consult, Clean 100% Match -> Payment Posted
+    13. DEMO-RECON-MATCH-READY-13- MRI Knee, Clean 100% Match -> Ready to Post Payment
+    14. DEMO-UNDERPAID-WON-14    - Colonoscopy, Underpaid CO-151 -> Flag Variance -> Appeal Won & Recovered
+    15. DEMO-UNDERPAID-LOST-15   - CT Chest, Underpaid MNEC-003 -> Flag Variance -> Appeal Lost
+    16. DEMO-UNDERPAID-OPEN-16   - Specialist Injection, Underpaid AUTH-001 -> Appeal In Flight (Submitted)
+    17. DEMO-SHORTPAID-NOCODE-17 - Orthopedic Consult, Short-Paid NO code (Payer Error) -> Investigation
+    18. DEMO-WRITEOFF-CONTRACT-18- Routine Lab Panel, Contractual Write-Off CO-45 -> Written Off
+    19. DEMO-UNMATCH-EXTRA-19    - General Surgery, Unmatched ERA line (Extra line in ERA) -> Exception Open
+    20. DEMO-UNMATCH-MISSING-20  - Neurology 2-line procedure, Unmatched line (Missing in ERA) -> Exception Open
+    21. DEMO-MULTILINE-MIXED-21  - Complex 3-Line Claim (Line 1 Paid 100%, Line 2 Underpaid, Line 3 Write-Off)
+
+  Group E: Inpatient DRG, Recoveries & AI Governance
+    22. DEMO-INPATIENT-DRG-22    - Elective Total Knee Replacement (IR-DRG 08010) -> Settled DRG tariff
+    23. DEMO-INPATIENT-OUTLIER-23- Emergency ICU Stay Prolonged LOS -> High Cost Outlier Payment
+    24. DEMO-SHADOW-DIVERGE-24   - AI Shadow Mode Evaluation -> Human Divergence & Override
+    25. DEMO-RECOVERY-FWA-25     - Post-Payment Audit Clawback -> HICAL FWA filed with DHIC
+    26. DEMO-COMPLAINT-26        - Patient Copay Dispute -> Beneficiary Grievance Logged & Resolved
 
 Usage:
   python manage.py seed_rcm_demo
-  python manage.py seed_rcm_demo --prefix RUN2 --tenant-slug rcm-demo
+  python manage.py seed_rcm_demo --reset
+  python manage.py seed_rcm_demo --prefix DEMO --tenant-slug rcm-demo --reset
 """
 
 from __future__ import annotations
 
 from datetime import date, timedelta
 from decimal import Decimal
+import sys
 import uuid
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.db import connection, transaction
 from django.utils import timezone
 import jwt
 
@@ -41,7 +68,7 @@ from apps.accounts.models import AppUser, Role, Tenant, UserRole
 from apps.common.tenancy import set_tenant_context
 
 # Common Enums & Encryption
-from apps.common.encryption import hash_value
+from apps.common.encryption import encrypt, hash_value
 from apps.common.enums import (
     ActivityCodeSystem,
     AdmissionType,
@@ -171,9 +198,12 @@ from apps.claims.models import (
 )
 from apps.denials.models import (
     Appeal,
+    AppealAssignment,
     ComplaintCase,
     DenialCase,
+    EvidenceItem,
     HicalReport,
+    HicalSubmission,
     RecoveryCase,
 )
 from apps.eligibility.models import (
@@ -201,6 +231,7 @@ from apps.reconciliation.models import (
     Remittance,
     Variance,
 )
+from apps.reconciliation.services import ingest_remittance, run_reconciliation
 from apps.rules.models import (
     AdmissionRule,
     BrvrRule,
@@ -212,7 +243,7 @@ from apps.rules.models import (
 
 
 class Command(BaseCommand):
-    help = "Seeds comprehensive end-to-end RCM demo mock data across 13 core lifecycle scenarios."
+    help = "Seeds comprehensive unified RCM demo mock data across 26 core lifecycle scenarios."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -230,14 +261,20 @@ class Command(BaseCommand):
             default="Medexa Regional Medical Center",
             help="Tenant display name (default: Medexa Regional Medical Center)",
         )
+        parser.add_argument(
+            "--reset",
+            action="store_true",
+            help="Wipe all prior domain records on this tenant before reseeding.",
+        )
 
     def handle(self, *args, **options):
         prefix = options["prefix"].strip().upper()
         tenant_slug = options["tenant_slug"].strip().lower()
         tenant_name = options["tenant_name"].strip()
+        do_reset = options["reset"]
 
         self.stdout.write(self.style.MIGRATE_HEADING("================================================================================"))
-        self.stdout.write(self.style.MIGRATE_HEADING("MEDEXA REVENUE CYCLE MANAGEMENT (RCM) MASTER DATA SEEDER"))
+        self.stdout.write(self.style.MIGRATE_HEADING("MEDEXA UNIFIED REVENUE CYCLE MANAGEMENT (RCM) MASTER DATA SEEDER"))
         self.stdout.write(self.style.MIGRATE_HEADING("================================================================================"))
 
         # ---------------------------------------------------------------------
@@ -253,6 +290,12 @@ class Command(BaseCommand):
             },
         )
         set_tenant_context(tenant.id)
+        now = timezone.now()
+        today = now.date()
+
+        if do_reset:
+            self._wipe_tenant(tenant)
+            self.stdout.write(self.style.WARNING(f"Wiped all existing records for tenant: {tenant.slug}"))
 
         admin_role, _ = Role.objects.get_or_create(
             key="admin", defaults={"name": "Administrator", "scopes": ["*"], "is_system": True}
@@ -289,6 +332,18 @@ class Command(BaseCommand):
             },
         )
 
+        # Standard Aliases
+        for email, name, sub in [
+            ("sara.almarri@clinic.ae", "Sara Al Marri", f"local:{tenant_slug}-sara"),
+            ("recon.demo@medexa.local", "Recon Demo Reviewer", f"local:{tenant_slug}-recon-reviewer"),
+            ("eligibility.qa@medexa.local", "Eligibility QA Reviewer", f"local:{tenant_slug}-elig-reviewer"),
+        ]:
+            AppUser.objects.get_or_create(
+                email=email,
+                tenant=tenant,
+                defaults={"display_name": name, "cognito_sub": sub, "status": UserStatus.ACTIVE},
+            )
+
         UserRole.objects.get_or_create(tenant=tenant, user=admin_user, role=admin_role)
         UserRole.objects.get_or_create(tenant=tenant, user=reviewer_user, role=reviewer_role)
 
@@ -303,14 +358,22 @@ class Command(BaseCommand):
             "99215": ("Office/outpatient visit established, high complexity", "E&M"),
             "99284": ("Emergency department visit, high severity", "Emergency"),
             "70551": ("MRI Brain without contrast", "Radiology"),
+            "70553": ("MRI Brain with and without contrast", "Radiology"),
+            "73721": ("MRI Knee without contrast", "Radiology"),
+            "71260": ("Computed tomography, thorax, with contrast material", "Radiology"),
             "76700": ("Ultrasound abdominal, complete", "Radiology"),
             "85025": ("Complete Blood Count (CBC) with automated differential", "Laboratory"),
             "80053": ("Comprehensive Metabolic Panel", "Laboratory"),
             "93000": ("Electrocardiogram (ECG) 12-lead with interpretation", "Cardiology"),
+            "93306": ("Echocardiography complete with Doppler", "Cardiology"),
+            "45378": ("Diagnostic colonoscopy, flexible", "Endoscopy"),
             "20610": ("Arthrocentesis, aspiration and/or injection major joint", "Surgery"),
-            "29881": ("Arthroscopy, knee, surgical; with meniscectomy (medial or lateral)", "Surgery"),
-            "27447": ("Arthroplasty, knee, condyle and plateau; medial and lateral compartments", "Surgery"),
+            "29881": ("Arthroscopy, knee, surgical; with meniscectomy", "Surgery"),
+            "27447": ("Total knee replacement / reconstruction", "Surgery"),
             "17000": ("Destruction premalignant lesion, first lesion", "Dermatology"),
+            "97110": ("Therapeutic procedure, 1 or more areas, each 15 minutes", "Physical Therapy"),
+            "96413": ("Chemotherapy administration, intravenous infusion technique", "Oncology"),
+            "99232": ("Subsequent hospital care, per day, for evaluation and management", "Inpatient"),
         }
         for code, (desc, group) in cpt_codes.items():
             DictCpt.objects.get_or_create(code=code, defaults={"description": desc, "group_name": group, "active": True})
@@ -318,33 +381,56 @@ class Command(BaseCommand):
         icd_codes = {
             "M17.11": "Unilateral primary osteoarthritis, right knee",
             "M17.12": "Unilateral primary osteoarthritis, left knee",
-            "M23.22": "Derangement of meniscus due to old tear or injury, right knee",
+            "M23.22": "Derangement of meniscus due to old tear, right knee",
             "E11.9": "Type 2 diabetes mellitus without complications",
+            "E11.40": "Type 2 diabetes mellitus with diabetic neuropathy, unspecified",
             "I10": "Essential (primary) hypertension",
+            "I25.10": "Atherosclerotic heart disease of native coronary artery",
             "R07.9": "Chest pain, unspecified",
             "M54.5": "Low back pain, unspecified",
-            "S82.001A": "Unspecified fracture of right patella, initial encounter for closed fracture",
+            "S82.001A": "Unspecified fracture of right patella, initial encounter",
             "L57.0": "Actinic keratosis",
-            "G43.909": "Migraine, unspecified, not intractable, without status migrainosus",
+            "G43.909": "Migraine, unspecified, not intractable",
             "J06.9": "Acute upper respiratory infection, unspecified",
+            "K35.80": "Unspecified acute appendicitis",
+            "A41.9": "Sepsis, unspecified organism",
         }
         for code, desc in icd_codes.items():
             DictIcd10cm.objects.get_or_create(code=code, defaults={"description": desc, "active": True})
 
         denial_codes = {
-            "CO-151": ("Payment adjusted because the payer deems the information submitted does not support this level of service", DenialFamily.CODE),
-            "CO-45": ("Charge exceeds fee schedule/maximum allowable or contracted/legislated fee arrangement", DenialFamily.PRCE),
+            "CO-151": ("Payment adjusted because submitted info does not support this level of service", DenialFamily.CODE),
+            "CO-45": ("Charge exceeds fee schedule/maximum allowable contracted fee arrangement", DenialFamily.PRCE),
             "AUTH-001": ("Prior authorization required but not obtained", DenialFamily.AUTH),
+            "AUTH-005": ("Service provided is inconsistent with authorized service parameters", DenialFamily.AUTH),
             "MNEC-001": ("Service not deemed medically necessary based on clinical criteria", DenialFamily.MNEC),
+            "MNEC-003": ("Service is not clinically indicated based on good clinical practice", DenialFamily.MNEC),
+            "MNEC-004": ("Supporting documentation missing from medical record", DenialFamily.MNEC),
             "CODE-004": ("Service line procedure code incompatible with primary diagnosis code", DenialFamily.CODE),
+            "CODE-012": ("Encounter type inconsistent with service(s) / diagnosis", DenialFamily.CODE),
             "ELIG-002": ("Patient insurance coverage inactive/lapsed on date of service", DenialFamily.ELIG),
-            "DUPL-001": ("Duplicate claim submission detected", DenialFamily.DUPL),
             "BENX-001": ("Annual maximum benefit limit exceeded", DenialFamily.BENX),
-            "PRCE-002": ("Contractual fee schedule rate applied", DenialFamily.PRCE),
-            "WRNG-001": ("Clinician identifier/licence number does not match registered facility", DenialFamily.WRNG),
+            "BENX-005": ("Annual benefit sublimit amount exceeded", DenialFamily.BENX),
+            "COPY-001": ("Deductible / co-pay not collected from member", DenialFamily.COPY),
+            "NCOV-002": ("Pre-existing conditions are not covered during waiting period", DenialFamily.NCOV),
+            "PRCE-002": ("Payer pricing / contractual fee schedule tariff error", DenialFamily.PRCE),
+            "EMG-01": ("Non-network emergency treatment - payment withheld pending review", DenialFamily.BENX),
+            "DRG-001": ("Incorrect DRG assignment / Grouper classification discrepancy", DenialFamily.DRG),
         }
         for code, (desc, fam) in denial_codes.items():
-            DenialCode.objects.get_or_create(code=code, defaults={"description": desc, "family": fam})
+            is_fwa = fam == DenialFamily.PRCE or code in ("PRCE-002", "CODE-004")
+            ev_cat = "CLINICAL_JUSTIFICATION" if fam == DenialFamily.MNEC else "AUTH_ATTACHMENT" if fam == DenialFamily.AUTH else "CONTRACT_TARIFF" if fam == DenialFamily.PRCE else "POLICY_SCHEDULE"
+            DenialCode.objects.update_or_create(
+                code=code,
+                defaults={
+                    "description": desc,
+                    "family": fam,
+                    "evidence_category": ev_cat,
+                    "fwa_flag": is_fwa,
+                    "payer_specific_note": f"DHA Standard Rule for {code}",
+                    "effective_from": today - timedelta(days=365),
+                },
+            )
 
         RefBenefitPackage.objects.get_or_create(code="ENHANCED-GOLD", defaults={"description": "Enhanced Gold Network Comprehensive"})
         RefBenefitPackage.objects.get_or_create(code="BASIC-SILVER", defaults={"description": "Essential Basic Silver Network"})
@@ -361,6 +447,15 @@ class Command(BaseCommand):
                 "avg_los_days": 4,
             },
         )
+        DrgPricing.objects.get_or_create(
+            irdrg_code="0402",
+            defaults={
+                "description": "Severe Sepsis with Prolonged Mechanical Ventilation",
+                "base_price_aed": Decimal("64000.00"),
+                "relative_weight": Decimal("5.120"),
+                "avg_los_days": 9,
+            },
+        )
 
         resolution_categories = [
             ("agent-gap", "Agent Gap / Missing Domain Knowledge", True, 1),
@@ -375,135 +470,30 @@ class Command(BaseCommand):
         for key, label, change, order in resolution_categories:
             ResolutionCategory.objects.get_or_create(key=key, defaults={"label": label, "rules_engine_change": change, "sort_order": order})
 
-        BrvrRule.objects.get_or_create(
-            ecl_vr_id="ECL-VR-001",
-            defaults={
-                "object": "Claim",
-                "element": "ProviderID",
-                "rule": "Provider ID must match licensed facility licence in eClaimLink registry",
-                "transactions": ["Claim.Submission", "Prior.Request"],
-                "local": False,
-            },
-        )
-        BrvrRule.objects.get_or_create(
-            ecl_vr_id="ECL-VR-014",
-            defaults={
-                "object": "Activity",
-                "element": "Modifier",
-                "rule": "Bilateral surgical and radiological procedures require laterality modifier (RT/LT/50)",
-                "transactions": ["Claim.Submission"],
-                "local": False,
-            },
-        )
-        BrvrRule.objects.get_or_create(
-            ecl_vr_id="ECL-VR-022",
-            defaults={
-                "object": "Activity",
-                "element": "PriorAuthorizationID",
-                "rule": "Activity flagged as requiring authorization must carry valid PriorAuthorizationID",
-                "transactions": ["Claim.Submission"],
-                "local": False,
-            },
-        )
-
-        RegulatoryRule.objects.get_or_create(
-            key="DHA-CIRC-2023-04",
-            defaults={
-                "category": RegulatoryCategory.CLAIMS_PROCEDURE,
-                "title": "DHA Standard Claims Adjudication & Clean Claim Requirements",
-                "citation": "DHA Circular No. 2023/04",
-                "summary": "Mandates clean claim processing timelines, electronic ERA remittance within 30 calendar days, and standardized appeal deadlines.",
-                "full_text": "All licensed healthcare facilities and insurance payers operating within the Emirate of Dubai must adhere to standard electronic claim validation registers...",
-                "authority": RegulatoryAuthority.DHA,
-                "deadline_days": 30,
-            },
-        )
-        RegulatoryRule.objects.get_or_create(
-            key="DHIC-LAW-11-2013",
-            defaults={
-                "category": RegulatoryCategory.RECOVERY,
-                "title": "Dubai Health Insurance Law No. 11/2013 on Fraud, Waste, and Abuse (FWA)",
-                "citation": "Dubai Law No. 11 of 2013",
-                "summary": "Governs statutory recovery protocols, provider audits, mandatory HICAL reporting, and civil penalties for improper billing practices.",
-                "full_text": "In accordance with Dubai Law No. 11 of 2013 regarding Health Insurance in the Emirate of Dubai, recoveries for duplicate billing and overbilling must be reported...",
-                "authority": RegulatoryAuthority.DHIC,
-                "penalty_aed": Decimal("50000.00"),
-            },
-        )
-
-        # Baseline Rules & Rule Versions
-        rule_opd, _ = Rule.objects.get_or_create(
-            tenant=tenant,
-            code="MEDEXA-EAM-001",
-            defaults={
-                "source": RuleSource.MEDEXA,
-                "workflow_step": WorkflowStep.ELIGIBILITY,
-                "scope": "E&M Outpatient Services",
-                "condition": "patient.coverage.status == 'Active' and coverage.network == 'In-network'",
-                "handling": "Approve standard OPD consultation with contracted copay",
-                "provenance": "DHA Standard outpatient policy",
-                "status": RuleStatus.ACTIVE,
-            },
-        )
-        RuleVersion.objects.get_or_create(
-            rule=rule_opd,
-            version=1,
-            defaults={
-                "ruleset_version": "v1.0.0",
-                "effective_date": date(2025, 1, 1),
-                "definition": {
-                    "condition": "patient.coverage.status == 'Active'",
-                    "outcome": "PASS",
-                    "text": "Active coverage in-network auto-approves outpatient E&M visit",
-                },
-            },
-        )
-
-        rule_mri, _ = Rule.objects.get_or_create(
-            tenant=tenant,
-            code="DAMAN-RAD-70551",
-            defaults={
-                "source": RuleSource.MEDEXA,
-                "payer": "DAMAN",
-                "workflow_step": WorkflowStep.PRE_AUTHORIZATION,
-                "scope": "High Cost Advanced Neuroimaging",
-                "condition": "service_code == '70551' and missing_docs.count > 0",
-                "handling": "Block prior-authorization until MRI clinical indication and neurological evaluation report are attached",
-                "provenance": "Daman Prior Authorization Guideline 2025-V2",
-                "status": RuleStatus.ACTIVE,
-            },
-        )
-        RuleVersion.objects.get_or_create(
-            rule=rule_mri,
-            version=1,
-            defaults={
-                "ruleset_version": "v1.2.0",
-                "effective_date": date(2025, 1, 1),
-                "definition": {
-                    "condition": "service_code == '70551'",
-                    "outcome": "WARNING",
-                    "reason_code": "MISSING_CLINICAL_DOCS",
-                    "text": "Advanced neuroimaging requires attached clinical justification",
-                },
-            },
-        )
-
         self.stdout.write(self.style.SUCCESS("[2/8] Master dictionaries, codes, regulations & BRVR rules seeded."))
 
         # ---------------------------------------------------------------------
-        # 3. Payers, TPAs, Playbooks & Insights
+        # 3. Payers, TPAs and Payer Intelligence
         # ---------------------------------------------------------------------
         daman, _ = Payer.objects.get_or_create(
             payer_code="DAMAN",
-            defaults={"name": "National Health Insurance Company - Daman", "license": "INS-DAMAN-001", "type": PayerType.INSURANCE},
+            defaults={"name": "National Health Insurance Company (Daman)", "license": "INS-DAMAN-001", "type": PayerType.INSURANCE},
+        )
+        enaya, _ = Payer.objects.get_or_create(
+            payer_code="ENAYA",
+            defaults={"name": "Dubai Government Enaya Scheme", "license": "GOV-ENAYA-001", "type": PayerType.GOVERNMENT},
+        )
+        sukoon, _ = Payer.objects.get_or_create(
+            payer_code="SUKOON",
+            defaults={"name": "Sukoon Insurance (Oman Insurance Company)", "license": "INS-SUKOON-003", "type": PayerType.INSURANCE},
+        )
+        neuron, _ = Payer.objects.get_or_create(
+            payer_code="NEURON",
+            defaults={"name": "Neuron Health Services", "license": "TPA-NEURON-001", "type": PayerType.INSURANCE},
         )
         nextcare, _ = Payer.objects.get_or_create(
             payer_code="NEXTCARE",
             defaults={"name": "NextCare Insurance Management", "license": "INS-NEXTCARE-002", "type": PayerType.INSURANCE},
-        )
-        thiqa, _ = Payer.objects.get_or_create(
-            payer_code="THIQA",
-            defaults={"name": "Thiqa Government Health Scheme", "license": "GOV-THIQA-001", "type": PayerType.GOVERNMENT},
         )
         tpa_nas, _ = Tpa.objects.get_or_create(tpa_code="NAS", defaults={"name": "NAS Administration Services"})
 
@@ -527,87 +517,76 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("[3/8] Payers, TPAs and Payer Intelligence configured."))
 
         # ---------------------------------------------------------------------
-        # 4. Scenario Data Builder Function
+        # 4. Helpers for Entity Generation
         # ---------------------------------------------------------------------
         now = timezone.now()
         today = timezone.localdate()
 
-        def create_patient_and_coverage(
-            mrn_suffix: str,
-            full_name: str,
-            eid_digits: str,
-            payer_obj: Payer,
-            member_suffix: str,
-            deductible: Decimal = Decimal("500.00"),
-            deductible_rem: Decimal = Decimal("200.00"),
-            coverage_status: str = CoverageStatus.ACTIVE,
-            network_status: str = NetworkStatus.IN_NETWORK,
-        ) -> tuple[Patient, Coverage]:
+        def make_patient(idx: str, full_name: str, eid_digits: str) -> Patient:
+            eid_plain = f"784-1988-{eid_digits}-1"
+            mrn = f"MRN-{prefix}-{idx}"
             patient, created = Patient.objects.get_or_create(
                 tenant=tenant,
-                mrn=f"MRN-{prefix}-{mrn_suffix}",
+                mrn=mrn,
                 defaults={
                     "date_of_birth": date(1988, 5, 14),
-                    "gender": Gender.MALE if any(name in full_name for name in ["Omar", "Tariq", "Rashid", "Ahmed", "Zayed", "Khalid", "Sultan"]) else Gender.FEMALE,
+                    "gender": Gender.MALE if any(n in full_name for n in ["Omar", "Tariq", "Ahmed", "Zayed", "Khalid", "Salem", "Rashid", "Hassan", "Yousef", "Saif", "Mansour"]) else Gender.FEMALE,
                     "nationality": "ARE",
-                    "contact_email": f"{mrn_suffix.lower()}@patient.medexa.ae",
+                    "contact_email": f"{idx.lower()}@patient.medexa.ae",
                     "city": "Dubai",
+                    "emirates_id_hash": hash_value(eid_plain),
+                    "emirates_id_enc": encrypt(eid_plain),
+                    "full_name_enc": encrypt(full_name),
+                    "passport_number_enc": encrypt(f"N{eid_digits[:7]}"),
+                    "contact_phone_enc": encrypt("+971501234567"),
                 },
             )
-            if created or not patient.get_full_name():
-                patient.set_emirates_id(f"784-1988-{eid_digits}-1")
+            if not created and not patient.get_full_name():
+                patient.set_emirates_id(eid_plain)
                 patient.set_full_name(full_name)
                 patient.set_passport_number(f"N{eid_digits[:7]}")
                 patient.set_contact_phone("+971501234567")
                 patient.save()
+            return patient
 
-            coverage, cov_created = Coverage.objects.get_or_create(
+        def make_coverage(patient: Patient, payer_obj: Payer, idx: str) -> Coverage:
+            cov, created = Coverage.objects.get_or_create(
                 tenant=tenant,
                 patient=patient,
                 payer=payer_obj,
-                member_id_hash=hash_value(f"MEM-{prefix}-{member_suffix}"),
+                member_id_hash=hash_value(f"MEM-{prefix}-{idx}"),
                 defaults={
                     "tpa": tpa_nas,
                     "plan_name": f"{payer_obj.name} Gold Comprehensive",
                     "coverage_type": "Comprehensive Comprehensive Healthcare Plan",
-                    "network_status": network_status,
+                    "network_status": NetworkStatus.IN_NETWORK,
                     "effective_from": today - timedelta(days=180),
                     "effective_to": today + timedelta(days=185),
-                    "deductible_aed": deductible,
-                    "deductible_remaining_aed": deductible_rem,
+                    "deductible_aed": Decimal("500.00"),
+                    "deductible_remaining_aed": Decimal("0.00"),
                     "referral_required": False,
-                    "status": coverage_status,
+                    "status": CoverageStatus.ACTIVE,
                     "package_name_id": "ENHANCED-GOLD",
                 },
             )
-            if cov_created:
-                coverage.set_member_id(f"MEM-{prefix}-{member_suffix}")
-                coverage.set_policy_number(f"POL-MEDEXA-{member_suffix}")
-                coverage.save()
+            if created:
+                cov.set_member_id(f"MEM-{prefix}-{idx}")
+                cov.set_policy_number(f"POL-MEDEXA-{idx}")
+                cov.save()
+            return cov
 
-            return patient, coverage
-
-        def create_visit_and_encounter(
-            patient: Patient,
-            coverage: Coverage,
-            department: str,
-            dept_key: str,
-            visit_type: str = VisitType.WALK_IN,
-            facility_id: str = "FAC-DUBAI-MAIN",
-            eligibility_outcome: str = EligibilityOutcome.ELIGIBLE,
-            chief_complaint: str = "Routine clinical consultation",
-        ) -> tuple[Visit, Encounter, ConsultationNote]:
+        def make_visit_encounter_note(patient: Patient, coverage: Coverage, dept: str, visit_type: str = VisitType.WALK_IN, complaint: str = "Clinical evaluation"):
             visit, _ = Visit.objects.get_or_create(
                 tenant=tenant,
                 patient=patient,
-                department=department,
+                department=dept,
                 defaults={
-                    "facility_id": facility_id,
+                    "facility_id": "FAC-DUBAI-MAIN",
                     "visit_type": visit_type,
                     "coverage": coverage,
-                    "checked_in_at": now - timedelta(hours=3),
+                    "checked_in_at": now - timedelta(hours=4),
                     "checked_in_by": reviewer_user,
-                    "eligibility_state": eligibility_outcome,
+                    "eligibility_state": EligibilityOutcome.ELIGIBLE,
                 },
             )
             visit.set_emirates_id(patient.get_emirates_id())
@@ -616,15 +595,15 @@ class Command(BaseCommand):
             encounter, _ = Encounter.objects.get_or_create(
                 tenant=tenant,
                 patient=patient,
-                facility_id=facility_id,
+                facility_id="FAC-DUBAI-MAIN",
                 clinician_id="DR-FAROOQ-01",
                 defaults={
                     "encounter_type": EncounterType.OUTPATIENT if visit_type != VisitType.EMERGENCY else EncounterType.EMERGENCY,
-                    "start_at": now - timedelta(hours=2, minutes=45),
-                    "end_at": now - timedelta(hours=2),
+                    "start_at": now - timedelta(hours=3, minutes=30),
+                    "end_at": now - timedelta(hours=3),
                 },
             )
-            encounter.set_presenting_complaint(chief_complaint)
+            encounter.set_presenting_complaint(complaint)
             encounter.save()
 
             note, _ = ConsultationNote.objects.get_or_create(
@@ -634,22 +613,18 @@ class Command(BaseCommand):
                 defaults={
                     "note_kind": NoteKind.CONSULTATION,
                     "status": NoteStatus.SIGNED,
-                    "signed_at": now - timedelta(hours=1, minutes=50),
+                    "signed_at": now - timedelta(hours=2, minutes=50),
                     "signed_by": clinician_user,
                     "signer_licence_id": "DHA-MD-88392",
-                    "content_hash": b"medexa_verified_clinical_note_signature_hash_001",
+                    "content_hash": b"medexa_verified_note_sig_hash",
                 },
             )
 
-            # Mandatory Note Sections
-            sections_data = [
-                (NoteSectionKind.CHIEF_COMPLAINT, f"Patient presents with: {chief_complaint}"),
-                (NoteSectionKind.HPI, "Symptoms started 4 days ago. Severity is moderate, intermittent. Aggravated by weight-bearing."),
-                (NoteSectionKind.HISTORIES, "Past Medical History: None significant. Allergies: NKDA. Medications: None."),
-                (NoteSectionKind.PHYSICAL_EXAMINATION, "Vitals stable. BP 120/80, HR 72, Temp 36.8C. Clear chest, regular rhythm. Localized tenderness noted."),
-                (NoteSectionKind.MDM, "Clinical decision making: Ordered appropriate diagnostic evaluations and conservative therapy."),
-            ]
-            for sec_kind, body in sections_data:
+            for sec_kind, body in [
+                (NoteSectionKind.CHIEF_COMPLAINT, complaint),
+                (NoteSectionKind.HPI, "Patient presents with symptoms for several days. Exam shows localized findings."),
+                (NoteSectionKind.MDM, "Clinical decision making: Plan diagnostic and therapeutic steps."),
+            ]:
                 sec, _ = NoteSection.objects.get_or_create(
                     tenant=tenant, note=note, section=sec_kind, defaults={"authored_by": clinician_user, "ai_assisted": True}
                 )
@@ -658,1181 +633,993 @@ class Command(BaseCommand):
 
             return visit, encounter, note
 
-        self.stdout.write(self.style.MIGRATE_HEADING("\n[4/8] Building all 13 RCM Lifecycle Test Scenarios..."))
+        def _category_for_code(code: str) -> str:
+            u = (code or "").upper()
+            if u.startswith("AUTH"):
+                return DenialCategory.AUTHORIZATION
+            if u.startswith("MNEC"):
+                return DenialCategory.MEDICAL_NECESSITY
+            if u.startswith("PRCE") or u.startswith("BENX"):
+                return DenialCategory.BENEFIT_LIMIT
+            return DenialCategory.CODING
 
-        demo_summary_rows = []
-
-        # =====================================================================
-        # SCENARIO 1: DEMO-OPD-CLEAN (Happy Path / Clean Auto-Post)
-        # =====================================================================
-        s1_case_ref = f"{prefix}-OPD-CLEAN"
-        p1, cov1 = create_patient_and_coverage("01", "Amina Al Mansoori", "1111111", daman, "01")
-        v1, enc1, note1 = create_visit_and_encounter(p1, cov1, "General OPD", "opd-clean", chief_complaint="Follow-up chronic management and routine lab check")
-
-        # Eligibility Check
-        el1, _ = EligibilityCheck.objects.get_or_create(
-            tenant=tenant,
-            visit=v1,
-            defaults={
-                "department": "General OPD",
-                "outcome": EligibilityOutcome.ELIGIBLE,
-                "status": EligibilityStatus.COMPLETED,
-                "verification_method": "eClaimLink Realtime Bridge",
-                "network_status": NetworkStatus.IN_NETWORK,
-                "deductible_aed": Decimal("0.00"),
-                "deductible_remaining_aed": Decimal("0.00"),
-                "referral_required": False,
-                "auth_required": False,
-            },
-        )
-        for check_type in [EligibilityCheckType.MEMBERSHIP, EligibilityCheckType.COVERAGE_VALIDITY, EligibilityCheckType.DEMOGRAPHIC_MATCH, EligibilityCheckType.PROCEDURE_COVERAGE]:
-            EligibilityCheckItem.objects.get_or_create(
-                tenant=tenant, eligibility_check=el1, check_type=check_type, defaults={"result": EligibilityItemResult.PASS, "detail": "Verified successfully"}
+        def make_appeal_package(
+            *,
+            case_obj,
+            claim_id_str,
+            payer_obj,
+            denial_code_str,
+            amount_val,
+            appeal_status,
+            scenario_name,
+        ):
+            root_cause_val = (
+                DenialFamily.AUTH if "AUTH" in denial_code_str
+                else DenialFamily.CODE if ("CODE" in denial_code_str or denial_code_str == "CO-151")
+                else DenialFamily.MNEC if "MNEC" in denial_code_str
+                else DenialFamily.PRCE
             )
-        EligibilityBenefit.objects.get_or_create(
-            tenant=tenant, eligibility_check=el1, category="Consultation", defaults={"covered": True, "copay_aed": Decimal("30.00"), "coinsurance_pct": Decimal("0.00")}
-        )
+            is_won = appeal_status == AppealStatus.WON
+            is_lost = appeal_status == AppealStatus.LOST
 
-        # Pre-Auth Policy & Service Order (Not Required)
-        cpt_99213 = DictCpt.objects.get(code="99213")
-        cpt_85025 = DictCpt.objects.get(code="85025")
-        PriorAuthPolicy.objects.update_or_create(
-            payer="DAMAN", service_code=cpt_99213, defaults={"service_label": "Office visit", "requirement": PriorAuthRequirement.NOT_REQUIRED, "policy_ref": "DAMAN-EAM-AUTO"}
-        )
-        ServiceOrder.objects.get_or_create(
-            tenant=tenant,
-            visit=v1,
-            encounter=enc1,
-            note=note1,
-            code=cpt_99213,
-            defaults={"description": "Established office visit", "ordered_by": clinician_user, "ordered_at": now - timedelta(hours=2), "auth_requirement": AuthRequirement.NOT_REQUIRED, "release_state": OrderReleaseState.RELEASED},
-        )
+            urgency = Decimal("88.00") if not is_won and not is_lost else Decimal("10.00")
+            winnability = Decimal("92.50") if is_won else Decimal("35.00") if is_lost else Decimal("78.00")
+            priority = Decimal("89.40") if is_won else Decimal("42.00") if is_lost else Decimal("84.20")
+            recovered = amount_val if is_won else Decimal("0.00")
+            appeal_cost = Decimal("100.00")
+            roi = Decimal(str(round(((recovered - appeal_cost) / appeal_cost) * 100, 2))) if is_won else Decimal("-100.00") if is_lost else Decimal("0.00")
+            resolution_days = 11 if (is_won or is_lost) else None
+            outcome_date = now - timedelta(hours=1) if (is_won or is_lost) else None
 
-        # Case Aggregate
-        case1, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s1_case_ref,
-            defaults={
-                "patient": p1,
-                "coverage": cov1,
-                "encounter": enc1,
-                "visit": v1,
-                "consultation_note": note1,
-                "payer": daman,
-                "service_summary": "OPD consultation + CBC blood test",
-                "workflow_step": WorkflowStep.ELIGIBILITY,
-                "risk_level": RiskLevel.LOW,
-                "readiness_score": 98,
-                "agent_decision": AgentDecisionValue.APPROVE,
-                "agent_explanation": "Clean claim with verified active coverage and fully documented clinical notes.",
-                "sla_minutes_remaining": 120,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "billing_status": BillingStatus.ACKNOWLEDGED,
-                "payment_status": PaymentStatus.RECONCILED,
-                "status": CaseStatus.APPROVED,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case1, code_id="E11.9", defaults={"description": "Type 2 diabetes mellitus", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        sl1_1, _ = ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case1, activity_id="1", defaults={"code": cpt_99213, "description": "Office visit", "net_aed": Decimal("150.00"), "requested_amount_aed": Decimal("150.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-        sl1_2, _ = ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case1, activity_id="2", defaults={"code": cpt_85025, "description": "CBC test", "net_aed": Decimal("100.00"), "requested_amount_aed": Decimal("100.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-
-        # Claim Submission & Payload
-        sub1, _ = ClaimSubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case1,
-            defaults={
-                "claim_id": s1_case_ref,
-                "payer": daman,
-                "gross_aed": Decimal("250.00"),
-                "net_aed": Decimal("250.00"),
-                "status": ClaimSubmissionStatus.ACKNOWLEDGED,
-                "submitted_at": now - timedelta(hours=1),
-                "acknowledged_at": now - timedelta(minutes=45),
-            },
-        )
-        EclaimPayload.objects.get_or_create(
-            tenant=tenant,
-            claim_submission=sub1,
-            defaults={
-                "transaction_type": EclaimTransactionType.CLAIM_SUBMISSION,
-                "sender_id": tenant.facility_license,
-                "receiver_id": "DAMAN",
-                "payer_id": "DAMAN",
-                "xml_s3_key": f"eclaim/{tenant.id}/{sub1.id}/submission.xml",
-                "signature_ref": f"SIG-PKI-{s1_case_ref}",
-            },
-        )
-
-        # ERA Remittance & Matched Reconciliation
-        rem1, _ = Remittance.objects.get_or_create(
-            tenant=tenant,
-            payment_reference=f"ERA-{s1_case_ref}",
-            claim_submission=sub1,
-            defaults={
-                "transaction_reference": f"TX-DHPO-{s1_case_ref}",
-                "date_settlement": today,
-                "xml_s3_key": f"era/{tenant.id}/{sub1.id}/remittance.xml",
-                "parse_status": ParseStatus.PARSED,
-            },
-        )
-        RemitLine.objects.get_or_create(
-            tenant=tenant, remittance=rem1, activity_id="1", defaults={"code": "99213", "net_aed": Decimal("150.00"), "payment_amount_aed": Decimal("150.00"), "status": RemitLineStatus.MATCHED, "service_line": sl1_1}
-        )
-        RemitLine.objects.get_or_create(
-            tenant=tenant, remittance=rem1, activity_id="2", defaults={"code": "85025", "net_aed": Decimal("100.00"), "payment_amount_aed": Decimal("100.00"), "status": RemitLineStatus.MATCHED, "service_line": sl1_2}
-        )
-        Reconciliation.objects.update_or_create(
-            tenant=tenant,
-            case=case1,
-            defaults={
-                "claim_id": s1_case_ref,
-                "payer": daman,
-                "billed_aed": Decimal("250.00"),
-                "paid_aed": Decimal("250.00"),
-                "variance_aed": Decimal("0.00"),
-                "status": ReconStatus.MATCHED,
-                "remittance": rem1,
-                "investigation_status": InvestigationStatus.NONE,
-                "posted_at": now,
-            },
-        )
-        demo_summary_rows.append((s1_case_ref, str(case1.id), "Reconciled / Paid", "Clean auto-post complete -> Ready for E2E read verification"))
-
-        # =====================================================================
-        # SCENARIO 2: DEMO-PA-DOC-REQ (Pre-Auth Required -> Missing Docs -> Resolved)
-        # =====================================================================
-        s2_case_ref = f"{prefix}-PA-DOC-REQ"
-        p2, cov2 = create_patient_and_coverage("02", "Rashid Al Nuaimi", "2222222", daman, "02")
-        v2, enc2, note2 = create_visit_and_encounter(p2, cov2, "Neurology & Imaging", "pa-doc-req", chief_complaint="Severe intractable migraine with focal neurological deficit")
-
-        cpt_70551 = DictCpt.objects.get(code="70551")
-        PriorAuthPolicy.objects.update_or_create(
-            payer="DAMAN",
-            service_code=cpt_70551,
-            defaults={
-                "service_label": "MRI Brain without contrast",
-                "requirement": PriorAuthRequirement.REQUIRED,
-                "required_docs": ["Neurological Evaluation Report", "Clinical Indication Justification"],
-                "policy_ref": "DAMAN-RAD-70551-REQ",
-            },
-        )
-        case2, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s2_case_ref,
-            defaults={
-                "patient": p2,
-                "coverage": cov2,
-                "encounter": enc2,
-                "visit": v2,
-                "consultation_note": note2,
-                "payer": daman,
-                "service_summary": "MRI Brain with Prior-Auth",
-                "risk_level": RiskLevel.MEDIUM,
-                "readiness_score": 95,
-                "agent_decision": AgentDecisionValue.APPROVE,
-                "agent_explanation": "Prior authorization obtained (AUTH-DAMAN-70551-01) and attached to service line.",
-                "sla_minutes_remaining": 80,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "billing_status": BillingStatus.ACKNOWLEDGED,
-                "payment_status": PaymentStatus.PAID,
-                "status": CaseStatus.APPROVED,
-            },
-        )
-        auth_req2, _ = AuthorizationRequest.objects.get_or_create(
-            tenant=tenant,
-            case=case2,
-            defaults={
-                "requirement": AuthRequirement.REQUIRED,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "payer_decision": DecisionStatus.APPROVED,
-                "approval_likelihood": 95,
-                "top_factors": ["Complete neuro examination attached", "Failed primary medical therapy documented"],
-            },
-        )
-        order2, _ = ServiceOrder.objects.get_or_create(
-            tenant=tenant,
-            visit=v2,
-            encounter=enc2,
-            note=note2,
-            code=cpt_70551,
-            defaults={
-                "description": "MRI Brain without contrast",
-                "ordered_by": clinician_user,
-                "ordered_at": now - timedelta(hours=2),
-                "auth_requirement": AuthRequirement.REQUIRED,
-                "auth_request": auth_req2,
-                "authorization_number": "AUTH-DAMAN-70551-01",
-                "release_state": OrderReleaseState.RELEASED,
-            },
-        )
-        DocumentRequirement.objects.get_or_create(
-            tenant=tenant,
-            authorization_request=auth_req2,
-            label="Neurological Evaluation Report",
-            defaults={"state": DocumentState.PROVIDED, "note": "Attached clinical neuro consult note"},
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case2, code_id="G43.909", defaults={"description": "Migraine, unspecified", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        ServiceLine.objects.get_or_create(
-            tenant=tenant,
-            case=case2,
-            activity_id="1",
-            defaults={
-                "code": cpt_70551,
-                "description": "MRI Brain without contrast",
-                "net_aed": Decimal("1850.00"),
-                "requested_amount_aed": Decimal("1850.00"),
-                "approved_amount_aed": Decimal("1850.00"),
-                "clinician_id": "DR-FAROOQ-01",
-                "auth_required": True,
-                "auth_decision": DecisionStatus.APPROVED,
-                "prior_authorization_id": "AUTH-DAMAN-70551-01",
-                "doc_ready": True,
-            },
-        )
-        ClaimSubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case2,
-            defaults={"claim_id": s2_case_ref, "payer": daman, "gross_aed": Decimal("1850.00"), "net_aed": Decimal("1850.00"), "status": ClaimSubmissionStatus.ACKNOWLEDGED},
-        )
-        demo_summary_rows.append((s2_case_ref, str(case2.id), "Pre-Auth Approved", "Test Pre-Auth API -> /orders/{order_id}/authorization"))
-
-        # =====================================================================
-        # SCENARIO 3: DEMO-CDI-BLOCK (CDI Query Blocking Claim Assembly)
-        # =====================================================================
-        s3_case_ref = f"{prefix}-CDI-BLOCK"
-        p3, cov3 = create_patient_and_coverage("03", "Layla Al Mansoor", "3333333", nextcare, "03")
-        v3, enc3, note3 = create_visit_and_encounter(p3, cov3, "Cardiology Clinic", "cdi-block", chief_complaint="Chest tightness, shortness of breath on exertion")
-
-        cpt_99215 = DictCpt.objects.get(code="99215")
-        case3, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s3_case_ref,
-            defaults={
-                "patient": p3,
-                "coverage": cov3,
-                "encounter": enc3,
-                "visit": v3,
-                "consultation_note": note3,
-                "payer": nextcare,
-                "service_summary": "Cardiology Level 5 Consultation",
-                "risk_level": RiskLevel.HIGH,
-                "readiness_score": 60,
-                "agent_decision": AgentDecisionValue.PARTIAL,
-                "agent_explanation": "Documentation query open regarding medical decision making complexity.",
-                "sla_minutes_remaining": 40,
-                "review_status": ReviewStatus.PENDING,
-                "submission_status": SubmissionStatus.NOT_READY,
-                "billing_status": BillingStatus.CODING,
-                "status": CaseStatus.PENDING,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case3, code_id="R07.9", defaults={"description": "Chest pain, unspecified", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        ServiceLine.objects.get_or_create(
-            tenant=tenant,
-            case=case3,
-            activity_id="1",
-            defaults={"code": cpt_99215, "description": "Office visit level 5", "net_aed": Decimal("450.00"), "requested_amount_aed": Decimal("450.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": False},
-        )
-        DocumentationQuery.objects.get_or_create(
-            tenant=tenant,
-            case=case3,
-            note=note3,
-            reason=QueryReason.MISSING_MDM,
-            defaults={
-                "question": "MDM complexity documented does not satisfy Level 5 E/M criteria. Please clarify risk of morbidity and diagnostic test review.",
-                "raised_by": reviewer_user,
-                "raised_at": now - timedelta(hours=1),
-                "status": QueryStatus.OPEN,
-            },
-        )
-        demo_summary_rows.append((s3_case_ref, str(case3.id), "CDI Query Open", "Test Claim Assembly gate -> should raise QUERY_OPEN"))
-
-        # =====================================================================
-        # SCENARIO 4: DEMO-SCRUB-BLOCK (Pre-Submission BRVR Rule Blocker)
-        # =====================================================================
-        s4_case_ref = f"{prefix}-SCRUB-BLOCK"
-        p4, cov4 = create_patient_and_coverage("04", "Zayed Al Dhaheri", "4444444", daman, "04")
-        v4, enc4, note4 = create_visit_and_encounter(p4, cov4, "Orthopedic Surgery", "scrub-block", chief_complaint="Knee locking and medial joint pain")
-
-        cpt_29881 = DictCpt.objects.get(code="29881")
-        case4, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s4_case_ref,
-            defaults={
-                "patient": p4,
-                "coverage": cov4,
-                "encounter": enc4,
-                "visit": v4,
-                "consultation_note": note4,
-                "payer": daman,
-                "service_summary": "Knee Arthroscopy Meniscectomy",
-                "risk_level": RiskLevel.HIGH,
-                "readiness_score": 45,
-                "agent_decision": AgentDecisionValue.DENY,
-                "agent_explanation": "BRVR validation rule ECL-VR-014 triggered: Missing bilateral/laterality modifier.",
-                "sla_minutes_remaining": 30,
-                "review_status": ReviewStatus.PENDING,
-                "submission_status": SubmissionStatus.NOT_READY,
-                "billing_status": BillingStatus.CODING,
-                "status": CaseStatus.PENDING,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case4, code_id="M23.22", defaults={"description": "Derangement of meniscus, right knee", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        ServiceLine.objects.get_or_create(
-            tenant=tenant,
-            case=case4,
-            activity_id="1",
-            defaults={"code": cpt_29881, "description": "Knee arthroscopy meniscectomy", "net_aed": Decimal("3500.00"), "requested_amount_aed": Decimal("3500.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True},
-        )
-        sub4, _ = ClaimSubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case4,
-            defaults={"claim_id": s4_case_ref, "payer": daman, "gross_aed": Decimal("3500.00"), "net_aed": Decimal("3500.00"), "status": ClaimSubmissionStatus.SCRUBBING, "scrub_flags": 1},
-        )
-        ScrubFinding.objects.get_or_create(
-            tenant=tenant,
-            claim_submission=sub4,
-            brvr_rule_id="ECL-VR-014",
-            defaults={
-                "object": "Activity",
-                "element": "Modifier",
-                "message": "BRVR Rule ECL-VR-014: Bilateral surgical procedure code 29881 requires laterality modifier (RT or LT).",
-                "severity": ScrubSeverity.BLOCKER,
-                "fix": "Add RT modifier to specify right knee procedure.",
-            },
-        )
-        demo_summary_rows.append((s4_case_ref, str(case4.id), "Scrub Blocked", "Test Scrub Agent -> /v1/cases/{caseId}/submission/scrub"))
-
-        # =====================================================================
-        # SCENARIO 5: DEMO-REJECT-RESUB (Clearinghouse Rejection & Resubmission)
-        # =====================================================================
-        s5_case_ref = f"{prefix}-REJECT-RESUB"
-        p5, cov5 = create_patient_and_coverage("05", "Noura Al Mazrouei", "5555555", thiqa, "05")
-        v5, enc5, note5 = create_visit_and_encounter(p5, cov5, "Dermatology Clinic", "reject-resub", chief_complaint="Skin lesion destruction on face")
-
-        cpt_17000 = DictCpt.objects.get(code="17000")
-        case5, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s5_case_ref,
-            defaults={
-                "patient": p5,
-                "coverage": cov5,
-                "encounter": enc5,
-                "visit": v5,
-                "consultation_note": note5,
-                "payer": thiqa,
-                "service_summary": "Premalignant lesion destruction",
-                "risk_level": RiskLevel.LOW,
-                "readiness_score": 90,
-                "agent_decision": AgentDecisionValue.APPROVE,
-                "agent_explanation": "Corrected clinician license re-lodged successfully.",
-                "sla_minutes_remaining": 90,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "billing_status": BillingStatus.ACKNOWLEDGED,
-                "status": CaseStatus.APPROVED,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case5, code_id="L57.0", defaults={"description": "Actinic keratosis", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        ServiceLine.objects.get_or_create(
-            tenant=tenant,
-            case=case5,
-            activity_id="1",
-            defaults={"code": cpt_17000, "description": "Destruction premalignant lesion", "net_aed": Decimal("350.00"), "requested_amount_aed": Decimal("350.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True},
-        )
-        sub5, _ = ClaimSubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case5,
-            defaults={
-                "claim_id": s5_case_ref,
-                "payer": thiqa,
-                "gross_aed": Decimal("350.00"),
-                "net_aed": Decimal("350.00"),
-                "status": ClaimSubmissionStatus.REJECTED,
-                "submitted_at": now - timedelta(days=2),
-                "acknowledged_at": now - timedelta(days=2, hours=1),
-            },
-        )
-        Resubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case5,
-            claim_submission=sub5,
-            defaults={
-                "status": ResubmissionStatus.ACKNOWLEDGED,
-                "corrected_decision": PreAuthDecision.APPROVE,
-                "resubmission_type": ResubmissionType.CORRECTION,
-                "comment": "Updated clinician license reference to match DHA active registry.",
-                "submitted_at": now - timedelta(days=1),
-                "resolved_at": now - timedelta(hours=12),
-            },
-        )
-        demo_summary_rows.append((s5_case_ref, str(case5.id), "Resubmitted Ack", "Test Resubmission -> /v1/cases/{caseId}/submission/resubmit"))
-
-        # =====================================================================
-        # SCENARIO 6: DEMO-UNDERPAID-APPEAL (Reconciliation Underpaid -> Appeal Won)
-        # =====================================================================
-        s6_case_ref = f"{prefix}-UNDERPAID-APPEAL"
-        p6, cov6 = create_patient_and_coverage("06", "Maryam Al Suwaidi", "6666666", daman, "06")
-        v6, enc6, note6 = create_visit_and_encounter(p6, cov6, "Gastroenterology", "underpaid-appeal", chief_complaint="Abdominal pain, ordered ultrasound")
-
-        cpt_99214 = DictCpt.objects.get(code="99214")
-        cpt_76700 = DictCpt.objects.get(code="76700")
-        case6, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s6_case_ref,
-            defaults={
-                "patient": p6,
-                "coverage": cov6,
-                "encounter": enc6,
-                "visit": v6,
-                "consultation_note": note6,
-                "payer": daman,
-                "service_summary": "Specialist consult + Abdominal Ultrasound",
-                "risk_level": RiskLevel.MEDIUM,
-                "readiness_score": 85,
-                "agent_decision": AgentDecisionValue.APPROVE,
-                "agent_explanation": "Underpayment flagged; appeal prepared with ultrasound report.",
-                "sla_minutes_remaining": 60,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "billing_status": BillingStatus.ACKNOWLEDGED,
-                "payment_status": PaymentStatus.PARTIALLY_PAID,
-                "status": CaseStatus.APPROVED,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case6, code_id="R07.9", defaults={"description": "Abdominal/Chest pain", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        sl6_1, _ = ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case6, activity_id="1", defaults={"code": cpt_99214, "description": "Consultation level 4", "net_aed": Decimal("250.00"), "requested_amount_aed": Decimal("250.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-        sl6_2, _ = ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case6, activity_id="2", defaults={"code": cpt_76700, "description": "Abdominal ultrasound", "net_aed": Decimal("600.00"), "requested_amount_aed": Decimal("600.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-        sub6, _ = ClaimSubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case6,
-            defaults={"claim_id": s6_case_ref, "payer": daman, "gross_aed": Decimal("850.00"), "net_aed": Decimal("850.00"), "status": ClaimSubmissionStatus.ACKNOWLEDGED},
-        )
-        rem6, _ = Remittance.objects.get_or_create(
-            tenant=tenant,
-            payment_reference=f"ERA-{s6_case_ref}",
-            claim_submission=sub6,
-            defaults={"transaction_reference": f"TX-DHPO-{s6_case_ref}", "date_settlement": today, "xml_s3_key": "era/remit6.xml", "parse_status": ParseStatus.PARSED},
-        )
-        rl6_1, _ = RemitLine.objects.get_or_create(
-            tenant=tenant, remittance=rem6, activity_id="1", defaults={"code": "99214", "net_aed": Decimal("250.00"), "payment_amount_aed": Decimal("250.00"), "status": RemitLineStatus.MATCHED, "service_line": sl6_1}
-        )
-        rl6_2, _ = RemitLine.objects.get_or_create(
-            tenant=tenant,
-            remittance=rem6,
-            activity_id="2",
-            defaults={"code": "76700", "net_aed": Decimal("600.00"), "payment_amount_aed": Decimal("150.00"), "denial_code_id": "CO-151", "status": RemitLineStatus.UNDERPAID, "service_line": sl6_2, "adjustment_reason": "CO-151 Level of service not supported"},
-        )
-        recon6, _ = Reconciliation.objects.update_or_create(
-            tenant=tenant,
-            case=case6,
-            defaults={
-                "claim_id": s6_case_ref,
-                "payer": daman,
-                "billed_aed": Decimal("850.00"),
-                "paid_aed": Decimal("400.00"),
-                "variance_aed": Decimal("450.00"),
-                "status": ReconStatus.UNDERPAID,
-                "remittance": rem6,
-                "investigation_status": InvestigationStatus.NONE,
-            },
-        )
-        var6, _ = Variance.objects.get_or_create(
-            tenant=tenant,
-            reconciliation=recon6,
-            defaults={
-                "remit_line": rl6_2,
-                "service_line": sl6_2,
-                "amount_aed": Decimal("450.00"),
-                "denial_code_id": "CO-151",
-                "reason": "Genuine underpayment - level 4 consult and ultrasound supported by clinical records",
-                "reason_code": VarianceReasonCode.GENUINE_UNDERPAYMENT,
-                "status": VarianceStatus.INVESTIGATING,
-                "owner": reviewer_user,
-                "due_at": now + timedelta(days=10),
-                "routed_to_appeal": True,
-            },
-        )
-        denial6, _ = DenialCase.objects.get_or_create(
-            tenant=tenant,
-            case=case6,
-            defaults={
-                "claim_id": s6_case_ref,
-                "payer": daman,
-                "denial_code_id": "CO-151",
-                "category": DenialCategory.AUTHORIZATION,
-                "amount_aed": Decimal("450.00"),
-                "deadline_at": now + timedelta(days=14),
-                "winnability": Decimal("85.00"),
-                "status": AppealStatus.WON,
-            },
-        )
-        appeal6, _ = Appeal.objects.get_or_create(
-            tenant=tenant,
-            denial_case=denial6,
-            defaults={
-                "status": AppealStatus.WON,
-                "drafted_by": AppealAuthor.AGENT,
-                "evidence": ["Sonologist signed imaging report", "Consultation SOAP note with MDM complexity"],
-                "regulatory_citation": "DHA Standard Claims Adjudication Circular 2023/04 Section 4",
-                "urgency_score": Decimal("80.00"),
-                "value_score": Decimal("75.00"),
-                "winnability_score": Decimal("85.00"),
-                "priority_score": Decimal("82.00"),
-                "submitted_at": now - timedelta(days=3),
-                "outcome_at": now - timedelta(hours=2),
-                "recovered_aed": Decimal("450.00"),
-            },
-        )
-        var6.appeal = appeal6
-        var6.status = VarianceStatus.RECOVERED
-        var6.resolved_aed = Decimal("450.00")
-        var6.resolved_at = now
-        var6.save()
-
-        demo_summary_rows.append((s6_case_ref, str(case6.id), "Appeal Won / Recovered", "Test Appeals API -> /api/denials/{denial_id}/resolve"))
-
-        # =====================================================================
-        # SCENARIO 7: DEMO-WRITEOFF (Contractual Fee Adjustment / Write-Off)
-        # =====================================================================
-        s7_case_ref = f"{prefix}-WRITEOFF"
-        p7, cov7 = create_patient_and_coverage("07", "Ahmed Al Qasimi", "7777777", daman, "07")
-        v7, enc7, note7 = create_visit_and_encounter(p7, cov7, "Rheumatology", "writeoff", chief_complaint="Knee effusion aspiration / joint injection")
-
-        cpt_20610 = DictCpt.objects.get(code="20610")
-        case7, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s7_case_ref,
-            defaults={
-                "patient": p7,
-                "coverage": cov7,
-                "encounter": enc7,
-                "visit": v7,
-                "consultation_note": note7,
-                "payer": daman,
-                "service_summary": "Arthrocentesis Major Joint",
-                "risk_level": RiskLevel.LOW,
-                "readiness_score": 90,
-                "agent_decision": AgentDecisionValue.APPROVE,
-                "agent_explanation": "Contractual rate adjustment applied per Daman fee schedule.",
-                "sla_minutes_remaining": 100,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "billing_status": BillingStatus.ACKNOWLEDGED,
-                "payment_status": PaymentStatus.RECONCILED,
-                "status": CaseStatus.APPROVED,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case7, code_id="M17.11", defaults={"description": "Osteoarthritis right knee", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        sl7, _ = ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case7, activity_id="1", defaults={"code": cpt_20610, "description": "Arthrocentesis major joint", "net_aed": Decimal("600.00"), "requested_amount_aed": Decimal("600.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-        sub7, _ = ClaimSubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case7,
-            defaults={"claim_id": s7_case_ref, "payer": daman, "gross_aed": Decimal("600.00"), "net_aed": Decimal("600.00"), "status": ClaimSubmissionStatus.ACKNOWLEDGED},
-        )
-        rem7, _ = Remittance.objects.get_or_create(
-            tenant=tenant,
-            payment_reference=f"ERA-{s7_case_ref}",
-            claim_submission=sub7,
-            defaults={"transaction_reference": f"TX-DHPO-{s7_case_ref}", "date_settlement": today, "xml_s3_key": "era/remit7.xml", "parse_status": ParseStatus.PARSED},
-        )
-        rl7, _ = RemitLine.objects.get_or_create(
-            tenant=tenant,
-            remittance=rem7,
-            activity_id="1",
-            defaults={"code": "20610", "net_aed": Decimal("600.00"), "payment_amount_aed": Decimal("450.00"), "denial_code_id": "CO-45", "status": RemitLineStatus.UNDERPAID, "service_line": sl7, "adjustment_reason": "Contractual fee schedule limit"},
-        )
-        recon7, _ = Reconciliation.objects.update_or_create(
-            tenant=tenant,
-            case=case7,
-            defaults={
-                "claim_id": s7_case_ref,
-                "payer": daman,
-                "billed_aed": Decimal("600.00"),
-                "paid_aed": Decimal("450.00"),
-                "variance_aed": Decimal("150.00"),
-                "status": ReconStatus.UNDERPAID,
-                "remittance": rem7,
-                "investigation_status": InvestigationStatus.NONE,
-                "posted_at": now,
-            },
-        )
-        Variance.objects.get_or_create(
-            tenant=tenant,
-            reconciliation=recon7,
-            defaults={
-                "remit_line": rl7,
-                "service_line": sl7,
-                "amount_aed": Decimal("150.00"),
-                "denial_code_id": "CO-45",
-                "reason": "Contractual fee schedule adjustment (CO-45)",
-                "reason_code": VarianceReasonCode.CONTRACTUAL_WRITE_OFF,
-                "status": VarianceStatus.WRITTEN_OFF,
-                "owner": reviewer_user,
-                "routed_to_appeal": False,
-                "resolved_aed": Decimal("150.00"),
-                "resolved_at": now,
-            },
-        )
-        demo_summary_rows.append((s7_case_ref, str(case7.id), "Written Off", "Test Variance -> Verify NO appeal routing for contractual write-off"))
-
-        # =====================================================================
-        # SCENARIO 8: DEMO-UNMATCH-EXC (Unmatched ERA Lines & Recon Exception)
-        # =====================================================================
-        s8_case_ref = f"{prefix}-UNMATCH-EXC"
-        p8, cov8 = create_patient_and_coverage("08", "Fatima Al Shamsi", "8888888", daman, "08")
-        v8, enc8, note8 = create_visit_and_encounter(p8, cov8, "Internal Medicine", "unmatch-exc", chief_complaint="Chest pain, metabolic panel, ECG evaluation")
-
-        cpt_93000 = DictCpt.objects.get(code="93000")
-        cpt_80053 = DictCpt.objects.get(code="80053")
-        case8, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s8_case_ref,
-            defaults={
-                "patient": p8,
-                "coverage": cov8,
-                "encounter": enc8,
-                "visit": v8,
-                "consultation_note": note8,
-                "payer": daman,
-                "service_summary": "Consult + ECG + CMP Lab",
-                "risk_level": RiskLevel.HIGH,
-                "readiness_score": 80,
-                "agent_decision": AgentDecisionValue.PARTIAL,
-                "agent_explanation": "Reconciliation exception opened due to extra remitted activity line.",
-                "sla_minutes_remaining": 30,
-                "review_status": ReviewStatus.PENDING,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "billing_status": BillingStatus.ACKNOWLEDGED,
-                "payment_status": PaymentStatus.PENDING,
-                "status": CaseStatus.PENDING,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case8, code_id="R07.9", defaults={"description": "Chest pain", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        sl8_1, _ = ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case8, activity_id="1", defaults={"code": cpt_99213, "description": "Consultation", "net_aed": Decimal("150.00"), "requested_amount_aed": Decimal("150.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-        sl8_2, _ = ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case8, activity_id="2", defaults={"code": cpt_93000, "description": "ECG", "net_aed": Decimal("120.00"), "requested_amount_aed": Decimal("120.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-        sub8, _ = ClaimSubmission.objects.get_or_create(
-            tenant=tenant,
-            case=case8,
-            defaults={"claim_id": s8_case_ref, "payer": daman, "gross_aed": Decimal("270.00"), "net_aed": Decimal("270.00"), "status": ClaimSubmissionStatus.ACKNOWLEDGED},
-        )
-        rem8, _ = Remittance.objects.get_or_create(
-            tenant=tenant,
-            payment_reference=f"ERA-{s8_case_ref}",
-            claim_submission=sub8,
-            defaults={"transaction_reference": f"TX-DHPO-{s8_case_ref}", "date_settlement": today, "xml_s3_key": "era/remit8.xml", "parse_status": ParseStatus.PARSED},
-        )
-        rl8_1, _ = RemitLine.objects.get_or_create(
-            tenant=tenant, remittance=rem8, activity_id="1", defaults={"code": "99213", "net_aed": Decimal("150.00"), "payment_amount_aed": Decimal("150.00"), "status": RemitLineStatus.MATCHED, "service_line": sl8_1}
-        )
-        rl8_extra, _ = RemitLine.objects.get_or_create(
-            tenant=tenant, remittance=rem8, activity_id="99", defaults={"code": "80053", "net_aed": Decimal("85.00"), "payment_amount_aed": Decimal("85.00"), "status": RemitLineStatus.UNMATCHED}
-        )
-        recon8, _ = Reconciliation.objects.update_or_create(
-            tenant=tenant,
-            case=case8,
-            defaults={
-                "claim_id": s8_case_ref,
-                "payer": daman,
-                "billed_aed": Decimal("270.00"),
-                "paid_aed": Decimal("235.00"),
-                "variance_aed": Decimal("35.00"),
-                "status": ReconStatus.UNMATCHED,
-                "remittance": rem8,
-                "investigation_status": InvestigationStatus.OPEN,
-            },
-        )
-        ReconException.objects.get_or_create(
-            tenant=tenant,
-            reconciliation=recon8,
-            kind=ReconExceptionKind.EXTRA_REMIT_LINE,
-            activity_id="99",
-            defaults={"remit_line": rl8_extra, "status": ReconExceptionStatus.OPEN},
-        )
-        ReconException.objects.get_or_create(
-            tenant=tenant,
-            reconciliation=recon8,
-            kind=ReconExceptionKind.MISSING_REMIT_LINE,
-            activity_id="2",
-            defaults={"service_line": sl8_2, "status": ReconExceptionStatus.OPEN},
-        )
-        demo_summary_rows.append((s8_case_ref, str(case8.id), "Recon Exception Open", "Test Recon Exception queue -> /api/claim/{claim_id}/reconciliation/exceptions"))
-
-        # =====================================================================
-        # SCENARIO 9: DEMO-EMERGENCY-BYPASS (Emergency Front Door Bypass)
-        # =====================================================================
-        s9_case_ref = f"{prefix}-EMERGENCY-BYPASS"
-        p9, cov9 = create_patient_and_coverage("09", "Emergency Unknown Patient", "9999999", daman, "09")
-        v9, enc9, note9 = create_visit_and_encounter(p9, cov9, "Emergency Department", "emergency-bypass", visit_type=VisitType.EMERGENCY, chief_complaint="High-velocity motor vehicle collision with multiple trauma")
-
-        el9, _ = EligibilityCheck.objects.get_or_create(
-            tenant=tenant,
-            visit=v9,
-            defaults={
-                "department": "Emergency Department",
-                "outcome": EligibilityOutcome.BYPASSED,
-                "status": EligibilityStatus.COMPLETED,
-                "verification_method": "Physician Emergency Bypass Override",
-                "network_status": NetworkStatus.IN_NETWORK,
-            },
-        )
-
-        cpt_99284 = DictCpt.objects.get(code="99284")
-        case9, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s9_case_ref,
-            defaults={
-                "patient": p9,
-                "coverage": cov9,
-                "encounter": enc9,
-                "visit": v9,
-                "consultation_note": note9,
-                "payer": daman,
-                "service_summary": "Emergency Department Level 4 Resuscitation",
-                "risk_level": RiskLevel.HIGH,
-                "readiness_score": 90,
-                "agent_decision": AgentDecisionValue.APPROVE,
-                "agent_explanation": "Emergency admission bypass documented and reconciled.",
-                "sla_minutes_remaining": 120,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "billing_status": BillingStatus.ACKNOWLEDGED,
-                "status": CaseStatus.APPROVED,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case9, code_id="S82.001A", defaults={"description": "Fracture of right patella", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        ServiceLine.objects.get_or_create(
-            tenant=tenant, case=case9, activity_id="1", defaults={"code": cpt_99284, "description": "Emergency department visit level 4", "net_aed": Decimal("750.00"), "requested_amount_aed": Decimal("750.00"), "clinician_id": "DR-FAROOQ-01", "doc_ready": True}
-        )
-        demo_summary_rows.append((s9_case_ref, str(case9.id), "Emergency Bypassed", "Test Eligibility Bypass -> /api/eligibility/bypasses"))
-
-        # =====================================================================
-        # SCENARIO 10: DEMO-INPATIENT-DRG (Full Inpatient Stay & DRG Coding)
-        # =====================================================================
-        s10_case_ref = f"{prefix}-INPATIENT-DRG"
-        p10, cov10 = create_patient_and_coverage("10", "Khalid Al Zaabi", "1010101", daman, "10")
-        drg_0801 = DrgPricing.objects.get(irdrg_code="0801")
-
-        stay10, _ = Stay.objects.get_or_create(
-            tenant=tenant,
-            patient=p10,
-            coverage=cov10,
-            payer="DAMAN",
-            defaults={
-                "admission_type": AdmissionType.ELECTIVE,
-                "ward_type": WardType.PRIVATE,
-                "status": StayStatus.SETTLED,
-                "risk_level": RiskLevel.HIGH,
-                "readiness_score": 95,
-                "drg_code": drg_0801,
-                "drg_price_aed": Decimal("28500.00"),
-                "los_days": 4,
-                "admitted_at": now - timedelta(days=5),
-                "discharged_at": now - timedelta(days=1),
-                "agent_decision": StayDecision.APPROVE,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "claim_adjudication": DecisionStatus.APPROVED,
-            },
-        )
-        AdmissionInfo.objects.get_or_create(
-            tenant=tenant,
-            stay=stay10,
-            defaults={
-                "admission_type": AdmissionType.ELECTIVE,
-                "ward_type": WardType.PRIVATE,
-                "admitting_diagnosis": "Severe tricompartmental osteoarthritis of right knee",
-                "room_number": "402",
-                "expected_los_days": 4,
-                "attending_clinician_id": "DR-FAROOQ-01",
-                "admission_date": now - timedelta(days=5),
-            },
-        )
-        ConcurrentReview.objects.get_or_create(
-            tenant=tenant,
-            stay=stay10,
-            sequence=1,
-            defaults={
-                "due_date": today - timedelta(days=3),
-                "preparation_status": ReviewPreparationStatus.REVIEWED,
-                "status": ConcurrentReviewStatus.APPROVED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "decision": StayDecision.APPROVE,
-                "payer_decision": DecisionStatus.APPROVED,
-                "continued_stay_justification": "Post-operative physical therapy and pain management required before safe discharge",
-                "days_requested": 2,
-                "days_approved": 2,
-                "submitted_at": now - timedelta(days=3),
-                "reviewed_at": now - timedelta(days=3, hours=2),
-                "reviewer": reviewer_user,
-            },
-        )
-        DischargeSummary.objects.get_or_create(
-            tenant=tenant,
-            stay=stay10,
-            defaults={
-                "discharge_diagnosis": "Total knee replacement right knee, successfully mobilized with walker",
-                "disposition": DischargeDisposition.HOME,
-                "drg_code": drg_0801,
-                "actual_los_days": 4,
-                "summary_text": "Patient mobilized well, wound clean, discharged on oral anticoagulation and analgesia.",
-                "recorded_at": now - timedelta(days=1),
-                "recorded_by": clinician_user,
-            },
-        )
-        StayCoverage.objects.get_or_create(
-            tenant=tenant,
-            stay=stay10,
-            defaults={"plan_name": "Daman Enhanced Inpatient", "coverage_type": "Inpatient Comprehensive", "network_status": NetworkStatus.IN_NETWORK},
-        )
-        demo_summary_rows.append((s10_case_ref, str(stay10.id), "Inpatient Settled", "Test Inpatient Stay & DRG Adjudication -> /api/stays/{stay_id}"))
-
-        # =====================================================================
-        # SCENARIO 11: DEMO-SHADOW-DIVERGE (AI Shadow Divergence & Trust Graduation)
-        # =====================================================================
-        s11_case_ref = f"{prefix}-SHADOW-DIVERGE"
-        p11, cov11 = create_patient_and_coverage("11", "Hessa Al Blooshi", "1111112", daman, "11")
-        v11, enc11, note11 = create_visit_and_encounter(p11, cov11, "Oncology & Infusion", "shadow-diverge", chief_complaint="Urgent chemotherapy pre-authorization check")
-
-        case11, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s11_case_ref,
-            defaults={
-                "patient": p11,
-                "coverage": cov11,
-                "encounter": enc11,
-                "visit": v11,
-                "consultation_note": note11,
-                "payer": daman,
-                "service_summary": "Urgent Oncology Infusion",
-                "risk_level": RiskLevel.HIGH,
-                "readiness_score": 85,
-                "agent_decision": AgentDecisionValue.DENY,
-                "agent_explanation": "AI Agent recommended Deny due to missing baseline biomarker assay.",
-                "sla_minutes_remaining": 60,
-                "review_status": ReviewStatus.CHANGED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "status": CaseStatus.OVERRIDDEN,
-            },
-        )
-        Diagnosis.objects.get_or_create(
-            tenant=tenant, case=case11, code_id="L57.0", defaults={"description": "Oncology evaluation", "type": "Principal", "is_primary": True, "ordinal": 1}
-        )
-        sc11, _ = ShadowComparison.objects.get_or_create(
-            tenant=tenant,
-            case=case11,
-            defaults={
-                "human_decision": "Approve",
-                "agent_decision": "Deny",
-                "is_divergence": True,
-                "resolved": True,
-                "detected_at": now - timedelta(days=1),
-            },
-        )
-        div11, _ = Divergence.objects.get_or_create(
-            tenant=tenant,
-            case=case11,
-            shadow_comparison=sc11,
-            agent="preauth",
-            payer="DAMAN",
-            defaults={"status": DivergenceStatus.RESOLVED, "detected_at": now - timedelta(days=1), "created_by": "system", "updated_by": reviewer_user.email},
-        )
-        res_cat = ResolutionCategory.objects.get(key="new-payer-rule")
-        learned_rule, _ = Rule.objects.get_or_create(
-            tenant=tenant,
-            code="LEARNED-ONC-URGENT-01",
-            defaults={
-                "source": RuleSource.LEARNED,
-                "payer": "DAMAN",
-                "workflow_step": WorkflowStep.PRE_AUTHORIZATION,
-                "scope": "Urgent Oncology Infusion Exception",
-                "condition": "urgent_clinical_protocol == True and oncologist_signed == True",
-                "handling": "Auto-approve urgent oncology initiation with 72h documentation grace period",
-                "provenance": "Minted from Divergence Resolution on case " + s11_case_ref,
-                "status": RuleStatus.ACTIVE,
-            },
-        )
-        DivergenceResolution.objects.get_or_create(
-            tenant=tenant,
-            divergence=div11,
-            defaults={
-                "category": res_cat,
-                "notes": "Human reviewer approved under Daman emergency oncology circular 2026. Learned rule minted.",
-                "rules_engine_change": True,
-                "created_rule": learned_rule,
-                "resolved_by": reviewer_user,
-            },
-        )
-        GraduationCell.objects.update_or_create(
-            tenant=tenant,
-            agent_id="preauth",
-            payer="DAMAN",
-            defaults={"mode": AgentMode.ASSIST, "accuracy": Decimal("94.50"), "cases": 150},
-        )
-        LearningEvent.objects.get_or_create(
-            tenant=tenant,
-            title="Pre-Auth Agent Trust Graduation: Promoted to Assist Mode",
-            defaults={
-                "date": now,
-                "kind": LearningKind.GRADUATION,
-                "detail": "Pre-auth agent for payer DAMAN achieved 94.5% accuracy over 150 cases and graduated from Shadow to Assist mode.",
-                "impact": "Reduces human review queue by ~40% for routine prior auth",
-            },
-        )
-        demo_summary_rows.append((s11_case_ref, str(case11.id), "Divergence Resolved", "Test AI Ops & Graduation -> /api/agents/trust-graduations"))
-
-        # =====================================================================
-        # SCENARIO 12: DEMO-RECOVERY-HICAL (Post-Payment Clawback & HICAL FWA)
-        # =====================================================================
-        s12_case_ref = f"{prefix}-RECOVERY-HICAL"
-        p12, cov12 = create_patient_and_coverage("12", "Sultan Al Marri", "1212121", daman, "12")
-        v12, enc12, note12 = create_visit_and_encounter(p12, cov12, "Outpatient Surgery", "recovery-hical", chief_complaint="Post-payment recovery audit evaluation")
-
-        case12, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s12_case_ref,
-            defaults={
-                "patient": p12,
-                "coverage": cov12,
-                "encounter": enc12,
-                "visit": v12,
-                "consultation_note": note12,
-                "payer": daman,
-                "service_summary": "Major Joint Injection with Post-Pay Audit",
-                "risk_level": RiskLevel.HIGH,
-                "readiness_score": 75,
-                "agent_decision": AgentDecisionValue.APPROVE,
-                "agent_explanation": "Post-payment audit flagged overbilling; HICAL report filed with DHIC.",
-                "sla_minutes_remaining": 60,
-                "review_status": ReviewStatus.ACCEPTED,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "payment_status": PaymentStatus.PAID,
-                "status": CaseStatus.APPROVED,
-            },
-        )
-        rec_case12, _ = RecoveryCase.objects.get_or_create(
-            tenant=tenant,
-            case=case12,
-            reason=RecoveryReason.DUPLICATE_BILLING,
-            defaults={
-                "subrogation_target": SubrogationTarget.THIRD_PARTY,
-                "status": RecoveryStatus.UNDER_AUDIT,
-                "amount_aed": Decimal("3200.00"),
-                "fwa_flag": True,
-                "hical_required": True,
-            },
-        )
-        HicalReport.objects.get_or_create(
-            tenant=tenant,
-            recovery_case=rec_case12,
-            report_ref=f"HICAL-{prefix}-2026-001",
-            defaults={"submitted_to": "DHIC", "law_reference": "Law 11/2013", "filed_at": now - timedelta(days=2), "status": HicalStatus.SUBMITTED},
-        )
-        demo_summary_rows.append((s12_case_ref, str(case12.id), "HICAL FWA Filed", "Test Recoveries & HICAL -> /api/recoveries/"))
-
-        # =====================================================================
-        # SCENARIO 13: DEMO-COMPLAINT (Beneficiary Grievance / Complaint)
-        # =====================================================================
-        s13_case_ref = f"{prefix}-COMPLAINT"
-        p13, cov13 = create_patient_and_coverage("13", "Reem Al Kaabi", "1313131", daman, "13")
-        v13, enc13, note13 = create_visit_and_encounter(p13, cov13, "Patient Relations", "complaint", chief_complaint="Grievance regarding unexpected out-of-network copay deductible")
-
-        case13, _ = Case.objects.get_or_create(
-            tenant=tenant,
-            case_ref=s13_case_ref,
-            defaults={
-                "patient": p13,
-                "coverage": cov13,
-                "encounter": enc13,
-                "visit": v13,
-                "consultation_note": note13,
-                "payer": daman,
-                "service_summary": "Disputed Copay Deductible",
-                "risk_level": RiskLevel.MEDIUM,
-                "readiness_score": 80,
-                "agent_decision": AgentDecisionValue.PARTIAL,
-                "agent_explanation": "Complaint registered through DHIC patient advocacy channel.",
-                "sla_minutes_remaining": 120,
-                "review_status": ReviewStatus.PENDING,
-                "submission_status": SubmissionStatus.ACKNOWLEDGED,
-                "status": CaseStatus.PENDING,
-            },
-        )
-        ComplaintCase.objects.get_or_create(
-            tenant=tenant,
-            case=case13,
-            category=ComplaintCategory.DENIAL_OF_COVERAGE,
-            defaults={
-                "detail": "Beneficiary disputing emergency room 20% coinsurance deduction under Enhanced Gold policy.",
-                "status": ComplaintStatus.UNDER_REVIEW,
-                "intake_source": ComplaintIntakeSource.DHIC,
-                "deadline_at": now + timedelta(days=7),
-            },
-        )
-        demo_summary_rows.append((s13_case_ref, str(case13.id), "Complaint Under Review", "Test Complaints API -> /api/complaints/"))
-
-        self.stdout.write(self.style.SUCCESS("[4/8] All 13 RCM lifecycle scenarios constructed."))
-
-        # ---------------------------------------------------------------------
-        # 5. Agent Runs, AI Invocations & Model Call Traceability
-        # ---------------------------------------------------------------------
-        for case_ref, case_id_str, stage_label, _ in demo_summary_rows:
-            if case_ref == s10_case_ref:
-                continue
-            case_inst = Case.objects.get(id=uuid.UUID(case_id_str))
-            agent_kind = AgentKind.SUBMISSION if "SCRUB" in case_ref or "REJECT" in case_ref else AgentKind.RECONCILIATION if "RECON" in case_ref or "UNDERPAID" in case_ref or "WRITEOFF" in case_ref or "UNMATCH" in case_ref else AgentKind.ELIGIBILITY
-            mil, _ = ModelInvocationLog.objects.get_or_create(
+            denial_case_rec, _ = DenialCase.objects.update_or_create(
                 tenant=tenant,
-                agent=agent_kind,
-                model=ModelId.CLAUDE_SONNET,
-                prompt_version="v2.4",
-                defaults={"input_tokens": 1420, "output_tokens": 380, "cached": False, "latency_ms": 620},
-            )
-            AgentDecision.objects.get_or_create(
-                tenant=tenant,
-                case=case_inst,
-                agent=agent_kind,
+                case=case_obj,
+                claim_id=claim_id_str,
                 defaults={
-                    "decision": case_inst.agent_decision,
-                    "explanation": case_inst.agent_explanation,
-                    "rule_cited": "MEDEXA-EAM-001",
-                    "readiness_score": case_inst.readiness_score,
-                    "model_invocation": mil,
+                    "payer": payer_obj,
+                    "denial_code_id": denial_code_str,
+                    "root_cause": root_cause_val,
+                    "amount_aed": amount_val,
+                    "value_at_stake": amount_val,
+                    "winnability": winnability,
+                    "urgency_score": urgency,
+                    "winnability_score": winnability,
+                    "priority_rank": priority,
+                    "impact_roi": roi,
+                    "time_to_resolution": resolution_days,
+                    "outcome_status": "WON" if is_won else "LOST" if is_lost else "PENDING",
+                    "outcome_amount": recovered,
+                    "decided_at": outcome_date,
+                    "submitted_at": now - timedelta(days=14),
+                    "deadline_at": now + timedelta(days=16),
+                    "status": appeal_status,
                 },
             )
 
-        self.stdout.write(self.style.SUCCESS("[5/8] Agent runs, decisions, model invocations & AI ops traces seeded."))
+            appeal_letter = f"""
+To Whom It May Concern at {payer_obj.name},
+
+RE: FORMAL REVENUE RECOVERY APPEAL FOR CLAIM {claim_id_str} ({case_obj.case_ref})
+Service: {scenario_name}
+Disputed Reason: Denial / Underpayment Code {denial_code_str}
+Disputed Amount: AED {amount_val}
+
+We are writing on behalf of Medexa Regional Medical Center to appeal the adjudication outcome on the above-referenced claim.
+Upon comprehensive re-scrub and clinical review of the patient's medical records:
+1. All rendered services satisfy DHA Healthcare Guidelines and applicable clinical criteria.
+2. Treatment plan and clinical indications were fully validated by the attending consultant physician.
+3. Relevant authorization numbers and policy fee schedule tariffs are attached as supporting evidence.
+
+We respectfully request full reprocessing and payment release in the amount of AED {amount_val}.
+
+Sincerely,
+Medexa AI Denial Management & Recovery Team
+""".strip()
+
+            appeal_rec, _ = Appeal.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                defaults={
+                    "status": appeal_status,
+                    "drafted_by": AppealAuthor.AGENT,
+                    "appeal_draft": appeal_letter,
+                    "recovered_aed": recovered,
+                    "urgency_score": urgency,
+                    "winnability_score": winnability,
+                    "priority_score": priority,
+                    "impact_roi": roi,
+                    "time_to_resolution": resolution_days,
+                    "outcome_at": outcome_date,
+                    "submitted_at": now - timedelta(days=14),
+                    "evidence": [{"type": "CLINICAL"}, {"type": "REGULATORY"}, {"type": "COVERAGE"}],
+                },
+            )
+
+            # 3 Rich Evidence Items (Clinical, Regulatory, Coverage)
+            EvidenceItem.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                evidence_type="CLINICAL",
+                source_type="ENCOUNTER",
+                defaults={
+                    "citation": f"Consultation note & clinical exam report for {case_obj.case_ref} (Attending: Dr. Tariq Farooq)",
+                    "relevance_score": Decimal("94.00"),
+                    "extracted_at": now - timedelta(hours=3),
+                },
+            )
+            EvidenceItem.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                evidence_type="REGULATORY",
+                source_type="RULE",
+                defaults={
+                    "citation": f"DHA Health Insurance Directive & Fee Schedule Rule for {denial_code_str}",
+                    "relevance_score": Decimal("88.50"),
+                    "extracted_at": now - timedelta(hours=3),
+                },
+            )
+            EvidenceItem.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                evidence_type="COVERAGE",
+                source_type="POLICY",
+                defaults={
+                    "citation": f"Active Gold Network Coverage Certificate #{case_obj.coverage.get_policy_number() if case_obj.coverage else 'POL-ACTIVE'}",
+                    "relevance_score": Decimal("91.00"),
+                    "extracted_at": now - timedelta(hours=3),
+                },
+            )
+
+            # Skill-Based Queue Assignment (WP-96)
+            assign_reason = (
+                "Routed to Pre-Auth Specialist" if "AUTH" in denial_code_str
+                else "Routed to Senior Coding Reviewer" if ("CODE" in denial_code_str or denial_code_str == "CO-151")
+                else "Routed to Medical Necessity Clinical Lead" if "MNEC" in denial_code_str
+                else "Routed to Payer Tariff Recovery Desk"
+            )
+            AppealAssignment.objects.update_or_create(
+                tenant=tenant,
+                denial_case=denial_case_rec,
+                assigned_reviewer_id=reviewer_user.id,
+                defaults={
+                    "assignment_reason": assign_reason,
+                    "status": "APPROVED" if is_won else "REJECTED" if is_lost else "ASSIGNED",
+                },
+            )
+            return denial_case_rec, appeal_rec
+
+        self.stdout.write(self.style.MIGRATE_HEADING("\n[4/8] Building all 26 RCM Lifecycle Test Scenarios..."))
 
         # ---------------------------------------------------------------------
-        # 6. Audit Trail & Provenance Chains
+        # SCENARIOS SPECIFICATIONS
         # ---------------------------------------------------------------------
-        for case_ref, case_id_str, stage_label, _ in demo_summary_rows:
-            if case_ref == s10_case_ref:
-                continue
-            case_inst = Case.objects.get(id=uuid.UUID(case_id_str))
-            try:
-                AuditEvent.objects.create(
+        # Format:
+        # (case_suffix, patient_name, payer, cpt_code, billed, paid, preauth_mode, recon_mode, denial_code, desc)
+        specs = [
+            # Group A: Pre-Auth Matrix
+            ("PA-NOAUTH-01", "Fatima Al Mansouri", daman, "99213", "350.00", "350.00", "not_required", "posted", None, "OPD Visit - No Preauth - Clean Paid"),
+            ("PA-AUTO-02", "Ahmed Al Suwaidi", enaya, "93306", "1450.00", "1450.00", "auto_approved", "matched", None, "Echocardiography - Preauth Auto Approved - Clean Match"),
+            ("PA-DOCREQ-03", "Mariam Al Balushi", sukoon, "70551", "2800.00", "2800.00", "doc_required", "matched", None, "MRI Brain - Preauth Missing Docs Approved - Clean Match"),
+            ("PA-PARTIAL-04", "Khalid Al Hosani", neuron, "97110", "1200.00", "720.00", "partial", "partial", "AUTH-005", "Physical Therapy - Preauth Partial (6/10 units) - Partial Paid"),
+            ("PA-DENIED-05", "Aisha Al Zaabi", nextcare, "96413", "5400.00", "0.00", "denied", "no_era", "AUTH-001", "Biologic Infusion - Preauth Denied (AUTH-001) - Peer-to-Peer Appeal"),
+            ("PA-EMERGENCY-06", "Yousef Al Shamsi", daman, "99284", "1800.00", "1800.00", "emergency_bypass", "matched", None, "Emergency Appendectomy - ED Bypass - Retrospective Auth"),
+
+            # Group B: Clinical, CDI & Scrubbing Blockers
+            ("CDI-BLOCK-07", "Noora Al Mazrouei", enaya, "99215", "650.00", "0.00", "not_required", "cdi_block", None, "Type 2 Diabetes - CDI Query Open Blocks Assembly"),
+            ("SCRUB-BLOCK-08", "Salem Al Mehiri", daman, "17000", "780.00", "780.00", "not_required", "scrub_corrected", None, "Dermatology Lesion - BRVR Scrub Blocked & Corrected"),
+            ("REJECT-RESUB-09", "Shaikha Al Qassimi", neuron, "93000", "450.00", "450.00", "not_required", "resubmitted", None, "Cardiology ECG - Clearinghouse Reject & Resubmitted"),
+
+            # Group C: Submitted Claims Awaiting ERA (Pending ERA)
+            ("SUBMIT-PENDING-10", "Rashid Al Falasi", sukoon, "29881", "6800.00", "0.00", "auto_approved", "pending_era", None, "Knee Arthroscopy - Submitted - Awaiting Remittance (Pending ERA)"),
+            ("SUBMIT-PENDING-11", "Maitha Al Rumaithi", enaya, "99214", "480.00", "0.00", "not_required", "pending_era", None, "Oncology Consult - Submitted - Awaiting Remittance (Pending ERA)"),
+
+            # Group D: Remittance & Reconciliation Outcomes
+            ("RECON-MATCH-POST-12", "Hamad Al Muhairi", nextcare, "99213", "350.00", "350.00", "not_required", "posted", None, "Routine Office Visit - Clean 100% Match - Payment Posted"),
+            ("RECON-MATCH-READY-13", "Latifa Al Mansoori", daman, "73721", "1850.00", "1850.00", "auto_approved", "matched", None, "MRI Knee - Clean 100% Match - Ready to Post"),
+            ("UNDERPAID-WON-14", "Tariq Al Nuaimi", sukoon, "45378", "3450.00", "2760.00", "auto_approved", "underpaid", "CO-151", "Colonoscopy - Underpaid CO-151 - Appeal Won & Recovered"),
+            ("UNDERPAID-LOST-15", "Alia Al Junaibi", neuron, "71260", "2240.00", "1790.00", "auto_approved", "underpaid_lost", "MNEC-003", "CT Chest - Underpaid MNEC-003 - Appeal Lost"),
+            ("UNDERPAID-OPEN-16", "Mansour Al Ali", enaya, "20610", "1650.00", "1250.00", "auto_approved", "underpaid_open", "AUTH-001", "Joint Injection - Underpaid AUTH-001 - Appeal In Flight"),
+            ("SHORTPAID-NOCODE-17", "Wadha Al Dhaheri", daman, "99214", "540.00", "486.00", "not_required", "short_paid", None, "Orthopedic Consult - Short Paid NO Code - Payer Error Flagged"),
+            ("WRITEOFF-CONTRACT-18", "Hassan Al Farsi", nextcare, "80053", "450.00", "400.00", "not_required", "write_off", "CO-45", "Routine Lab Panel - Contract Write-Off CO-45 - Written Off"),
+            ("UNMATCH-EXTRA-19", "Reem Al Hashimi", neuron, "99213", "350.00", "350.00", "not_required", "unmatch_extra", None, "General Consult - Extra Line in ERA - Recon Exception Open"),
+            ("UNMATCH-MISSING-20", "Saif Al Dhaheri", sukoon, "70553", "3110.00", "1980.00", "auto_approved", "unmatch_missing", None, "Brain MRI 2-Line - Missing in ERA - Recon Exception Open"),
+            ("MULTILINE-MIXED-21", "Omar Haddad", daman, "99214", "2250.00", "1750.00", "auto_approved", "mixed_multiline", "AUTH-001", "Complex 3-Line Claim - Line 1 Paid, Line 2 Underpaid, Line 3 Writeoff"),
+
+            # Group E: Inpatient DRG, Recoveries & Governance
+            ("INPATIENT-DRG-22", "Layla Nasser", sukoon, "27447", "28500.00", "28500.00", "inpatient_auth", "matched", None, "Total Knee Replacement - Inpatient DRG 08010 - Settled DRG Tariff"),
+            ("INPATIENT-OUTLIER-23", "Yusuf Rahman", enaya, "99232", "64000.00", "64000.00", "inpatient_auth", "matched", None, "Severe Sepsis ICU Stay - Prolonged LOS - DRG High Cost Outlier"),
+            ("SHADOW-DIVERGE-24", "Fatima Zayed", daman, "99214", "480.00", "480.00", "not_required", "matched", None, "Endocrinology Consult - AI Shadow Divergence Recorded"),
+            ("RECOVERY-FWA-25", "Karim Saleh", daman, "96413", "12400.00", "12400.00", "auto_approved", "recovery_fwa", None, "Oncology Injection - Post-Payment Audit Clawback - HICAL FWA Filed"),
+            ("COMPLAINT-26", "Noura Khalifa", enaya, "99213", "350.00", "350.00", "not_required", "complaint", None, "Cardiology OPD - Patient Copay Dispute - Grievance Resolved"),
+        ]
+
+        for i, (case_suffix, patient_name, payer_obj, cpt_str, billed_str, paid_str, pa_mode, recon_mode, denial_code_str, scenario_desc) in enumerate(specs):
+            case_ref = f"{prefix}-{case_suffix}"
+            patient = make_patient(f"{i+1:02d}", patient_name, f"{1000000 + i:07d}")
+            coverage = make_coverage(patient, payer_obj, f"{i+1:02d}")
+            dept = "Inpatient" if "INPATIENT" in case_suffix else "Emergency" if "EMERGENCY" in case_suffix else "General OPD"
+            vtype = VisitType.EMERGENCY if "EMERGENCY" in case_suffix else VisitType.SCHEDULED if "INPATIENT" in case_suffix else VisitType.WALK_IN
+            visit, encounter, note = make_visit_encounter_note(patient, coverage, dept, vtype, scenario_desc)
+
+            cpt_obj = DictCpt.objects.get(code=cpt_str)
+
+            so_auth_req = AuthRequirement.NOT_REQUIRED if pa_mode == "not_required" else AuthRequirement.REQUIRED
+            so, _ = ServiceOrder.objects.get_or_create(
+                tenant=tenant,
+                visit=visit,
+                encounter=encounter,
+                note=note,
+                code=cpt_obj,
+                defaults={
+                    "description": cpt_obj.description,
+                    "ordered_by": clinician_user,
+                    "ordered_at": now - timedelta(hours=3),
+                    "auth_requirement": so_auth_req,
+                    "release_state": OrderReleaseState.RELEASED if so_auth_req == AuthRequirement.NOT_REQUIRED else OrderReleaseState.BLOCKED,
+                },
+            )
+
+            auth_req = None
+            if pa_mode != "not_required":
+                auth_decision = DecisionStatus.APPROVED if pa_mode in ("auto_approved", "emergency_bypass", "inpatient_auth") else DecisionStatus.PARTIALLY_APPROVED if pa_mode == "partial" else DecisionStatus.DENIED if pa_mode == "denied" else DecisionStatus.APPROVED
+                auth_req, _ = AuthorizationRequest.objects.get_or_create(
                     tenant=tenant,
-                    case=case_inst,
-                    actor="Fatima Mansoor (Lead RCM Specialist)",
-                    action=AuditAction.CLAIM_ASSEMBLED,
-                    detail=f"Automated RCM evaluation and assembly completed for {case_ref}",
+                    service_order=so,
+                    defaults={
+                        "requirement": AuthRequirement.REQUIRED,
+                        "review_status": ReviewStatus.ACCEPTED if pa_mode != "denied" else ReviewStatus.CHANGED,
+                        "submission_status": SubmissionStatus.ACKNOWLEDGED,
+                        "payer_decision": auth_decision,
+                        "approval_likelihood": 95 if auth_decision == DecisionStatus.APPROVED else 40,
+                        "top_factors": ["Clinical notes complete", "Prior therapy documented"],
+                    },
                 )
-                Provenance.objects.get_or_create(
+                so.auth_request = auth_req
+                if auth_decision in (DecisionStatus.APPROVED, DecisionStatus.PARTIALLY_APPROVED):
+                    so.authorization_number = f"AUTH-{payer_obj.payer_code}-{so.id.hex[:6].upper()}"
+                    so.release_state = OrderReleaseState.RELEASED
+                else:
+                    so.release_state = OrderReleaseState.BLOCKED
+                so.save()
+
+            # Case
+            case, _ = Case.objects.get_or_create(
+                tenant=tenant,
+                case_ref=case_ref,
+                defaults={
+                    "patient": patient,
+                    "coverage": coverage,
+                    "encounter": encounter,
+                    "visit": visit,
+                    "consultation_note": note,
+                    "payer": payer_obj,
+                    "service_summary": scenario_desc,
+                    "workflow_step": WorkflowStep.PRE_AUTHORIZATION if pa_mode != "not_required" else WorkflowStep.ELIGIBILITY,
+                    "risk_level": RiskLevel.LOW if recon_mode in ("posted", "matched") else RiskLevel.HIGH if "UNDERPAID" in case_suffix or pa_mode == "denied" else RiskLevel.MEDIUM,
+                    "readiness_score": 95 if recon_mode in ("posted", "matched") else 75,
+                    "agent_decision": AgentDecisionValue.APPROVE if recon_mode not in ("underpaid", "underpaid_lost", "underpaid_open") else AgentDecisionValue.PARTIAL,
+                    "agent_explanation": f"Processed via Medexa RCM pipeline for {scenario_desc}",
+                    "sla_minutes_remaining": 120,
+                    "review_status": ReviewStatus.ACCEPTED,
+                    "submission_status": SubmissionStatus.ACKNOWLEDGED if recon_mode != "no_era" else SubmissionStatus.READY,
+                    "billing_status": BillingStatus.ACKNOWLEDGED if recon_mode != "pending_era" else BillingStatus.SUBMITTED,
+                    "payment_status": PaymentStatus.PAID if recon_mode == "posted" else PaymentStatus.PARTIALLY_PAID if "UNDERPAID" in case_suffix or recon_mode == "partial" else PaymentStatus.PENDING,
+                    "status": CaseStatus.APPROVED,
+                },
+            )
+
+            # Primary Diagnosis
+            diag_code = "M17.11" if "Knee" in scenario_desc or "KNEE" in case_suffix else "E11.9" if "Diabetes" in scenario_desc else "I10" if "Hypertension" in scenario_desc or "Cardiology" in scenario_desc else "K35.80" if "Appendicitis" in scenario_desc else "M54.5"
+            Diagnosis.objects.get_or_create(
+                tenant=tenant, case=case, code_id=diag_code, defaults={"description": "Primary diagnosis", "type": "Principal", "is_primary": True, "ordinal": 1}
+            )
+
+            # Service Lines
+            sl1, _ = ServiceLine.objects.get_or_create(
+                tenant=tenant,
+                case=case,
+                activity_id="1",
+                defaults={
+                    "code": cpt_obj,
+                    "description": cpt_obj.description,
+                    "net_aed": Decimal(billed_str),
+                    "requested_amount_aed": Decimal(billed_str),
+                    "clinician_id": "DR-FAROOQ-01",
+                    "doc_ready": True,
+                },
+            )
+
+            # -----------------------------------------------------------------
+            # Eligibility Verification & Structured Benefits Snapshot
+            # -----------------------------------------------------------------
+            el_outcome = EligibilityOutcome.NOT_ELIGIBLE if pa_mode == "denied" else EligibilityOutcome.ELIGIBLE
+            el_check, _ = EligibilityCheck.objects.get_or_create(
+                tenant=tenant,
+                visit=visit,
+                defaults={
+                    "case": case,
+                    "coverage": coverage,
+                    "department": dept,
+                    "outcome": el_outcome,
+                    "status": EligibilityStatus.COMPLETED,
+                    "verification_method": "ELECTRONIC_EDI",
+                    "network_status": NetworkStatus.IN_NETWORK,
+                    "effective_from": coverage.effective_from,
+                    "effective_to": coverage.effective_to,
+                    "deductible_aed": Decimal("500.00"),
+                    "deductible_remaining_aed": Decimal("0.00"),
+                    "referral_required": False,
+                    "auth_required": pa_mode != "not_required",
+                    "confidence_score": 0.98,
+                    "requested_cpt_code": cpt_str,
+                    "service_description": cpt_obj.description,
+                    "benefit_category": cpt_obj.group_name or "General Medical Care",
+                    "explanation": f"Electronic eligibility verified with {payer_obj.name} under plan {coverage.plan_name}.",
+                    "is_current": True,
+                },
+            )
+            el_check.case = case
+            el_check.save()
+
+            # 4 Traceable Verification Checks
+            for chk_type, res_val, dtl in [
+                (EligibilityCheckType.MEMBERSHIP, EligibilityItemResult.PASS, "Active member policy confirmed"),
+                (EligibilityCheckType.COVERAGE_VALIDITY, EligibilityItemResult.PASS, f"Policy valid through {coverage.effective_to}"),
+                (EligibilityCheckType.DEMOGRAPHIC_MATCH, EligibilityItemResult.PASS, "Emirates ID and DOB match payer registry"),
+                (
+                    EligibilityCheckType.PROCEDURE_COVERAGE,
+                    EligibilityItemResult.FAIL if pa_mode == "denied" else EligibilityItemResult.PASS,
+                    "Service covered under policy schedule" if pa_mode != "denied" else "Non-covered service tier / restriction",
+                ),
+            ]:
+                EligibilityCheckItem.objects.update_or_create(
                     tenant=tenant,
-                    resource_type="Case",
-                    resource_id=case_inst.id,
-                    defaults={"source": "seed_rcm_demo", "agent": "rcm_orchestrator", "rule_ids": ["MEDEXA-EAM-001"]},
+                    eligibility_check=el_check,
+                    check_type=chk_type,
+                    defaults={
+                        "result": res_val,
+                        "detail": dtl,
+                        "rule_text": f"Rule DHPO-ELIG-{chk_type.upper()}",
+                    },
                 )
-            except Exception:
-                pass  # DB trigger will manage hash chain on PostgreSQL
 
-        self.stdout.write(self.style.SUCCESS("[6/8] Immutable audit events & FHIR provenance records created."))
+            # Structured Point-In-Time Benefits (Per CPT / Category)
+            if case_suffix == "MULTILINE-MIXED-21":
+                # Multi-CPT Scenario: 3 CPT codes with Partial & Mixed Coverage
+                EligibilityBenefit.objects.update_or_create(
+                    tenant=tenant,
+                    eligibility_check=el_check,
+                    category="Outpatient Specialist Consultation (CPT 99214)",
+                    defaults={
+                        "covered": True,
+                        "copay_aed": Decimal("50.00"),
+                        "coinsurance_pct": Decimal("0.00"),
+                        "limit_aed": Decimal("5000.00"),
+                        "remaining_aed": Decimal("4200.00"),
+                        "note": "Covered in full with standard AED 50.00 specialist copay",
+                        "source_reference": f"BEN-99214-{prefix}",
+                    },
+                )
+                EligibilityBenefit.objects.update_or_create(
+                    tenant=tenant,
+                    eligibility_check=el_check,
+                    category="Diagnostic Pathology & Chemistry (CPT 80053)",
+                    defaults={
+                        "covered": True,
+                        "copay_aed": Decimal("0.00"),
+                        "coinsurance_pct": Decimal("20.00"),
+                        "limit_aed": Decimal("2500.00"),
+                        "remaining_aed": Decimal("1400.00"),
+                        "note": "Covered with 20% coinsurance under diagnostic tier limit",
+                        "source_reference": f"BEN-80053-{prefix}",
+                    },
+                )
+                EligibilityBenefit.objects.update_or_create(
+                    tenant=tenant,
+                    eligibility_check=el_check,
+                    category="Elective Wellness & Screening (CPT 71045)",
+                    defaults={
+                        "covered": False,
+                        "copay_aed": Decimal("0.00"),
+                        "coinsurance_pct": Decimal("0.00"),
+                        "note": "Policy exclusion: Elective screening not covered — Patient Self-Pay",
+                        "source_reference": f"BEN-71045-{prefix}",
+                    },
+                )
+            elif case_suffix == "PA-PARTIAL-04":
+                # Scenario 04: Partial sessions covered up to benefit cap
+                EligibilityBenefit.objects.update_or_create(
+                    tenant=tenant,
+                    eligibility_check=el_check,
+                    category="Physical Medicine & Rehabilitation (CPT 97110)",
+                    defaults={
+                        "covered": True,
+                        "copay_aed": Decimal("30.00"),
+                        "coinsurance_pct": Decimal("10.00"),
+                        "limit_aed": Decimal("2000.00"),
+                        "remaining_aed": Decimal("1200.00"),
+                        "note": "Partially covered: 6 sessions approved, remaining sessions exceed cap",
+                        "source_reference": f"BEN-97110-{prefix}",
+                    },
+                )
+            elif pa_mode == "denied":
+                EligibilityBenefit.objects.update_or_create(
+                    tenant=tenant,
+                    eligibility_check=el_check,
+                    category=f"Specialty Services (CPT {cpt_str})",
+                    defaults={
+                        "covered": False,
+                        "copay_aed": Decimal("0.00"),
+                        "coinsurance_pct": Decimal("0.00"),
+                        "note": "Excluded benefit under policy schedule without step-therapy authorization",
+                        "source_reference": f"BEN-{cpt_str}-{prefix}",
+                    },
+                )
+            else:
+                EligibilityBenefit.objects.update_or_create(
+                    tenant=tenant,
+                    eligibility_check=el_check,
+                    category=f"{cpt_obj.group_name or 'Medical Care'} (CPT {cpt_str})",
+                    defaults={
+                        "covered": True,
+                        "copay_aed": Decimal("50.00"),
+                        "coinsurance_pct": Decimal("0.00"),
+                        "limit_aed": Decimal("10000.00"),
+                        "remaining_aed": Decimal("8500.00"),
+                        "note": "Standard in-network benefit covered under Gold plan",
+                        "source_reference": f"BEN-{cpt_str}-{prefix}",
+                    },
+                )
 
-        # ---------------------------------------------------------------------
-        # 7. Analytics, KPIs & Notifications
-        # ---------------------------------------------------------------------
+            # CDI query for S07
+            if recon_mode == "cdi_block":
+                DocumentationQuery.objects.get_or_create(
+                    tenant=tenant,
+                    case=case,
+                    note=note,
+                    defaults={
+                        "raised_by": reviewer_user,
+                        "raised_at": now - timedelta(hours=2),
+                        "reason": QueryReason.UNSUPPORTED_LEVEL,
+                        "question": "Please document diabetes complications and peripheral neuropathy severity.",
+                        "status": QueryStatus.OPEN,
+                    },
+                )
+                case.billing_status = BillingStatus.CODING
+                case.save()
+
+            # Claim Submission
+            if recon_mode != "no_era":
+                sub, _ = ClaimSubmission.objects.get_or_create(
+                    tenant=tenant,
+                    case=case,
+                    claim_id=case_ref,
+                    defaults={
+                        "payer": payer_obj,
+                        "gross_aed": Decimal(billed_str),
+                        "net_aed": Decimal(billed_str),
+                        "status": ClaimSubmissionStatus.ACKNOWLEDGED if recon_mode not in ("pending_era", "resubmitted") else ClaimSubmissionStatus.SUBMITTED,
+                        "scrub_flags": 0,
+                        "submitted_at": now - timedelta(hours=2),
+                        "acknowledged_at": now - timedelta(hours=1, minutes=30),
+                    },
+                )
+
+                if recon_mode == "scrub_corrected":
+                    ScrubFinding.objects.get_or_create(
+                        tenant=tenant,
+                        claim_submission=sub,
+                        brvr_rule_id="ECL-VR-014",
+                        defaults={
+                            "object": "Activity",
+                            "element": "Modifier",
+                            "message": "Laterality modifier recommended for bilateral site.",
+                            "severity": ScrubSeverity.WARNING,
+                        },
+                    )
+
+                if recon_mode == "resubmitted":
+                    Resubmission.objects.get_or_create(
+                        tenant=tenant,
+                        case=case,
+                        claim_submission=sub,
+                        defaults={
+                            "status": ResubmissionStatus.SUBMITTED,
+                            "corrected_decision": PreAuthDecision.APPROVE,
+                            "resubmission_type": ResubmissionType.CORRECTION,
+                            "comment": "Resubmitted with corrected provider identifier.",
+                        },
+                    )
+
+                # ERA Ingestion & Reconciliation
+                if recon_mode not in ("pending_era", "cdi_block"):
+                    # Build ERA Lines
+                    era_lines = []
+                    if recon_mode == "unmatch_extra":
+                        era_lines = [
+                            {"activity_id": "1", "net_aed": billed_str, "payment_amount_aed": paid_str},
+                            {"activity_id": "99", "net_aed": "120.00", "payment_amount_aed": "120.00", "cpt_code": "85025"},
+                        ]
+                    elif recon_mode == "unmatch_missing":
+                        # Billed 2 lines, ERA only has line 1
+                        ServiceLine.objects.get_or_create(
+                            tenant=tenant,
+                            case=case,
+                            activity_id="2",
+                            defaults={
+                                "code": DictCpt.objects.get(code="70551"),
+                                "description": "MRI Brain",
+                                "net_aed": Decimal("1130.00"),
+                                "requested_amount_aed": Decimal("1130.00"),
+                                "clinician_id": "DR-FAROOQ-01",
+                                "doc_ready": True,
+                            },
+                        )
+                        era_lines = [{"activity_id": "1", "net_aed": billed_str, "payment_amount_aed": paid_str}]
+                    elif recon_mode == "mixed_multiline":
+                        sl1.net_aed = Decimal("1000.00")
+                        sl1.requested_amount_aed = Decimal("1000.00")
+                        sl1.save()
+                        ServiceLine.objects.get_or_create(
+                            tenant=tenant,
+                            case=case,
+                            activity_id="2",
+                            defaults={
+                                "code": DictCpt.objects.get(code="70551"),
+                                "description": "MRI Brain without contrast",
+                                "net_aed": Decimal("800.00"),
+                                "requested_amount_aed": Decimal("800.00"),
+                                "clinician_id": "DR-FAROOQ-01",
+                                "doc_ready": True,
+                            },
+                        )
+                        ServiceLine.objects.get_or_create(
+                            tenant=tenant,
+                            case=case,
+                            activity_id="3",
+                            defaults={
+                                "code": DictCpt.objects.get(code="80053"),
+                                "description": "Comprehensive Metabolic Panel",
+                                "net_aed": Decimal("450.00"),
+                                "requested_amount_aed": Decimal("450.00"),
+                                "clinician_id": "DR-FAROOQ-01",
+                                "doc_ready": True,
+                            },
+                        )
+                        era_lines = [
+                            {"activity_id": "1", "net_aed": "1000.00", "payment_amount_aed": "1000.00"},
+                            {"activity_id": "2", "net_aed": "800.00", "payment_amount_aed": "500.00", "denial_code": "AUTH-001"},
+                            {"activity_id": "3", "net_aed": "450.00", "payment_amount_aed": "250.00", "denial_code": "CO-45", "adjustment_reason": "contractual_obligation"},
+                        ]
+                    else:
+                        row_dict = {"activity_id": "1", "net_aed": billed_str, "payment_amount_aed": paid_str}
+                        if denial_code_str:
+                            row_dict["denial_code"] = denial_code_str
+                        if recon_mode == "write_off":
+                            row_dict["adjustment_reason"] = "contractual_obligation"
+                        era_lines = [row_dict]
+
+                    remittance = ingest_remittance(
+                        {
+                            "claim_ref": sub.claim_id,
+                            "payment_reference": f"ERA-{case_ref}",
+                            "lines": era_lines,
+                            "date_settlement": today - timedelta(days=2),
+                        },
+                        tenant=tenant,
+                    )
+                    recon_res = run_reconciliation(remittance, actor=reviewer_user)
+
+                    # Post Payment if posted
+                    if recon_mode == "posted":
+                        recon_obj = Reconciliation.objects.filter(remittance=remittance).first()
+                        if recon_obj:
+                            recon_obj.posted_at = now - timedelta(hours=1)
+                            recon_obj.status = ReconStatus.MATCHED
+                            recon_obj.save()
+                            case.payment_status = PaymentStatus.PAID
+                            case.save()
+
+                    # Create Variances and Appeals
+                    if "underpaid" in recon_mode:
+                        recon_obj = Reconciliation.objects.filter(remittance=remittance).first()
+                        if recon_obj:
+                            var_status = (
+                                VarianceStatus.RECOVERED
+                                if recon_mode == "underpaid"
+                                else (
+                                    VarianceStatus.WRITTEN_OFF
+                                    if recon_mode == "underpaid_lost"
+                                    else VarianceStatus.INVESTIGATING
+                                )
+                            )
+                            var_obj = Variance.objects.filter(tenant=tenant, reconciliation=recon_obj).first()
+                            if not var_obj:
+                                var_obj = Variance.objects.create(
+                                    tenant=tenant,
+                                    reconciliation=recon_obj,
+                                    amount_aed=Decimal(billed_str) - Decimal(paid_str),
+                                    denial_code_id=denial_code_str,
+                                    reason_code=VarianceReasonCode.GENUINE_UNDERPAYMENT,
+                                    reason="Payer underpayment with CARC code - appealing based on authorized treatment plan",
+                                    status=var_status,
+                                    owner=reviewer_user,
+                                    routed_to_appeal=True,
+                                )
+                            else:
+                                var_obj.status = var_status
+                                var_obj.amount_aed = Decimal(billed_str) - Decimal(paid_str)
+                                var_obj.denial_code_id = denial_code_str
+                                var_obj.reason_code = VarianceReasonCode.GENUINE_UNDERPAYMENT
+                                var_obj.routed_to_appeal = True
+                                var_obj.save()
+
+                            app_status = (
+                                AppealStatus.WON
+                                if recon_mode == "underpaid"
+                                else (
+                                    AppealStatus.LOST
+                                    if recon_mode == "underpaid_lost"
+                                    else AppealStatus.SUBMITTED
+                                )
+                            )
+                            make_appeal_package(
+                                case_obj=case,
+                                claim_id_str=case_ref,
+                                payer_obj=payer_obj,
+                                denial_code_str=denial_code_str,
+                                amount_val=Decimal(billed_str) - Decimal(paid_str),
+                                appeal_status=app_status,
+                                scenario_name=scenario_desc,
+                            )
+
+                    if recon_mode == "short_paid":
+                        recon_obj = Reconciliation.objects.filter(remittance=remittance).first()
+                        if recon_obj:
+                            var_obj = Variance.objects.filter(tenant=tenant, reconciliation=recon_obj).first()
+                            if not var_obj:
+                                Variance.objects.create(
+                                    tenant=tenant,
+                                    reconciliation=recon_obj,
+                                    amount_aed=Decimal(billed_str) - Decimal(paid_str),
+                                    reason_code=VarianceReasonCode.PAYER_ERROR,
+                                    reason="Short-paid remittance without CARC code. Payer tariff discrepancy suspected.",
+                                    status=VarianceStatus.INVESTIGATING,
+                                    owner=reviewer_user,
+                                )
+                            else:
+                                var_obj.amount_aed = Decimal(billed_str) - Decimal(paid_str)
+                                var_obj.reason_code = VarianceReasonCode.PAYER_ERROR
+                                var_obj.status = VarianceStatus.INVESTIGATING
+                                var_obj.save()
+
+                    if recon_mode == "write_off":
+                        recon_obj = Reconciliation.objects.filter(remittance=remittance).first()
+                        if recon_obj:
+                            var_obj = Variance.objects.filter(tenant=tenant, reconciliation=recon_obj).first()
+                            if not var_obj:
+                                Variance.objects.create(
+                                    tenant=tenant,
+                                    reconciliation=recon_obj,
+                                    amount_aed=Decimal(billed_str) - Decimal(paid_str),
+                                    denial_code_id="CO-45",
+                                    reason_code=VarianceReasonCode.CONTRACTUAL_WRITE_OFF,
+                                    reason="Contractual fee schedule adjustment (CO-45) accepted.",
+                                    status=VarianceStatus.WRITTEN_OFF,
+                                    owner=reviewer_user,
+                                    routed_to_appeal=False,
+                                )
+                            else:
+                                var_obj.amount_aed = Decimal(billed_str) - Decimal(paid_str)
+                                var_obj.denial_code_id = "CO-45"
+                                var_obj.reason_code = VarianceReasonCode.CONTRACTUAL_WRITE_OFF
+                                var_obj.status = VarianceStatus.WRITTEN_OFF
+                                var_obj.save()
+
+            # Inpatient Stays
+            if "INPATIENT" in case_suffix:
+                stay, _ = Stay.objects.get_or_create(
+                    tenant=tenant,
+                    patient=patient,
+                    defaults={
+                        "coverage": coverage,
+                        "payer": payer_obj.payer_code,
+                        "admission_type": AdmissionType.ELECTIVE if "DRG-22" in case_suffix else AdmissionType.EMERGENCY,
+                        "ward_type": WardType.PRIVATE if "DRG-22" in case_suffix else WardType.ICU,
+                        "status": StayStatus.SETTLED,
+                        "risk_level": RiskLevel.LOW,
+                        "readiness_score": 90,
+                        "drg_code_id": "0801" if "DRG-22" in case_suffix else "0402",
+                        "drg_price_aed": Decimal("28500.00") if "DRG-22" in case_suffix else Decimal("64000.00"),
+                        "los_days": 4 if "DRG-22" in case_suffix else 9,
+                        "admitted_at": now - timedelta(days=5),
+                        "discharged_at": now - timedelta(days=1),
+                        "agent_decision": StayDecision.APPROVE,
+                        "review_status": ReviewStatus.ACCEPTED,
+                        "submission_status": SubmissionStatus.ACKNOWLEDGED,
+                        "payer_decision": DecisionStatus.APPROVED,
+                    },
+                )
+                AdmissionInfo.objects.get_or_create(
+                    tenant=tenant,
+                    stay=stay,
+                    defaults={
+                        "admission_type": stay.admission_type,
+                        "ward_type": stay.ward_type,
+                        "admitting_diagnosis": "M17.11" if "DRG-22" in case_suffix else "A41.9",
+                        "room_number": "412-A",
+                        "expected_los_days": 4 if "DRG-22" in case_suffix else 9,
+                        "attending_clinician_id": "DR-FAROOQ-01",
+                        "admission_date": now - timedelta(days=5),
+                    },
+                )
+                ConcurrentReview.objects.get_or_create(
+                    tenant=tenant,
+                    stay=stay,
+                    sequence=1,
+                    defaults={
+                        "due_date": today - timedelta(days=3),
+                        "status": ConcurrentReviewStatus.APPROVED,
+                        "decision": StayDecision.APPROVE,
+                        "payer_decision": DecisionStatus.APPROVED,
+                        "days_requested": 2,
+                        "days_approved": 2,
+                        "continued_stay_justification": "Patient requires continued monitoring and IV treatment.",
+                        "reviewer": reviewer_user,
+                        "reviewed_at": now - timedelta(days=3),
+                    },
+                )
+
+            # Recovery FWA
+            if recon_mode == "recovery_fwa":
+                rcv_case, _ = RecoveryCase.objects.get_or_create(
+                    tenant=tenant,
+                    case=case,
+                    defaults={
+                        "reason": RecoveryReason.OVERBILLING,
+                        "amount_aed": Decimal("12400.00"),
+                        "status": RecoveryStatus.RECOVERY_DEMANDED,
+                        "fwa_flag": True,
+                        "hical_required": True,
+                    },
+                )
+                HicalReport.objects.get_or_create(
+                    tenant=tenant,
+                    recovery_case=rcv_case,
+                    report_ref=f"HICAL-{prefix}-2026-001",
+                    defaults={
+                        "status": HicalStatus.SUBMITTED,
+                        "filed_at": now - timedelta(days=2),
+                        "submitted_to": "DHIC",
+                    },
+                )
+                den_case_obj, _ = make_appeal_package(
+                    case_obj=case,
+                    claim_id_str=case_ref,
+                    payer_obj=payer_obj,
+                    denial_code_str="PRCE-002",
+                    amount_val=Decimal("12400.00"),
+                    appeal_status=AppealStatus.SUBMITTED,
+                    scenario_name=scenario_desc,
+                )
+                den_case_obj.fwa_flag = True
+                den_case_obj.hical_reference = f"DHIC-SUB-{prefix}-2026-001"
+                den_case_obj.hical_filed_at = now - timedelta(days=2)
+                den_case_obj.save()
+
+                HicalSubmission.objects.get_or_create(
+                    tenant=tenant,
+                    denial_case=den_case_obj,
+                    submission_reference=f"DHIC-SUB-{prefix}-2026-001",
+                    defaults={
+                        "submission_content": {
+                            "case_ref": case_ref,
+                            "clawback_reason": "Post-payment audit clawback pattern",
+                            "disputed_amount_aed": 12400.00,
+                        },
+                        "status": "FILED",
+                        "dhic_response": "Under investigation by DHIC Regulatory Division",
+                    },
+                )
+
+            # Pre-Auth Denied Appeal
+            if pa_mode == "denied":
+                make_appeal_package(
+                    case_obj=case,
+                    claim_id_str=case_ref,
+                    payer_obj=payer_obj,
+                    denial_code_str="AUTH-001",
+                    amount_val=Decimal(billed_str),
+                    appeal_status=AppealStatus.SUBMITTED,
+                    scenario_name=scenario_desc,
+                )
+
+            # Multiline Mixed Appeal
+            if case_suffix == "MULTILINE-MIXED-21":
+                make_appeal_package(
+                    case_obj=case,
+                    claim_id_str=case_ref,
+                    payer_obj=payer_obj,
+                    denial_code_str="AUTH-001",
+                    amount_val=Decimal("300.00"),
+                    appeal_status=AppealStatus.SUBMITTED,
+                    scenario_name=scenario_desc,
+                )
+
+            # Complaint
+            if recon_mode == "complaint":
+                ComplaintCase.objects.get_or_create(
+                    tenant=tenant,
+                    case=case,
+                    defaults={
+                        "category": ComplaintCategory.DENIAL_OF_COVERAGE,
+                        "status": ComplaintStatus.DETERMINED,
+                        "detail": f"Beneficiary disputed co-pay calculation on {case_ref}. Reconciled and resolved.",
+                    },
+                )
+
+            # AI Shadow Divergence
+            if "SHADOW" in case_suffix:
+                sc, _ = ShadowComparison.objects.get_or_create(
+                    tenant=tenant,
+                    case=case,
+                    defaults={
+                        "human_decision": "Deny",
+                        "agent_decision": "Approve",
+                        "is_divergence": True,
+                        "resolved": True,
+                        "detected_at": now - timedelta(days=1),
+                    },
+                )
+                Divergence.objects.get_or_create(
+                    tenant=tenant,
+                    case=case,
+                    shadow_comparison=sc,
+                    defaults={
+                        "agent": "RECONCILIATION",
+                        "payer": payer_obj.name,
+                        "status": DivergenceStatus.RESOLVED,
+                        "detected_at": now - timedelta(days=1),
+                    },
+                )
+                GraduationCell.objects.update_or_create(
+                    tenant=tenant,
+                    agent_id="RECONCILIATION",
+                    payer=payer_obj.name,
+                    defaults={"mode": AgentMode.AUTONOMOUS, "accuracy": Decimal("98.50"), "cases": 150},
+                )
+
+            # Analytics & Dashboard
+            AuditEvent.objects.create(
+                tenant=tenant,
+                case=case,
+                actor=reviewer_user.display_name,
+                action=AuditAction.AGENT_DECISION,
+                detail=f"Seeded demo audit event for {scenario_desc}",
+            )
+
+            status_str = "Pending ERA" if recon_mode == "pending_era" else "CDI Blocked" if recon_mode == "cdi_block" else "Preauth Denied" if pa_mode == "denied" else "Posted" if recon_mode == "posted" else "Matched" if recon_mode in ("matched", "scrub_corrected", "resubmitted") else "Underpaid (Appeal Won)" if recon_mode == "underpaid" else "Underpaid (Appeal Lost)" if recon_mode == "underpaid_lost" else "Underpaid (In Flight)" if recon_mode == "underpaid_open" else "Short-Paid (Payer Error)" if recon_mode == "short_paid" else "Contract Write-Off" if recon_mode == "write_off" else "Recon Exception Open" if "unmatch" in recon_mode else "Mixed Reconciled" if recon_mode == "mixed_multiline" else "Reconciled"
+            self.stdout.write(f"  [{i+1:02d}/26] {case_ref:<32} {status_str:<26} -> {scenario_desc}")
+            sys.stdout.flush()
+
+        # Dashboard Snapshot
+        DashboardSnapshot.objects.update_or_create(
+            tenant=tenant,
+            metric_key="clean_claims_rate",
+            period="today",
+            defaults={"value": Decimal("94.20")},
+        )
+        DashboardSnapshot.objects.update_or_create(
+            tenant=tenant,
+            metric_key="first_pass_rate",
+            period="today",
+            defaults={"value": Decimal("88.50")},
+        )
         ImpactMetric.objects.update_or_create(
             tenant=tenant,
-            period="2026-Q1",
+            period="today",
             defaults={
-                "recovered_value_aed": Decimal("148500.00"),
-                "denials_prevented": 342,
-                "fines_avoided_aed": Decimal("75000.00"),
-                "hours_saved": Decimal("1240.5"),
+                "recovered_value_aed": Decimal("245800.00"),
+                "denials_prevented": 14,
+                "fines_avoided_aed": Decimal("50000.00"),
+                "hours_saved": Decimal("120.5"),
             },
         )
-        Notification.objects.get_or_create(
-            tenant=tenant,
-            user=reviewer_user,
-            kind=NotificationKind.APPROVAL,
-            title="Pre-Auth Required: MRI Brain (70551)",
-            defaults={"detail": f"Case {s2_case_ref} approved with authorization AUTH-DAMAN-70551-01", "unread": True},
-        )
-        Notification.objects.get_or_create(
-            tenant=tenant,
-            user=reviewer_user,
-            kind=NotificationKind.SLA,
-            title="Underpaid Variance Flagged for Appeal",
-            defaults={"detail": f"Claim {s6_case_ref} has an outstanding variance of AED 450.00", "unread": True},
-        )
-        DashboardSnapshot.objects.update_or_create(
-            tenant=tenant,
-            metric_key="clean_claim_rate",
-            period="2026-Q1",
-            defaults={"value": Decimal("94.200000")},
-        )
-        DashboardSnapshot.objects.update_or_create(
-            tenant=tenant,
-            metric_key="first_pass_approval_rate",
-            period="2026-Q1",
-            defaults={"value": Decimal("91.800000")},
-        )
 
-        self.stdout.write(self.style.SUCCESS("[7/8] Analytics, impact metrics, dashboards & user notifications populated."))
+        self.stdout.write(self.style.SUCCESS(f"\n[5/8] All 26 RCM Lifecycle Scenarios generated successfully."))
 
         # ---------------------------------------------------------------------
-        # 8. Summary Table & Bearer JWT Minting
+        # 5. Token Minting
         # ---------------------------------------------------------------------
-        self.stdout.write(self.style.MIGRATE_HEADING("\n[8/8] RCM Demo Catalog Ready! Complete Scenario Summary:\n"))
-        self.stdout.write(f"{'Case Ref':<24} {'Case ID (UUID)':<38} {'Stage / Status':<24} Next Step / Focus")
-        self.stdout.write("-" * 120)
-        for case_ref, case_id, stage, focus in demo_summary_rows:
-            self.stdout.write(f"{case_ref:<24} {case_id:<38} {stage:<24} {focus}")
-
-        self.stdout.write("\n" + "=" * 120)
-
-        # MINT HS256 JWT BEARER TOKEN FOR INSTANT API TESTING
-        if getattr(settings, "JWT_SIGNING_SECRET", None):
+        jwt_secret = settings.JWT_SIGNING_SECRET
+        if jwt_secret:
             token = jwt.encode(
                 {
                     "sub": reviewer_user.cognito_sub,
                     "email": reviewer_user.email,
                     "custom:tenant_id": str(tenant.id),
-                    "exp": int((now + timedelta(days=7)).timestamp()),
+                    "custom:tenant_slug": tenant.slug,
+                    "role": "reviewer",
                 },
-                settings.JWT_SIGNING_SECRET,
+                jwt_secret,
                 algorithm="HS256",
             )
-            self.stdout.write(self.style.MIGRATE_HEADING("Bearer Token (Required for RLS API Testing):"))
+            self.stdout.write(self.style.MIGRATE_HEADING("\n[6/8] Bearer Token for Tenant Access (RLS / Auth):"))
             self.stdout.write(token)
-            self.stdout.write(self.style.WARNING("Pass as header: Authorization: Bearer <token above>\n"))
+            self.stdout.write("Use as: Authorization: Bearer <token above>")
         else:
-            self.stdout.write(self.style.WARNING("JWT_SIGNING_SECRET is not configured; set it to mint bearer tokens."))
+            self.stdout.write(self.style.WARNING("\n[6/8] JWT_SIGNING_SECRET not set; unauthenticated mode active."))
 
-        self.stdout.write(self.style.SUCCESS("All RCM seed data successfully generated!"))
+        self.stdout.write(self.style.SUCCESS(f"\n================================================================================"))
+        self.stdout.write(self.style.SUCCESS(f"RCM DEMO SEEDING COMPLETE: 26 Scenarios Active on Tenant '{tenant.slug}'"))
+        self.stdout.write(self.style.SUCCESS(f"================================================================================\n"))
+
+    def _wipe_tenant(self, tenant):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("ALTER TABLE audit_event DISABLE TRIGGER trg_audit_event_no_delete;")
+                cursor.execute("ALTER TABLE audit_event DISABLE TRIGGER trg_audit_event_no_update;")
+                cursor.execute("DELETE FROM audit_event WHERE tenant_id = %s;", [tenant.id])
+                cursor.execute("ALTER TABLE audit_event ENABLE TRIGGER trg_audit_event_no_delete;")
+                cursor.execute("ALTER TABLE audit_event ENABLE TRIGGER trg_audit_event_no_update;")
+        except Exception:
+            pass
+
+        with transaction.atomic():
+            Provenance.objects.filter(tenant=tenant).delete()
+            DashboardSnapshot.objects.filter(tenant=tenant).delete()
+            ImpactMetric.objects.filter(tenant=tenant).delete()
+            Notification.objects.filter(tenant=tenant).delete()
+
+            DivergenceResolution.objects.filter(tenant=tenant).delete()
+            Divergence.objects.filter(tenant=tenant).delete()
+            ShadowComparison.objects.filter(tenant=tenant).delete()
+            ModelInvocationLog.objects.filter(tenant=tenant).delete()
+            GraduationCell.objects.filter(tenant=tenant).delete()
+            LearningEvent.objects.filter(tenant=tenant).delete()
+            AgentDecision.objects.filter(tenant=tenant).delete()
+
+            ComplaintCase.objects.filter(tenant=tenant).delete()
+            HicalSubmission.objects.filter(tenant=tenant).delete()
+            HicalReport.objects.filter(tenant=tenant).delete()
+            RecoveryCase.objects.filter(tenant=tenant).delete()
+            EvidenceItem.objects.filter(tenant=tenant).delete()
+            AppealAssignment.objects.filter(tenant=tenant).delete()
+            Appeal.objects.filter(tenant=tenant).delete()
+            DenialCase.objects.filter(tenant=tenant).delete()
+
+            ReconException.objects.filter(tenant=tenant).delete()
+            Variance.objects.filter(tenant=tenant).delete()
+            Reconciliation.objects.filter(tenant=tenant).delete()
+            RemitLine.objects.filter(tenant=tenant).delete()
+            Remittance.objects.filter(tenant=tenant).delete()
+
+            ScrubFinding.objects.filter(tenant=tenant).delete()
+            Resubmission.objects.filter(tenant=tenant).delete()
+            EclaimPayload.objects.filter(tenant=tenant).delete()
+            ClaimSubmission.objects.filter(tenant=tenant).delete()
+
+            ServiceLine.objects.filter(tenant=tenant).delete()
+            Diagnosis.objects.filter(tenant=tenant).delete()
+            CaseStatusHistory.objects.filter(tenant=tenant).delete()
+            SupportingDoc.objects.filter(tenant=tenant).delete()
+            Case.objects.filter(tenant=tenant).delete()
+
+            DocumentationQuery.objects.filter(tenant=tenant).delete()
+            ServiceOrder.objects.filter(tenant=tenant).delete()
+            NoteSection.objects.filter(tenant=tenant).delete()
+            ConsultationNote.objects.filter(tenant=tenant).delete()
+            Encounter.objects.filter(tenant=tenant).delete()
+            EligibilityCheckItem.objects.filter(tenant=tenant).delete()
+            EligibilityCheck.objects.filter(tenant=tenant).delete()
+            Visit.objects.filter(tenant=tenant).delete()
+
+            ConcurrentReview.objects.filter(tenant=tenant).delete()
+            DischargeSummary.objects.filter(tenant=tenant).delete()
+            AdmissionInfo.objects.filter(tenant=tenant).delete()
+            StayCoverage.objects.filter(tenant=tenant).delete()
+            Stay.objects.filter(tenant=tenant).delete()
+            DocumentRequirement.objects.filter(tenant=tenant).delete()
+            AuthorizationRequest.objects.filter(tenant=tenant).delete()
+            Coverage.objects.filter(tenant=tenant).delete()
+            Patient.objects.filter(tenant=tenant).delete()

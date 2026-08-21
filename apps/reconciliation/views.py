@@ -76,6 +76,47 @@ class RemittanceWorklistView(APIView):
         page = attach_worklist_context(list(qs[:200]))
         return Response(RemittanceWorklistSerializer(page, many=True).data)
 
+# interface AuthenticatedRequest extends Request {
+#   user?: {
+#     tenantId?: string;
+#     organizationId?: string;
+#   };
+# }
+
+# export async function getRemittanceWorklist(
+#   req: AuthenticatedRequest, 
+#   res: Response
+# ): Promise<Response> {
+#   try {
+#     const tenantId = req.user?.tenantId ?? req.user?.organizationId;
+
+#     const remittances = await prisma.remittance.findMany({
+#       where: {
+#         ...(tenantId ? { tenantId } : {})
+#       },
+#       include: {
+#         claimSubmission: {
+#           include: {
+#             case: true,
+#             payer: true,
+#           }
+#         },
+#         lines: true,
+#       },
+#       orderBy: {
+#         receivedAt: 'desc',
+#       },
+#       take: 200, // list(qs[:200])
+#     });
+#     const enrichedPage = await attachWorklistContext(remittances);
+#     // Zod serialization/validation (replaces DRF Serializer(many=True).data)
+#     const serializedData: RemittanceWorklistDTO[] = RemittanceWorklistOutputSchema.array().parse(enrichedPage);
+#     return res.status(200).json(serializedData);
+#   } catch (error) {
+#     return res.status(500).json({ message: 'Internal Server Error' });
+#   }
+# }
+
 
 class ReconciliationDetailView(APIView):
     @extend_schema(tags=["reconciliation"], responses={200: RemittanceSerializer})
@@ -174,13 +215,18 @@ class ReconciliationFlagVarianceView(APIView):
             denial = DenialCase.objects.filter(appeals__id=variance.appeal_id).first()
             if denial is not None:
                 denial_payload = denial_fe_payload(denial)
+        appeal_display_id = (
+            denial_payload.get("id")
+            if denial_payload
+            else (str(variance.appeal_id) if variance.appeal_id else None)
+        )
         return Response(
             {
                 "claim_status": claim.status,
                 "payment_status": claim.payment_status,
                 "variance": VarianceSerializer(variance).data,
                 "denial_routed": variance.routed_to_appeal,
-                "appeal_id": str(variance.appeal_id) if variance.appeal_id else None,
+                "appeal_id": appeal_display_id,
                 "denial": denial_payload,
             }
         )

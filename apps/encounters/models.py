@@ -273,7 +273,13 @@ class ServiceOrder(TenantScopedModel):
     is_time_based = models.BooleanField(default=False)
     started_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
-    measured_minutes = models.IntegerField(null=True, blank=True)
+    measured_minutes = models.GeneratedField(
+        expression=models.F("is_time_based"),
+        output_field=models.IntegerField(null=True),
+        db_persist=True,
+        null=True,
+        blank=True,
+    )
     units = models.IntegerField(null=True, blank=True)
     performed_at = models.DateTimeField(null=True, blank=True)
 
