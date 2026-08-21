@@ -1,11 +1,10 @@
 {
-  "name": "node-backend",
+  "name": "node-medexa-backend",
   "version": "0.1.0",
   "description": "Medexa NestJS backend — modular monolith (Bedrock AI, Aurora Postgres, ECS Fargate)",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "dev": "nest start --watch",
     "build": "nest build",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -18,16 +17,15 @@
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.758.0",
-    "@aws-sdk/client-s3": "^3.758.0",
     "@aws-sdk/client-sfn": "^3.758.0",
     "@aws-sdk/client-sqs": "^3.758.0",
+    "@aws-sdk/client-s3": "^3.758.0",
     "@nestjs/common": "^11.0.12",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.0.12",
     "@nestjs/platform-express": "^11.0.12",
     "@nestjs/swagger": "^11.1.1",
     "@nestjs/terminus": "^11.0.0",
-    "@prisma/client": "^7.9.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
     "ioredis": "^5.6.0",
@@ -42,25 +40,18 @@
     "@types/jest": "^29.5.14",
     "@types/node": "^22.13.10",
     "jest": "^29.7.0",
-    "prisma": "^7.9.1",
     "ts-jest": "^29.2.6",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.2"
   },
   "jest": {
-    "moduleFileExtensions": [
-      "js",
-      "json",
-      "ts"
-    ],
+    "moduleFileExtensions": ["js", "json", "ts"],
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },
-    "collectCoverageFrom": [
-      "**/*.(t|j)s"
-    ],
+    "collectCoverageFrom": ["**/*.(t|j)s"],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"
   }
