@@ -1,30 +1,56 @@
 import type {
-  EligibilityOperationContract,
-  EligibilityResultContract,
-  PayerEligibilityResult,
-  VisitEligibilityContext,
+  EligibilityOutcome,
+  EligibilityBenefitSnapshot,
 } from "../domain/eligibility.types.js";
 
-export interface EligibilityPayerAdapter {
-  lookup(payload: unknown, operationId: string, scenario: string): Promise<PayerEligibilityResult>;
-}
 
-export interface EligibilityVisitRepository {
-  getVisit(tenantId: string, visitId: string): Promise<VisitEligibilityContext | null>;
-}
-
-export interface ExecuteEligibilityInput {
+export interface EligibilityRequest {
   tenantId: string;
-  visitId: string;
-  actorId: string;
-  scenario?: string | null;
-  idempotencyKey?: string | null;
+
+  patient: {
+    id: string;
+    dateOfBirth?: string;
+    gender?: string;
+    fullName?: string;
+  };
+
+  coverage: {
+    memberId: string;
+    payerId: string;
+  };
+
+  service: {
+    code: string;
+    date: string;
+    description?: string;
+  };
 }
 
-export interface ExecuteEligibilityUseCase {
-  execute(input: ExecuteEligibilityInput): Promise<EligibilityOperationContract>;
+
+export interface EligibilityScoreBreakdown {
+  membershipActive: number;
+  coverageValid: number;
+  demographicMatch: number;
+  procedureCovered: number;
+  total: number;
 }
 
-export interface CurrentEligibilityUseCase {
-  getCurrent(tenantId: string, visitId: string): Promise<EligibilityResultContract>;
+
+export interface EligibilityResponse {
+  outcome: EligibilityOutcome;
+
+  score: EligibilityScoreBreakdown;
+
+  benefits: EligibilityBenefitSnapshot[];
+
+  audit: {
+    checkedAt: string;
+  };
+}
+
+
+export interface EligibilityUseCase {
+  execute(
+    request: EligibilityRequest
+  ): Promise<EligibilityResponse>;
 }
