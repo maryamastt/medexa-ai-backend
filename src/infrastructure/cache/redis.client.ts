@@ -1,27 +1,78 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import Redis from 'ioredis';
+import { currentTenantId } from '../../common/tenancy/tenant-context';
 
 /**
- * ElastiCache Redis stub — sessions, locks, idempotency keys, rules cache.
+ * ElastiCache Redis — sessions, locks, idempotency keys, rules cache.
  * Metadata / tokens only; do not put clear PHI in Redis.
+ * Stub when REDIS_URL is unset.
  */
 @Injectable()
 export class RedisClient implements OnModuleDestroy {
   private readonly logger = new Logger(RedisClient.name);
+  private redis: Redis | null = null;
 
-  constructor(private readonly config: ConfigService) {
-    this.logger.debug(`Redis URL configured: ${this.config.get('redis.url')}`);
+  constructor(private readonly config: ConfigService) {}
+
+  get configured(): boolean {
+    return Boolean(this.config.get<string>('redis.url'));
   }
 
-  async get(_key: string): Promise<string | null> {
-    return null;
+  private async ensure(): Promise<Redis | null> {
+    if (!this.configured) return null;
+    if (this.redis) return this.redis;
+    const url = this.config.get<string>('redis.url')!;
+    try {
+      this.redis = new Redis(url, {
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+        enableOfflineQueue: false,
+      });
+      await this.redis.connect();
+      return this.redis;
+    } catch (err) {
+      this.logger.warn(
+        `Redis connect failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      this.redis = null;
+      return null;
+    }
   }
 
-  async set(_key: string, _value: string, _ttlSeconds?: number): Promise<void> {
-    // Skeleton — wire ioredis when Redis is available locally / in AWS.
+  private prefix(key: string): string {
+    const tenant = currentTenantId() ?? 'public';
+    return `t:${tenant}:${key}`;
+  }
+
+  async get(key: string): Promise<string | null> {
+    const r = await this.ensure();
+    if (!r) return null;
+    return r.get(this.prefix(key));
+  }
+
+  async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
+    const r = await this.ensure();
+    if (!r) return;
+    const k = this.prefix(key);
+    if (ttlSeconds && ttlSeconds > 0) {
+      await r.set(k, value, 'EX', ttlSeconds);
+    } else {
+      await r.set(k, value);
+    }
+  }
+
+  async ping(): Promise<boolean> {
+    const r = await this.ensure();
+    if (!r) return false;
+    const pong = await r.ping();
+    return pong === 'PONG';
   }
 
   async onModuleDestroy() {
-    // close connection when implemented
+    if (this.redis) {
+      await this.redis.quit().catch(() => undefined);
+      this.redis = null;
+    }
   }
 }

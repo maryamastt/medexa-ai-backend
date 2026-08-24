@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { RemittanceIngestDto } from '../dto/ingest-remittance.dto';
 import {
   ClaimSubmissionReference,
@@ -61,7 +62,7 @@ export class RemittanceIngestService {
 
     const now = new Date();
     const settlementDate = dateSettlement ? new Date(dateSettlement) : now;
-    const remittanceId = `remit-${Date.now()}`;
+    const remittanceId = randomUUID();
     const quarantinedErrors: string[] = [];
     const remitLines: RemitLineEntity[] = [];
 
@@ -97,7 +98,7 @@ export class RemittanceIngestService {
           lineDto.adjustmentReason ?? lineDto.adjustment_reason;
 
         remitLines.push({
-          id: `line-${remittanceId}-${idx + 1}`,
+          id: randomUUID(),
           tenantId: options.tenantId,
           remittanceId,
           activityId,
@@ -147,7 +148,7 @@ export class RemittanceIngestService {
     };
 
     const reconciliation: ReconciliationEntity = {
-      id: `recon-${remittanceId}`,
+      id: randomUUID(),
       tenantId: options.tenantId,
       caseId: options.claimSubmission.caseId,
       claimId: options.claimSubmission.claimId,

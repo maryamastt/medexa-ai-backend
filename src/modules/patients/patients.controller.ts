@@ -16,12 +16,14 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { Prisma } from '@prisma/client';
 import { PatientIngestDto } from './dto/patient-ingest.dto';
 import { PatientLookupDto, PatientReidentifyDto } from './dto/patient-lookup.dto';
 import { PatientsService } from './patients.service';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { CheckInReadService } from '../encounters/check-in-read.service';
+import { currentTenantId } from '../../common/tenancy/tenant-context';
 
 @ApiTags('patients')
 @ApiBearerAuth()
@@ -47,7 +49,7 @@ export class PatientsController {
     @Headers('x-tenant-id') tenantHeader?: string,
     @Headers('x-user-id') userHeader?: string,
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     const actor = userHeader ?? 'system';
     return this.service.ingestPatient(dto, tenantId, actor);
   }
@@ -55,7 +57,7 @@ export class PatientsController {
   @Get(['patients', 'api/patients'])
   @ApiOperation({ summary: 'List Patients in Tenant Context' })
   async listPatients(@Headers('x-tenant-id') tenantHeader?: string) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     const data = await this.service.listPatients(tenantId);
     return { data, nextCursor: null, hasMore: false };
   }
@@ -69,10 +71,12 @@ export class PatientsController {
   })
   async lookupPatient(
     @Body() dto: PatientLookupDto,
-    @CurrentTenant() tenant: { id: string },
+    @CurrentTenant() tenant: { id: string } | undefined,
+    @Headers('x-tenant-id') tenantHeader?: string,
   ) {
+    const tenantId = tenant?.id ?? currentTenantId() ?? tenantHeader ?? 'tenant-default';
     try {
-      const patient = await this.service.lookupPatient(dto, tenant.id);
+      const patient = await this.service.lookupPatient(dto, tenantId);
       return {
         ...patient,
         name: { text: patient.fullName },
@@ -80,8 +84,28 @@ export class PatientsController {
         gender: patient.gender ?? 'UNKNOWN',
       };
     } catch (error) {
-      if (!(error instanceof NotFoundException) || !dto.value) throw error;
-      return this.checkInReads.lookupPatientByEmiratesId(tenant.id, dto.value);
+      const prismaMeta =
+        error instanceof Prisma.PrismaClientKnownRequestError
+          ? (error.meta as
+              | {
+                  modelName?: unknown;
+                  driverAdapterError?: { cause?: { column?: unknown } };
+                }
+              | undefined)
+          : undefined;
+      const missingCompactEmiratesIdColumn =
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2022' &&
+        prismaMeta?.modelName === 'Patient' &&
+        prismaMeta.driverAdapterError?.cause?.column === 'patient.emirates_id';
+      if (
+        !dto.value ||
+        (!(error instanceof NotFoundException) &&
+          !missingCompactEmiratesIdColumn)
+      ) {
+        throw error;
+      }
+      return this.checkInReads.lookupPatientByEmiratesId(tenantId, dto.value);
     }
   }
 
@@ -92,7 +116,7 @@ export class PatientsController {
     @Param('id') id: string,
     @Headers('x-tenant-id') tenantHeader?: string,
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     return this.service.getPatientById(id, tenantId);
   }
 
@@ -108,7 +132,7 @@ export class PatientsController {
     @Headers('x-tenant-id') tenantHeader?: string,
     @Headers('x-user-id') userHeader?: string,
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     const actor = userHeader ?? 'clinician';
     return this.service.reidentifyPatient(id, dto, tenantId, actor);
   }

@@ -7,6 +7,9 @@ import { QueueModule } from './queue/queue.module';
 import { CacheModule } from './cache/cache.module';
 import { StorageModule } from './storage/storage.module';
 import { IdentityModule } from './identity/identity.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { PrismaModule as DatabasePrismaModule } from './database/prisma.module';
+import { EventsModule } from './events/events.module';
 import { DatabaseModule } from './database/database.module';
 
 /**
@@ -16,6 +19,9 @@ import { DatabaseModule } from './database/database.module';
  */
 @Module({
   imports: [
+    PrismaModule,
+    DatabasePrismaModule,
+    DatabaseModule,
     BedrockModule,
     DeidentificationModule,
     RulesEngineModule,
@@ -24,9 +30,12 @@ import { DatabaseModule } from './database/database.module';
     CacheModule,
     StorageModule,
     IdentityModule,
-    DatabaseModule,
+    EventsModule,
   ],
   exports: [
+    PrismaModule,
+    DatabasePrismaModule,
+    DatabaseModule,
     BedrockModule,
     DeidentificationModule,
     RulesEngineModule,
@@ -35,6 +44,7 @@ import { DatabaseModule } from './database/database.module';
     CacheModule,
     StorageModule,
     IdentityModule,
+    EventsModule,
   ],
 })
 export class InfrastructureModule {}

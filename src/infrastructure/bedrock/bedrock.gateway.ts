@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import {
+  BedrockRuntimeClient,
+  ConverseCommand,
+} from '@aws-sdk/client-bedrock-runtime';
 import { BedrockModelRole } from './models';
 
 export interface BedrockInvokeInput {
@@ -23,8 +27,18 @@ export interface BedrockInvokeResult {
 @Injectable()
 export class BedrockGateway {
   private readonly logger = new Logger(BedrockGateway.name);
+  private client: BedrockRuntimeClient | null = null;
 
   constructor(private readonly config: ConfigService) {}
+
+  private sdk(): BedrockRuntimeClient {
+    if (!this.client) {
+      this.client = new BedrockRuntimeClient({
+        region: this.config.get<string>('aws.region') ?? 'me-central-1',
+      });
+    }
+    return this.client;
+  }
 
   async invoke(input: BedrockInvokeInput): Promise<BedrockInvokeResult> {
     const modelId =
@@ -41,12 +55,38 @@ export class BedrockGateway {
       };
     }
 
-    // Skeleton: real BedrockRuntimeClient invoke goes here (Converse / InvokeModel).
-    this.logger.debug(`Bedrock invoke stub model=${modelId} role=${input.role}`);
-    return {
-      text: '[stub] Bedrock invoke not implemented yet.',
-      modelId,
-      stub: true,
-    };
+    try {
+      const response = await this.sdk().send(
+        new ConverseCommand({
+          modelId,
+          messages: [
+            {
+              role: 'user',
+              content: [{ text: input.tokenizedPrompt }],
+            },
+          ],
+          system: input.systemPrompt
+            ? [{ text: input.systemPrompt }]
+            : undefined,
+          inferenceConfig: {
+            maxTokens: input.maxTokens ?? 1024,
+          },
+        }),
+      );
+      const text =
+        response.output?.message?.content
+          ?.map((c) => ('text' in c ? c.text ?? '' : ''))
+          .join('') ?? '';
+      return { text, modelId, stub: false };
+    } catch (err) {
+      this.logger.warn(
+        `Bedrock Converse failed model=${modelId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return {
+        text: `[stub] Bedrock invoke failed: ${err instanceof Error ? err.message : String(err)}`,
+        modelId,
+        stub: true,
+      };
+    }
   }
 }

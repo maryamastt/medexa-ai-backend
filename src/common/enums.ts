@@ -1,6 +1,7 @@
 /**
  * Shared enums aligned with Medexa claim / agent contracts.
- * Expand as domain models land from the Medexa API contract.
+ * Claim Submission persistence + API status mapping:
+ *   ./claim-submission/status-mapping.ts
  */
 export enum AgentMode {
   AUTOMATIC = 'AUTOMATIC',
@@ -23,3 +24,20 @@ export enum ClaimLifecycleStage {
   RECONCILIATION = 'RECONCILIATION',
   APPEALS = 'APPEALS',
 }
+
+export {
+  SubmissionApiStatus,
+  mapDbStatusToApi,
+  mapDbSeverityToApi,
+  isAwaitRemittance,
+  AWAIT_REMITTANCE_CASE_SUBMISSION_STATUS,
+} from './claim-submission/status-mapping';
+
+/** WP-24/25 persistence enums — source of truth is prisma/schema.prisma. */
+export {
+  DocumentKind,
+  DocumentScanStatus,
+  EncounterType,
+  DiagnosisType,
+  ActivityCodeSystem,
+} from '@prisma/client';

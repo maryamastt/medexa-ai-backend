@@ -1,0 +1,123 @@
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import {
+  isUuid,
+  tenantAls,
+  type TenantStore,
+} from '../../common/tenancy/tenant-context';
+
+export type DbClient = PrismaClient | Prisma.TransactionClient;
+
+@Injectable()
+export class PrismaService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(PrismaService.name);
+  private pool: Pool | null = null;
+  private client: PrismaClient | null = null;
+
+  constructor(private readonly config: ConfigService) {}
+
+  get enabled(): boolean {
+    return (
+      Boolean(this.config.get<string>('database.url')) &&
+      !process.env.JEST_WORKER_ID
+    );
+  }
+
+  /** True when Prisma is connected and tenantId is a UUID (safe for @db.Uuid columns). */
+  canPersist(tenantId: string): boolean {
+    return this.enabled && this.client != null && isUuid(tenantId);
+  }
+
+  async onModuleInit() {
+    if (!this.enabled) {
+      this.logger.warn('Prisma disabled (no DATABASE_URL or running under Jest)');
+      return;
+    }
+    const url = this.config.get<string>('database.url')!;
+    this.pool = new Pool({
+      connectionString: url,
+      connectionTimeoutMillis: 5000,
+      max: 10,
+    });
+    const adapter = new PrismaPg(this.pool);
+    this.client = new PrismaClient({ adapter });
+    await this.client.$connect();
+    this.logger.log('Prisma connected');
+  }
+
+  async onModuleDestroy() {
+    await this.client?.$disconnect();
+    await this.pool?.end();
+  }
+
+  /** Unscoped client — health checks / bootstrap only. */
+  get raw(): PrismaClient {
+    if (!this.client) {
+      throw new ForbiddenException('Database is not configured');
+    }
+    return this.client;
+  }
+
+  /**
+   * Tenant-scoped client. Prefer ALS transaction from runWithTenant;
+   * fail closed if a tenant-bound query runs without tenant context.
+   */
+  get db(): DbClient {
+    const store = tenantAls.getStore();
+    if (store?.tx) return store.tx;
+    if (!store?.tenantId) {
+      throw new ForbiddenException('tenant context required for database access');
+    }
+    if (!this.client) {
+      throw new ForbiddenException('Database is not configured');
+    }
+    return this.client;
+  }
+
+  async applyTenantGuc(
+    tx: Prisma.TransactionClient,
+    store: Pick<TenantStore, 'tenantId' | 'userId' | 'role'>,
+  ): Promise<void> {
+    if (!isUuid(store.tenantId)) {
+      throw new ForbiddenException('tenant_id must be a UUID');
+    }
+    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${store.tenantId}, true)`;
+    if (store.userId && isUuid(store.userId)) {
+      await tx.$executeRaw`SELECT set_config('app.user_id', ${store.userId}, true)`;
+    }
+    if (store.role) {
+      await tx.$executeRaw`SELECT set_config('app.role', ${store.role}, true)`;
+    }
+  }
+
+  async runWithTenant<T>(
+    store: Omit<TenantStore, 'tx'>,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.enabled || !this.client) {
+      return tenantAls.run(store, fn);
+    }
+    return this.client.$transaction(
+      async (tx) => {
+        await this.applyTenantGuc(tx, store);
+        return tenantAls.run({ ...store, tx }, fn);
+      },
+      { maxWait: 10_000, timeout: 60_000 },
+    );
+  }
+
+  async ping(): Promise<boolean> {
+    if (!this.client) return false;
+    await this.client.$queryRaw`SELECT 1`;
+    return true;
+  }
+}

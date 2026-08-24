@@ -1,46 +1,132 @@
-import { Body, Controller, Get, Headers, Param, Post, Res } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
-import { Response } from 'express';
-import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { RequirePermission } from '../../common/decorators/permissions.decorator';
-import { EligibilityService } from '../eligibility/eligibility.service';
-import { AuthenticatedUser } from '../eligibility/eligibility.types';
-import { CreateVisitDto } from './dto/create-visit.dto';
-import { EncountersService, mapVisit } from './encounters.service';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
+import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
+import { TenancyService } from '../../common/tenancy/tenancy.service';
+import {
+  CreateEncounterDto,
+  ReplaceDiagnosesDto,
+  ReplaceServiceLinesDto,
+  UpdateEncounterDto,
+} from './dto/encounter.dto';
+import { EncountersService } from './encounters.service';
 
-@ApiTags('visits')
-@Controller()
+@ApiTags('encounters')
+@Controller('encounters')
 export class EncountersController {
-  constructor(private readonly service: EncountersService, private readonly eligibility: EligibilityService) {}
+  constructor(
+    private readonly service: EncountersService,
+    private readonly tenancy: TenancyService,
+  ) {}
 
-  @Get('encounters/status') status() { return this.service.status(); }
+  private tenantId(req: Request): string | undefined {
+    return this.tenancy.resolveTenantId(req.headers as Record<string, string>) ?? undefined;
+  }
 
-  @Get('visits')
-  @RequirePermission('eligibility:read')
-  list(@CurrentTenant() tenant: { id: string }) { return this.service.list(tenant.id); }
-
-  @Get('visits/:visitId')
-  @RequirePermission('eligibility:read')
-  get(@Param('visitId') visitId: string, @CurrentTenant() tenant: { id: string }) { return this.service.get(tenant.id, visitId); }
-
-  @Post('visits')
-  @RequirePermission('eligibility:run')
-  async create(
-    @Body() input: CreateVisitDto,
-    @CurrentTenant() tenant: { id: string },
-    @CurrentUser() user: AuthenticatedUser,
-    @Headers('x-eligibility-scenario') scenario: string | undefined,
-    @Res({ passthrough: true }) response: Response,
+  @Post()
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Create encounter (WP-24)' })
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  create(
+    @Body() body: CreateEncounterDto,
+    @Req() req: Request,
+    @Headers('idempotency-key') idempotencyKey?: string,
+    @Headers('x-actor') actor?: string,
   ) {
-    const result = await this.service.create(tenant.id, user.id, input);
-    const data = { ...mapVisit(result.visit), reused: result.reused };
-    const eligibilityOperation = result.visit.coverageId
-      ? result.reused
-        ? { ...(await this.eligibility.current(tenant.id, result.visit.id)), idempotentReplay: true }
-        : await this.eligibility.run(tenant.id, result.visit.id, user, scenario)
-      : null;
-    response.status(result.reused ? 200 : 201);
-    return { ...data, eligibilityOperation, eligibilityState: eligibilityOperation?.outcome ?? result.visit.eligibilityState };
+    return this.service.create(body, this.tenantId(req), actor ?? 'system', idempotencyKey);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'List encounters (WP-24)' })
+  list(
+    @Req() req: Request,
+    @Query('patientId') patientId?: string,
+    @Query('class') encounterClass?: string,
+    @Query('facilityId') facilityId?: string,
+    @Query('status') status?: 'OPEN' | 'ATTESTED',
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.service.list(this.tenantId(req), {
+      patientId,
+      class: encounterClass,
+      facilityId,
+      status,
+      from,
+      to,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+    });
+  }
+
+  @Get(':encounterId')
+  @ApiOperation({ summary: 'Get encounter with diagnoses, lines, docs (WP-24)' })
+  getOne(@Param('encounterId', ParseUUIDPipe) encounterId: string, @Req() req: Request) {
+    return this.service.getOne(encounterId, this.tenantId(req));
+  }
+
+  @Patch(':encounterId')
+  @ApiOperation({ summary: 'Patch encounter header fields (WP-24)' })
+  @ApiHeader({ name: 'If-Match', required: true })
+  patch(
+    @Param('encounterId', ParseUUIDPipe) encounterId: string,
+    @Body() body: UpdateEncounterDto,
+    @Req() req: Request,
+    @Headers('if-match') ifMatch?: string,
+    @Headers('x-actor') actor?: string,
+  ) {
+    return this.service.patch(encounterId, body, this.tenantId(req), actor ?? 'system', ifMatch);
+  }
+
+  @Put(':encounterId/diagnoses')
+  @ApiOperation({ summary: 'Replace diagnoses set (WP-24)' })
+  @ApiHeader({ name: 'If-Match', required: true })
+  replaceDiagnoses(
+    @Param('encounterId', ParseUUIDPipe) encounterId: string,
+    @Body() body: ReplaceDiagnosesDto,
+    @Req() req: Request,
+    @Headers('if-match') ifMatch?: string,
+    @Headers('x-actor') actor?: string,
+  ) {
+    return this.service.replaceDiagnoses(
+      encounterId,
+      body,
+      this.tenantId(req),
+      actor ?? 'system',
+      ifMatch,
+    );
+  }
+
+  @Put(':encounterId/service-lines')
+  @ApiOperation({ summary: 'Replace service lines set (WP-24)' })
+  @ApiHeader({ name: 'If-Match', required: true })
+  replaceServiceLines(
+    @Param('encounterId', ParseUUIDPipe) encounterId: string,
+    @Body() body: ReplaceServiceLinesDto,
+    @Req() req: Request,
+    @Headers('if-match') ifMatch?: string,
+    @Headers('x-actor') actor?: string,
+  ) {
+    return this.service.replaceServiceLines(
+      encounterId,
+      body,
+      this.tenantId(req),
+      actor ?? 'system',
+      ifMatch,
+    );
   }
 }

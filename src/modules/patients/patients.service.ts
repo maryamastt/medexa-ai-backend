@@ -3,9 +3,12 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { PatientIngestDto } from './dto/patient-ingest.dto';
 import { PatientLookupDto, PatientReidentifyDto } from './dto/patient-lookup.dto';
 import { PatientApiResponse, PatientEntity } from './entities/patient.entity';
@@ -19,6 +22,29 @@ import {
   validateEmiratesId,
 } from './utils/emirates-id.util';
 
+const PATIENT_PERSISTED_SELECT = {
+  id: true,
+  tenantId: true,
+  emiratesIdEnc: true,
+  emiratesIdHash: true,
+  mrn: true,
+  fullNameEnc: true,
+  dateOfBirth: true,
+  gender: true,
+  nationality: true,
+  contactPhoneEnc: true,
+  contactEmail: true,
+  passportNumberEnc: true,
+  city: true,
+  fhirPatientId: true,
+  source: true,
+  createdBy: true,
+  updatedBy: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+} satisfies Prisma.PatientSelect;
+
 /**
  * WP-22: Patient Data Ingestion Connector
  * Ingests patient demographic and identity records into tenant-isolated canonical store,
@@ -27,6 +53,82 @@ import {
 @Injectable()
 export class PatientsService {
   private readonly patients = new Map<string, PatientEntity>();
+
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  private persistEnabled(tenantId: string): boolean {
+    return Boolean(this.prisma?.canPersist(tenantId));
+  }
+
+  private async ensureTenant(tenantId: string): Promise<void> {
+    if (!this.prisma) return;
+    await this.prisma.db.tenant.upsert({
+      where: { id: tenantId },
+      create: {
+        id: tenantId,
+        name: 'Dev Tenant',
+        slug: `tenant-${tenantId.slice(0, 8)}`,
+      },
+      update: {},
+    });
+  }
+
+  private asBytes(value: Buffer | Uint8Array | null | undefined): Uint8Array<ArrayBuffer> | null {
+    if (!value) return null;
+    const copy = new Uint8Array(value.byteLength);
+    copy.set(value);
+    return copy;
+  }
+
+  private rowToEntity(row: {
+    id: string;
+    tenantId: string;
+    emiratesIdEnc: Buffer | Uint8Array;
+    emiratesIdHash: string;
+    mrn?: string | null;
+    fullNameEnc: Buffer | Uint8Array;
+    dateOfBirth?: Date | null;
+    gender?: string | null;
+    nationality?: string | null;
+    contactPhoneEnc?: Buffer | Uint8Array | null;
+    contactEmail?: string | null;
+    passportNumberEnc?: Buffer | Uint8Array | null;
+    city?: string | null;
+    fhirPatientId?: string | null;
+    source: string;
+    createdBy: string;
+    updatedBy: string;
+    createdAt: Date;
+    updatedAt: Date;
+    deletedAt?: Date | null;
+  }): PatientEntity {
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      emiratesIdEnc: Buffer.from(row.emiratesIdEnc),
+      emiratesIdHash: row.emiratesIdHash,
+      mrn: row.mrn,
+      fullNameEnc: Buffer.from(row.fullNameEnc),
+      dateOfBirth: row.dateOfBirth,
+      gender: (row.gender as PatientEntity['gender']) ?? null,
+      nationality: row.nationality,
+      contactPhoneEnc: row.contactPhoneEnc
+        ? Buffer.from(row.contactPhoneEnc)
+        : null,
+      contactEmail: row.contactEmail,
+      passportNumberEnc: row.passportNumberEnc
+        ? Buffer.from(row.passportNumberEnc)
+        : null,
+      city: row.city,
+      fhirPatientId: row.fhirPatientId,
+      source: row.source as PatientEntity['source'],
+      createdBy: row.createdBy,
+      updatedBy: row.updatedBy,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      deletedAt: row.deletedAt,
+    };
+  }
 
   /**
    * Ingest patient demographics and identity into canonical store
@@ -114,19 +216,40 @@ export class PatientsService {
     const eidHash = hashValue(normalizedEmiratesId);
 
     // Enforce Tenant Isolation and Duplicate Check
-    const existing = Array.from(this.patients.values()).find(
-      (p) => p.tenantId === tenantId && p.emiratesIdHash === eidHash && !p.deletedAt,
-    );
-
-    if (existing) {
-      const existingResponse = this.toApiResponse(existing, tenantId);
-      throw new ConflictException({
-        error: {
-          code: 'PATIENT_ALREADY_EXISTS',
-          message: 'A patient with this Emirates ID already exists.',
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      const existingRow = await this.prisma.db.patient.findUnique({
+        where: {
+          uniq_patient_tenant_emirates_id_hash: {
+            tenantId,
+            emiratesIdHash: eidHash,
+          },
         },
-        existingPatient: existingResponse,
+        select: PATIENT_PERSISTED_SELECT,
       });
+      if (existingRow && !existingRow.deletedAt) {
+        const existing = this.rowToEntity(existingRow);
+        throw new ConflictException({
+          error: {
+            code: 'PATIENT_ALREADY_EXISTS',
+            message: 'A patient with this Emirates ID already exists.',
+          },
+          existingPatient: this.toApiResponse(existing, tenantId),
+        });
+      }
+    } else {
+      const existing = Array.from(this.patients.values()).find(
+        (p) => p.tenantId === tenantId && p.emiratesIdHash === eidHash && !p.deletedAt,
+      );
+      if (existing) {
+        const existingResponse = this.toApiResponse(existing, tenantId);
+        throw new ConflictException({
+          error: {
+            code: 'PATIENT_ALREADY_EXISTS',
+            message: 'A patient with this Emirates ID already exists.',
+          },
+          existingPatient: existingResponse,
+        });
+      }
     }
 
     const mrn = (dto.mrn ?? '').trim() || `MRN-${eidHash.slice(0, 10).toUpperCase()}`;
@@ -159,6 +282,31 @@ export class PatientsService {
     };
 
     this.patients.set(id, entity);
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      await this.ensureTenant(tenantId);
+      await this.prisma.db.patient.create({
+        data: {
+          id: entity.id,
+          tenantId: entity.tenantId,
+          emiratesIdEnc: this.asBytes(entity.emiratesIdEnc)!,
+          emiratesIdHash: entity.emiratesIdHash,
+          mrn: entity.mrn ?? '',
+          fullNameEnc: this.asBytes(entity.fullNameEnc)!,
+          dateOfBirth: entity.dateOfBirth,
+          gender: entity.gender,
+          nationality: entity.nationality,
+          contactPhoneEnc: this.asBytes(entity.contactPhoneEnc),
+          contactEmail: entity.contactEmail,
+          passportNumberEnc: this.asBytes(entity.passportNumberEnc),
+          city: entity.city,
+          fhirPatientId: entity.fhirPatientId,
+          source: entity.source,
+          createdBy: entity.createdBy,
+          updatedBy: entity.updatedBy,
+        },
+        select: PATIENT_PERSISTED_SELECT,
+      });
+    }
     return this.toApiResponse(entity, tenantId);
   }
 
@@ -166,6 +314,14 @@ export class PatientsService {
    * Retrieve patient by primary key within authenticated tenant context
    */
   async getPatientById(id: string, tenantId = 'tenant-default'): Promise<PatientApiResponse> {
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      const row = await this.prisma.db.patient.findFirst({
+        where: { id, tenantId, deletedAt: null },
+        select: PATIENT_PERSISTED_SELECT,
+      });
+      if (!row) throw new NotFoundException(`Patient ${id} not found.`);
+      return this.toApiResponse(this.rowToEntity(row), tenantId);
+    }
     const p = this.patients.get(id);
     if (!p || p.tenantId !== tenantId || p.deletedAt) {
       throw new NotFoundException(`Patient ${id} not found.`);
@@ -193,6 +349,35 @@ export class PatientsService {
     }
     if (!dto.value && !dto.token && !dto.mrn) {
       throw new BadRequestException('value, token, or mrn is required for lookup');
+    }
+
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      let found: Parameters<PatientsService['rowToEntity']>[0] | null = null;
+      if (dto.value) {
+        const eidHash = hashValue(dto.value);
+        found = await this.prisma.db.patient.findFirst({
+          where: { tenantId, emiratesIdHash: eidHash, deletedAt: null },
+          select: PATIENT_PERSISTED_SELECT,
+        });
+      } else if (dto.mrn) {
+        found = await this.prisma.db.patient.findFirst({
+          where: { tenantId, mrn: dto.mrn, deletedAt: null },
+          select: PATIENT_PERSISTED_SELECT,
+        });
+      } else if (dto.token) {
+        const all = await this.prisma.db.patient.findMany({
+          where: { tenantId, deletedAt: null },
+          select: PATIENT_PERSISTED_SELECT,
+        });
+        const match = all.find((p) => {
+          const decrypted = decryptField(Buffer.from(p.emiratesIdEnc));
+          const tokenDigest = hashValue(`${tenantId}|EMIRATES_ID|${decrypted}`);
+          return `tok_${tokenDigest.slice(0, 16)}` === dto.token;
+        });
+        found = match ?? null;
+      }
+      if (!found) throw new NotFoundException('Patient not found');
+      return this.toApiResponse(this.rowToEntity(found), tenantId);
     }
 
     let match: PatientEntity | undefined;
@@ -226,6 +411,14 @@ export class PatientsService {
    * List patients within tenant context
    */
   async listPatients(tenantId = 'tenant-default'): Promise<PatientApiResponse[]> {
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      const rows = await this.prisma.db.patient.findMany({
+        where: { tenantId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+        select: PATIENT_PERSISTED_SELECT,
+      });
+      return rows.map((r) => this.toApiResponse(this.rowToEntity(r), tenantId));
+    }
     return Array.from(this.patients.values())
       .filter((p) => p.tenantId === tenantId && !p.deletedAt)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
@@ -248,6 +441,21 @@ export class PatientsService {
           message: 'purpose is required for reidentify',
         },
       });
+    }
+
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      const row = await this.prisma.db.patient.findFirst({
+        where: { id, tenantId, deletedAt: null },
+        select: PATIENT_PERSISTED_SELECT,
+      });
+      if (!row) throw new NotFoundException(`Patient ${id} not found.`);
+      const entity = this.rowToEntity(row);
+      return {
+        ...this.toApiResponse(entity, tenantId),
+        clearEmiratesId: decryptField(entity.emiratesIdEnc),
+        clearFullName: decryptField(entity.fullNameEnc),
+        clearContactPhone: decryptField(entity.contactPhoneEnc),
+      };
     }
 
     const p = this.patients.get(id);
