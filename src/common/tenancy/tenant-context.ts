@@ -28,7 +28,10 @@ export function currentTenantId(): string | undefined {
   return tenantAls.getStore()?.tenantId ?? undefined;
 }
 
-export const getCurrentTenantId = currentTenantId;
+/** FHIR + mappers; null when ALS has no tenant. */
+export function getCurrentTenantId(): string | null {
+  return currentTenantId() ?? null;
+}
 
 export function requireCurrentTenantId(): string {
   const id = currentTenantId();
@@ -36,19 +39,6 @@ export function requireCurrentTenantId(): string {
     throw new Error('tenant context required');
   }
   return id;
-}
-
-/** Compatibility API used by the FHIR layer introduced on master. */
-export function getCurrentTenantId(): string | null {
-  return currentTenantId() ?? null;
-}
-
-export function requireCurrentTenantId(): string {
-  const tenantId = currentTenantId();
-  if (!tenantId) {
-    throw new Error('tenant context required');
-  }
-  return tenantId;
 }
 
 export function runWithTenant<T>(tenantId: string, fn: () => T): T {
