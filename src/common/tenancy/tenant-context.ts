@@ -1,0 +1,46 @@
+import { AsyncLocalStorage } from 'async_hooks';
+import { createHash } from 'crypto';
+import type { Prisma } from '@prisma/client';
+
+/** Local-dev default when Cognito is unset and header is missing / non-UUID. */
+export const DEV_TENANT_UUID = '00000000-0000-4000-8000-000000000001';
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string | null | undefined): value is string {
+  return Boolean(value && UUID_RE.test(value));
+}
+
+export type TenantStore = {
+  tenantId: string;
+  userId?: string;
+  role?: string;
+  tx?: Prisma.TransactionClient;
+};
+
+export const tenantAls = new AsyncLocalStorage<TenantStore>();
+
+export function currentTenantId(): string | undefined {
+  return tenantAls.getStore()?.tenantId;
+}
+
+/** Deterministic UUID from a seed (spine upserts). */
+export function uuidFromSeed(seed: string): string {
+  const h = createHash('sha256').update(seed).digest();
+  const b = Buffer.from(h.subarray(0, 16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = b.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function isPublicApiPath(url: string): boolean {
+  const path = (url.split('?')[0] || '/').replace(/\/+$/, '') || '/';
+  if (path === '/') return true;
+  if (path === '/health' || path.endsWith('/health') || path.includes('/health/')) {
+    return true;
+  }
+  if (path.includes('/api/docs')) return true;
+  return false;
+}

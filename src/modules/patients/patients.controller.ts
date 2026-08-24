@@ -18,6 +18,7 @@ import {
 import { PatientIngestDto } from './dto/patient-ingest.dto';
 import { PatientLookupDto, PatientReidentifyDto } from './dto/patient-lookup.dto';
 import { PatientsService } from './patients.service';
+import { currentTenantId } from '../../common/tenancy/tenant-context';
 
 @ApiTags('patients')
 @ApiBearerAuth()
@@ -40,7 +41,7 @@ export class PatientsController {
     @Headers('x-tenant-id') tenantHeader?: string,
     @Headers('x-user-id') userHeader?: string,
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     const actor = userHeader ?? 'system';
     return this.service.ingestPatient(dto, tenantId, actor);
   }
@@ -48,7 +49,7 @@ export class PatientsController {
   @Get(['patients', 'api/patients'])
   @ApiOperation({ summary: 'List Patients in Tenant Context' })
   async listPatients(@Headers('x-tenant-id') tenantHeader?: string) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     const data = await this.service.listPatients(tenantId);
     return { data, nextCursor: null, hasMore: false };
   }
@@ -63,7 +64,7 @@ export class PatientsController {
     @Body() dto: PatientLookupDto,
     @Headers('x-tenant-id') tenantHeader?: string,
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     return this.service.lookupPatient(dto, tenantId);
   }
 
@@ -74,7 +75,7 @@ export class PatientsController {
     @Param('id') id: string,
     @Headers('x-tenant-id') tenantHeader?: string,
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     return this.service.getPatientById(id, tenantId);
   }
 
@@ -90,7 +91,7 @@ export class PatientsController {
     @Headers('x-tenant-id') tenantHeader?: string,
     @Headers('x-user-id') userHeader?: string,
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
     const actor = userHeader ?? 'clinician';
     return this.service.reidentifyPatient(id, dto, tenantId, actor);
   }

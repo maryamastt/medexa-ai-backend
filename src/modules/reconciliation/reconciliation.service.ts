@@ -54,6 +54,8 @@ import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
+import { ReconciliationRepository } from './reconciliation.repository';
+import { isUuid } from '../../common/tenancy/tenant-context';
 
 /**
  * Reconciliation Domain Facade Service:
@@ -82,6 +84,7 @@ export class ReconciliationService {
     private readonly varianceService: VarianceService,
     private readonly appealScoring: AppealScoringService,
     private readonly denialsService: DenialsService,
+    private readonly repo: ReconciliationRepository,
   ) {}
 
   status() {
@@ -112,18 +115,47 @@ export class ReconciliationService {
       dto.transactionReference ?? dto.transaction_reference;
     const lines = dto.lines ?? [];
     const submittedActivities = dto.submittedActivities ?? dto.submitted_activities ?? [];
+    const persist = this.repo.canPersist(tenantId);
 
-    const mapActivities = (rows: typeof submittedActivities | typeof lines, caseId: string) =>
-      rows.map((l: any, idx: number) => ({
-        id: `sline-${caseId}-${idx + 1}`,
-        caseId,
-        activityId: String(l.activityId ?? l.activity_id ?? idx + 1),
-        code: String(l.code ?? l.cpt_code ?? 'UNKNOWN'),
-        netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? 0),
-      }));
+    const mapActivities = (
+      rows: typeof submittedActivities | typeof lines,
+      caseId: string,
+      serviceLines?: { id: string; activityId: string; code: string; netAed: number }[],
+    ) =>
+      rows.map((l: any, idx: number) => {
+        const activityId = String(l.activityId ?? l.activity_id ?? idx + 1);
+        const fromSpine = serviceLines?.find((s) => s.activityId === activityId);
+        return {
+          id: fromSpine?.id ?? `sline-${caseId}-${idx + 1}`,
+          caseId,
+          activityId,
+          code: String(l.code ?? l.cpt_code ?? fromSpine?.code ?? 'UNKNOWN'),
+          netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? fromSpine?.netAed ?? 0),
+        };
+      });
+
+    let spine = null as Awaited<ReturnType<ReconciliationRepository['ensureSpine']>> | null;
+    if (persist) {
+      const billedPreview =
+        submittedActivities.length > 0
+          ? submittedActivities.map((l: any, idx: number) => ({
+              activityId: String(l.activityId ?? l.activity_id ?? idx + 1),
+              code: String(l.code ?? l.cpt_code ?? 'UNKNOWN'),
+              netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? 0),
+            }))
+          : lines.map((l: any, idx: number) => ({
+              activityId: String(l.activityId ?? l.activity_id ?? idx + 1),
+              code: String(l.code ?? l.cpt_code ?? 'UNKNOWN'),
+              netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? 0),
+            }));
+      spine = await this.repo.ensureSpine(tenantId, claimRef, idPayer, billedPreview);
+    }
 
     let submission = this.submissions.get(claimRef);
-    if (!submission) {
+    if (spine) {
+      submission = this.repo.toSubmission(spine, claimRef);
+      this.submissions.set(claimRef, submission);
+    } else if (!submission) {
       submission = {
         id: `sub-${claimRef}`,
         tenantId,
@@ -137,10 +169,14 @@ export class ReconciliationService {
 
     let caseRef = this.cases.get(submission.caseId);
     const billedLines =
-      submittedActivities.length > 0
+      spine?.serviceLines ??
+      (submittedActivities.length > 0
         ? mapActivities(submittedActivities, submission.caseId)
-        : mapActivities(lines, submission.caseId);
-    if (!caseRef) {
+        : mapActivities(lines, submission.caseId));
+    if (spine) {
+      caseRef = this.repo.toCaseRef(spine, claimRef);
+      this.cases.set(caseRef.id, caseRef);
+    } else if (!caseRef) {
       caseRef = {
         id: submission.caseId,
         caseRef: claimRef,
@@ -157,12 +193,19 @@ export class ReconciliationService {
       this.cases.set(caseRef.id, caseRef);
     }
 
+    const existingTxRefs = new Set(this.txRefs);
+    if (persist && transactionReference) {
+      if (await this.repo.hasTransactionReference(tenantId, transactionReference)) {
+        existingTxRefs.add(transactionReference);
+      }
+    }
+
     // 2. Execute Ingestion & Quarantine
     const ingestResult = this.ingestService.ingest(dto, {
       tenantId,
       claimSubmission: submission,
       allowReplay: dto.allowReplay ?? dto.allow_replay,
-      existingTransactionReferences: this.txRefs,
+      existingTransactionReferences: existingTxRefs,
     });
 
     if (transactionReference) {
@@ -178,6 +221,7 @@ export class ReconciliationService {
       caseRef,
       mode: AgentMode.ASSISTED,
       parseErrors: ingestResult.quarantinedErrors,
+      reconciliation: ingestResult.reconciliation,
     });
 
     this.remittances.set(agentResult.remittance.id, agentResult.remittance);
@@ -187,6 +231,21 @@ export class ReconciliationService {
     }
     if (agentResult.variance) {
       this.variances.set(agentResult.variance.id, agentResult.variance);
+    }
+
+    if (persist) {
+      await this.repo.saveIngestGraph({
+        tenantId,
+        remittance: agentResult.remittance,
+        reconciliation: {
+          ...agentResult.reconciliation,
+          payerId: spine!.payerId,
+          caseId: spine!.caseId,
+        },
+        exceptions: agentResult.exceptions,
+        variance: agentResult.variance,
+        caseRef,
+      });
     }
 
     return {
@@ -205,6 +264,16 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     query?: RemittanceWorklistQueryDto,
   ) {
+    if (this.repo.canPersist(tenantId)) {
+      const ctx = await this.repo.loadWorklistContext(tenantId);
+      for (const rem of ctx.remittances) this.remittances.set(rem.id, rem);
+      for (const rec of ctx.reconciliations) this.reconciliations.set(rec.id, rec);
+      for (const c of ctx.cases) this.cases.set(c.id, c);
+      for (const v of ctx.variances) this.variances.set(v.id, v);
+      for (const e of ctx.exceptions) this.exceptions.set(e.id, e);
+      return this.attachWorklistContext(ctx.remittances, query);
+    }
+
     let list = Array.from(this.remittances.values()).filter(
       (r) =>
         !tenantId ||
@@ -222,6 +291,13 @@ export class ReconciliationService {
    * Retrieve Remittance Detail
    */
   async getRemittanceById(id: string, tenantId = 'tenant-default'): Promise<RemittanceEntity> {
+    if (this.repo.canPersist(tenantId)) {
+      const fromDb = await this.repo.getRemittance(tenantId, id);
+      if (fromDb) {
+        this.remittances.set(fromDb.id, fromDb);
+        return fromDb;
+      }
+    }
     const remittance = this.remittances.get(id);
     if (!remittance) {
       throw new NotFoundException(`Remittance ${id} not found.`);
@@ -233,11 +309,22 @@ export class ReconciliationService {
    * Retrieve Claim Reconciliation Comparison
    */
   async getCaseReconciliation(caseId: string, tenantId = 'tenant-default') {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     return this.formatReconDetail(recon);
   }
 
-  private loadRecon(caseId: string): ReconciliationEntity {
+  private async loadRecon(caseId: string, tenantId?: string): Promise<ReconciliationEntity> {
+    if (tenantId && this.repo.canPersist(tenantId)) {
+      const found = await this.repo.findReconciliation(tenantId, caseId);
+      if (found) {
+        this.reconciliations.set(found.recon.id, found.recon);
+        if (found.remittance) this.remittances.set(found.remittance.id, found.remittance);
+        if (found.caseRef) this.cases.set(found.caseRef.id, found.caseRef);
+        if (found.variance) this.variances.set(found.variance.id, found.variance);
+        for (const e of found.exceptions) this.exceptions.set(e.id, e);
+        return found.recon;
+      }
+    }
     const matchingRecons = Array.from(this.reconciliations.values()).filter(
       (r) =>
         r.caseId === caseId ||
@@ -320,7 +407,7 @@ export class ReconciliationService {
     remittanceId?: string,
     tenantId = 'tenant-default',
   ) {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     const resolvedRemitId = remittanceId ?? recon.remittanceId;
     const remittance = resolvedRemitId ? this.remittances.get(resolvedRemitId) : null;
     if (!remittance) {
@@ -364,6 +451,17 @@ export class ReconciliationService {
       this.variances.set(agentResult.variance.id, agentResult.variance);
     }
 
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.saveIngestGraph({
+        tenantId,
+        remittance: agentResult.remittance,
+        reconciliation: agentResult.reconciliation,
+        exceptions: agentResult.exceptions,
+        variance: agentResult.variance,
+        caseRef,
+      });
+    }
+
     return {
       status: 'ok',
       claimId: recon.claimId,
@@ -382,7 +480,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ): Promise<PostPaymentResponseDto> {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     const caseRef = this.cases.get(recon.caseId) ?? {
       id: recon.caseId,
       caseRef: recon.claimId,
@@ -403,6 +501,18 @@ export class ReconciliationService {
     this.reconciliations.set(recon.id, result.updatedReconciliation);
     this.cases.set(caseRef.id, result.updatedCase);
     this.audits.push(result.auditPayload);
+
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.updateReconciliation(tenantId, result.updatedReconciliation);
+      if (isUuid(caseRef.id)) {
+        await this.repo.updateCasePayment(
+          tenantId,
+          caseRef.id,
+          result.updatedCase.paymentStatus,
+          result.updatedCase.status,
+        );
+      }
+    }
 
     return {
       claim_status: 'Paid',
@@ -425,7 +535,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ): Promise<any> {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
     const remitLines = remittance?.lines ?? [];
 
@@ -469,11 +579,23 @@ export class ReconciliationService {
     this.cases.set(caseRef.id, result.updatedCase);
     this.audits.push(result.auditPayload);
 
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.upsertVariance(tenantId, result.variance);
+      if (isUuid(caseRef.id)) {
+        await this.repo.updateCasePayment(
+          tenantId,
+          caseRef.id,
+          result.updatedCase.paymentStatus,
+          result.updatedCase.status,
+        );
+      }
+    }
+
     const denialDisplayId = recon.claimId.startsWith('APL-')
       ? recon.claimId
       : `APL-${recon.claimId.replace(/^(CLM|clm)[-_]?/, '')}`;
 
-    return {
+    const payload = {
       claim_status: result.updatedCase.status || 'Pending',
       payment_status:
         result.updatedCase.paymentStatus === PaymentStatus.PAID
@@ -499,43 +621,47 @@ export class ReconciliationService {
       },
       denial_routed: result.variance.routedToAppeal,
       appeal_id: denialDisplayId,
-      denial: result.variance.routedToAppeal
-        ? (() => {
-            const d = this.denialsService.upsertDenial({
-              id: denialDisplayId,
-              denial_id: result.variance.id,
-              denial_number: denialDisplayId,
-              claimId: recon.claimId,
-              patientName: caseRef.patientName ?? '—',
-              payer: caseRef.payerName ?? (recon.payerId ?? '—'),
-              amountAed: result.variance.amountAed,
-              denialCode: result.variance.denialCodeId ?? 'PRCE-002',
-              denialReason: result.variance.reason ?? 'Disputed shortfall',
-              status: 'Pending',
-              tenantId,
-            });
-            return {
-              id: d.id,
-              denial_id: d.denial_id,
-              denial_number: d.denial_number,
-              appeal_id: result.variance.appealId ?? d.id,
-              claimId: d.claimId,
-              patientName: d.patientName,
-              payer: d.payer,
-              amountAed: d.amountAed,
-              denialCode: d.denialCode,
-              denialReason: d.denialReason,
-              status: d.status,
-              filedAt: d.filedAt,
-            };
-          })()
-        : null,
+      denial: null as Record<string, unknown> | null,
       paymentStatus: result.updatedCase.paymentStatus,
       varianceId: result.variance.id,
       amountAed: result.variance.amountAed,
       denialRouted: result.variance.routedToAppeal,
       appealId: result.variance.appealId,
     };
+
+    if (result.variance.routedToAppeal) {
+      const d = await this.denialsService.upsertDenial({
+        id: denialDisplayId,
+        denial_id: result.variance.id,
+        denial_number: denialDisplayId,
+        claimId: recon.claimId,
+        patientName: caseRef.patientName ?? '—',
+        payer: caseRef.payerName ?? (recon.payerId ?? '—'),
+        amountAed: result.variance.amountAed,
+        denialCode: result.variance.denialCodeId ?? 'PRCE-002',
+        denialReason: result.variance.reason ?? 'Disputed shortfall',
+        status: 'Pending',
+        tenantId,
+        payerId: isUuid(recon.payerId) ? recon.payerId : undefined,
+        caseId: isUuid(recon.caseId) ? recon.caseId : undefined,
+      });
+      payload.denial = {
+        id: d.id,
+        denial_id: d.denial_id,
+        denial_number: d.denial_number,
+        appeal_id: result.variance.appealId ?? d.id,
+        claimId: d.claimId,
+        patientName: d.patientName,
+        payer: d.payer,
+        amountAed: d.amountAed,
+        denialCode: d.denialCode,
+        denialReason: d.denialReason,
+        status: d.status,
+        filedAt: d.filedAt,
+      };
+    }
+
+    return payload;
   }
 
   /**
@@ -547,7 +673,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     actorId = 'user-reviewer',
   ) {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     const variance = Array.from(this.variances.values()).find(
       (v) => v.reconciliationId === recon.id && v.status === VarianceStatus.INVESTIGATING,
     );
@@ -624,7 +750,22 @@ export class ReconciliationService {
             ? PaymentStatus.PAID
             : PaymentStatus.RECONCILED;
         this.cases.set(caseRef.id, caseRef);
+        if (this.repo.canPersist(tenantId) && isUuid(caseRef.id)) {
+          await this.repo.updateCasePayment(
+            tenantId,
+            caseRef.id,
+            caseRef.paymentStatus,
+            caseRef.status,
+          );
+        }
       }
+      if (this.repo.canPersist(tenantId)) {
+        await this.repo.updateReconciliation(tenantId, recon);
+      }
+    }
+
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.upsertVariance(tenantId, result.resolvedVariance);
     }
 
     return {
@@ -639,7 +780,7 @@ export class ReconciliationService {
    * WP-86 Get Exceptions for Claim
    */
   async getExceptions(caseId: string, tenantId = 'tenant-default'): Promise<ReconExceptionEntity[]> {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     return Array.from(this.exceptions.values()).filter((e) => e.reconciliationId === recon.id);
   }
 
@@ -653,7 +794,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     actorId = 'user-investigator',
   ): Promise<ResolveExceptionResponseDto> {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     const exception = this.exceptions.get(exceptionId);
 
     if (!exception || exception.reconciliationId !== recon.id) {
@@ -681,8 +822,13 @@ export class ReconciliationService {
     recon.investigationStatus = result.updatedInvestigationStatus;
     this.reconciliations.set(recon.id, recon);
 
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.upsertException(tenantId, result.resolvedException);
+      await this.repo.updateReconciliation(tenantId, recon);
+    }
+
     if (resolutionKind === ReconExceptionResolutionKind.CORRELATED) {
-      this.recomputeAfterException(recon, result.resolvedException, tenantId);
+      await this.recomputeAfterException(recon, result.resolvedException, tenantId);
     }
 
     return {
@@ -703,7 +849,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ) {
-    const recon = this.loadRecon(caseId);
+    const recon = await this.loadRecon(caseId, tenantId);
     recon.humanDecision = dto.decision;
     recon.overrideReason = dto.overrideReason ?? '';
     recon.humanReviewStatus = dto.decision === 'reject' ? 'rejected' : 'accepted';
@@ -711,6 +857,9 @@ export class ReconciliationService {
     recon.reviewedAt = new Date();
     recon.updatedAt = recon.reviewedAt;
     this.reconciliations.set(recon.id, recon);
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.updateReconciliation(tenantId, recon);
+    }
     return {
       reconciliationId: recon.id,
       claimId: recon.claimId,
@@ -726,7 +875,7 @@ export class ReconciliationService {
   /**
    * WP-86: after a Correlated resolution, re-match/classify/rollup so claim-level variance updates.
    */
-  private recomputeAfterException(
+  private async recomputeAfterException(
     recon: ReconciliationEntity,
     exception: ReconExceptionEntity,
     tenantId: string,
@@ -776,6 +925,16 @@ export class ReconciliationService {
       ...agentResult.reconciliation,
       id: recon.id,
     });
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.saveIngestGraph({
+        tenantId,
+        remittance: agentResult.remittance,
+        reconciliation: { ...agentResult.reconciliation, id: recon.id },
+        exceptions: agentResult.exceptions,
+        variance: agentResult.variance,
+        caseRef,
+      });
+    }
   }
 
   /**

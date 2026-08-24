@@ -7,6 +7,8 @@ import { QueueModule } from './queue/queue.module';
 import { CacheModule } from './cache/cache.module';
 import { StorageModule } from './storage/storage.module';
 import { IdentityModule } from './identity/identity.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { EventsModule } from './events/events.module';
 
 /**
  * Shared AWS / platform adapters for the modular monolith (ECS Fargate).
@@ -15,6 +17,7 @@ import { IdentityModule } from './identity/identity.module';
  */
 @Module({
   imports: [
+    PrismaModule,
     BedrockModule,
     DeidentificationModule,
     RulesEngineModule,
@@ -23,8 +26,10 @@ import { IdentityModule } from './identity/identity.module';
     CacheModule,
     StorageModule,
     IdentityModule,
+    EventsModule,
   ],
   exports: [
+    PrismaModule,
     BedrockModule,
     DeidentificationModule,
     RulesEngineModule,
@@ -33,6 +38,7 @@ import { IdentityModule } from './identity/identity.module';
     CacheModule,
     StorageModule,
     IdentityModule,
+    EventsModule,
   ],
 })
 export class InfrastructureModule {}
