@@ -111,7 +111,6 @@ export class VarianceService {
     const defaultDueDate = new Date(now.getTime() + windowDays * 24 * 60 * 60 * 1000);
     const finalDueDate = input.dueDate ? new Date(input.dueDate) : defaultDueDate;
 
-    const isWriteOff = resolvedReasonCode === VarianceReasonCode.CONTRACTUAL_WRITE_OFF;
     const varianceId = `var-${input.reconciliation.id}-${now.getTime()}`;
 
     let variance: VarianceEntity = {
@@ -124,11 +123,12 @@ export class VarianceService {
       denialCodeId: primaryLine.denialCodeId ?? null,
       reason: input.reasoning ?? resolvedReasonCode,
       reasonCode: resolvedReasonCode,
-      status: isWriteOff ? VarianceStatus.WRITTEN_OFF : VarianceStatus.INVESTIGATING,
+      // WP-84: flag opens Investigating; WrittenOff/Recovered are resolve outcomes.
+      status: VarianceStatus.INVESTIGATING,
       ownerId: input.ownerId ?? null,
       dueAt: finalDueDate,
-      resolvedAed: isWriteOff ? 0.0 : null,
-      resolvedAt: isWriteOff ? now : null,
+      resolvedAed: null,
+      resolvedAt: null,
       routedToAppeal: false,
       appealId: null,
       createdAt: now,
@@ -210,9 +210,22 @@ export class VarianceService {
       };
     }
 
-    // Resolve denial code for appeal
+    // WP-85: denial-coded shortfalls route as-is. No CARC → only PayerError /
+    // GenuineUnderpayment get dictionary PRCE-002; Short-paid with no reason stays unrouted.
     let denialCode = variance.denialCodeId?.trim() || '';
-    if (!denialCode || denialCode === 'CO-45') {
+    if (!denialCode) {
+      if (
+        variance.reasonCode !== VarianceReasonCode.PAYER_ERROR &&
+        variance.reasonCode !== VarianceReasonCode.GENUINE_UNDERPAYMENT
+      ) {
+        return {
+          routedVariance: variance,
+          denialCaseId: '',
+          appealId: '',
+          priorityScore: { total: 0, urgency: 0, value: 0, winnability: 0 },
+          appealDeadline: variance.dueAt ?? new Date(),
+        };
+      }
       denialCode = 'PRCE-002';
     }
 

@@ -1689,6 +1689,10 @@ model RemitLine {
   code             String
   netAed           Decimal  @map("net_aed") @db.Decimal(12, 2)
   paymentAmountAed Decimal  @map("payment_amount_aed") @db.Decimal(12, 2)
+  /**
+   * WP-80: billed net − PaymentAmount; computed and stored at match time
+   */
+  varianceAed      Decimal  @default(0.00) @map("variance_aed") @db.Decimal(12, 2)
   denialCodeId     String?  @map("denial_code")
   status           String   @db.VarChar(32)
   serviceLineId    String?  @map("service_line_id") @db.Uuid
@@ -2532,13 +2536,17 @@ model DocumentAccessLog {
 // ===========================================================================
 
 model RagEmbedding {
-  id         String   @id @default(uuid()) @db.Uuid
-  tenantId   String?  @map("tenant_id") @db.Uuid
-  sourceType String   @map("source_type") @db.VarChar(32)
-  sourceId   String   @map("source_id")
-  chunkText  String   @map("chunk_text")
-  metadata   Json     @default("{}")
-  createdAt  DateTime @default(now()) @map("created_at")
+  id         String                       @id @default(uuid()) @db.Uuid
+  tenantId   String?                      @map("tenant_id") @db.Uuid
+  sourceType String                       @map("source_type") @db.VarChar(32)
+  sourceId   String                       @map("source_id")
+  chunkText  String                       @map("chunk_text")
+  /**
+   * pgvector 1024-dim cosine embedding (vector(1024)); requires pgvector extension
+   */
+  embedding  Unsupported("vector(1024)")?
+  metadata   Json                         @default("{}")
+  createdAt  DateTime                     @default(now()) @map("created_at")
 
   tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

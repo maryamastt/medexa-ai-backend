@@ -108,6 +108,14 @@ export class RemittanceIngestService {
           denialCodeId: denialCode ? String(denialCode).trim() : null,
           status: RemitLineStatus.UNMATCHED,
           adjustmentReason: adjustmentReason ? String(adjustmentReason).trim() : null,
+          varianceAed: Math.round((netAed - paymentAmountAed) * 100) / 100,
+          start: lineDto.start ?? lineDto.Start ?? null,
+          type: lineDto.type ?? lineDto.Type ?? null,
+          quantity:
+            lineDto.quantity != null || lineDto.Quantity != null
+              ? Number(lineDto.quantity ?? lineDto.Quantity)
+              : null,
+          clinician: lineDto.clinician ?? lineDto.Clinician ?? null,
           createdAt: now,
         });
       } catch (err: unknown) {

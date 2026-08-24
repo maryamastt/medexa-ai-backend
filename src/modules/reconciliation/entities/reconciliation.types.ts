@@ -30,10 +30,16 @@ export interface RemitLineEntity {
   code: string;
   netAed: number;
   paymentAmountAed: number;
+  /** WP-80: billed net − PaymentAmount */
+  varianceAed: number;
   denialCodeId?: string | null;
   status: RemitLineStatus;
   serviceLineId?: string | null;
   adjustmentReason?: string | null;
+  start?: string | null;
+  type?: string | null;
+  quantity?: number | null;
+  clinician?: string | null;
   createdAt: Date;
 }
 

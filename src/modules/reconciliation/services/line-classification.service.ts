@@ -34,44 +34,28 @@ export class LineClassificationService {
     let unmatchedCount = 0;
 
     const classifiedLines = input.lines.map((line) => {
-      // 1. Unmatched line if no ServiceLine link
+      const varianceAed = Math.round((line.netAed - line.paymentAmountAed) * 100) / 100;
+
       if (!line.serviceLineId) {
         unmatchedCount++;
-        return {
-          ...line,
-          status: RemitLineStatus.UNMATCHED,
-        };
+        return { ...line, varianceAed, status: RemitLineStatus.UNMATCHED };
       }
 
-      const variance = Math.round((line.netAed - line.paymentAmountAed) * 100) / 100;
-
-      // 2. Fully matched within materiality tolerance
-      if (variance <= tolerance) {
+      if (varianceAed <= tolerance) {
         matchedCount++;
-        return {
-          ...line,
-          status: RemitLineStatus.MATCHED,
-        };
+        return { ...line, varianceAed, status: RemitLineStatus.MATCHED };
       }
 
-      // 3. Shortfall with stated reason / denial code -> Underpaid
       const hasDenial = Boolean(line.denialCodeId && line.denialCodeId.trim().length > 0);
       const hasReason = Boolean(line.adjustmentReason && line.adjustmentReason.trim().length > 0);
 
       if (hasDenial || hasReason) {
         underpaidCount++;
-        return {
-          ...line,
-          status: RemitLineStatus.UNDERPAID,
-        };
+        return { ...line, varianceAed, status: RemitLineStatus.UNDERPAID };
       }
 
-      // 4. Shortfall with zero stated reason -> Short-paid
       shortPaidCount++;
-      return {
-        ...line,
-        status: RemitLineStatus.SHORT_PAID,
-      };
+      return { ...line, varianceAed, status: RemitLineStatus.SHORT_PAID };
     });
 
     return {

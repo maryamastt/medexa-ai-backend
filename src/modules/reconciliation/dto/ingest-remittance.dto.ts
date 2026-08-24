@@ -142,6 +142,29 @@ export class RemittanceIngestDto {
   @IsOptional()
   allow_replay?: boolean;
 
+  @ApiPropertyOptional({
+    description: 'Submitted claim activities (WP-71) to correlate against. If omitted, ERA lines are used as the billed set.',
+  })
+  @IsOptional()
+  @IsArray()
+  submittedActivities?: Array<{
+    activityId?: string;
+    activity_id?: string;
+    code?: string;
+    netAed?: number;
+    net_aed?: number;
+  }>;
+
+  @IsOptional()
+  @IsArray()
+  submitted_activities?: Array<{
+    activityId?: string;
+    activity_id?: string;
+    code?: string;
+    netAed?: number;
+    net_aed?: number;
+  }>;
+
   @ApiProperty({ description: 'List of remittance line items', type: [RemitLineIngestDto] })
   @IsArray()
   @ValidateNested({ each: true })

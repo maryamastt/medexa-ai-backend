@@ -83,6 +83,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
             code: '99213',
             netAed: 300,
             paymentAmountAed: 300,
+            varianceAed: 0,
             status: RemitLineStatus.UNMATCHED,
             createdAt: new Date(),
           },
@@ -171,6 +172,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         code: '99214',
         netAed: 210,
         paymentAmountAed: 0,
+        varianceAed: 210,
         denialCodeId: 'PRCE-002',
         adjustmentReason: 'Price schedule exceedance',
         serviceLineId: 'sline-2',
@@ -230,6 +232,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         code: '99215',
         netAed: 400,
         paymentAmountAed: 0,
+        varianceAed: 400,
         status: RemitLineStatus.UNMATCHED,
         serviceLineId: null,
         createdAt: new Date(),
@@ -280,7 +283,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   });
 
   describe('Scenario 5: Agreed Contractual Write-Off (CLM-1005)', () => {
-    it('flags contractual write-off as WrittenOff and excludes from appeal routing ($0 recovery)', () => {
+    it('opens Investigating variance, excludes from appeal routing ($0 recovery)', () => {
       const remitLine = {
         id: 'l5',
         tenantId: 'tenant-1',
@@ -289,6 +292,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         code: '99213',
         netAed: 100,
         paymentAmountAed: 80,
+        varianceAed: 20,
         denialCodeId: 'CO-45', // Contractual write-off
         adjustmentReason: 'contractual_obligation',
         serviceLineId: 'sline-5',
@@ -326,9 +330,116 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         reasonCode: VarianceReasonCode.CONTRACTUAL_WRITE_OFF,
       });
 
-      expect(flagResult.variance.status).toBe(VarianceStatus.WRITTEN_OFF);
+      expect(flagResult.variance.status).toBe(VarianceStatus.INVESTIGATING);
+      expect(flagResult.variance.reasonCode).toBe(VarianceReasonCode.CONTRACTUAL_WRITE_OFF);
       expect(flagResult.variance.routedToAppeal).toBe(false);
       expect(flagResult.appealHandoff).toBeNull();
+    });
+  });
+
+  describe('WP-79 ingest through WP-82 rollup', () => {
+    it('parses header + lines, matches by activity ID, classifies, and rolls up variance = billed − paid', async () => {
+      const ingested = await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-WP79',
+          claimRef: 'CLM-WP79',
+          dateSettlement: '2026-08-21',
+          idPayer: 'INS026',
+          submittedActivities: [
+            { activityId: 'A1', code: '99213', netAed: 300 },
+            { activityId: 'A2', code: '99214', netAed: 210 },
+          ],
+          lines: [
+            { activityId: 'A1', code: '99213', netAed: 300, paymentAmountAed: 300 },
+            { activityId: 'A2', code: '99214', netAed: 210, paymentAmountAed: 0, denialCode: 'CO-151' },
+          ],
+        },
+        'tenant-1',
+      );
+
+      expect(ingested.lineCount).toBe(2);
+      const detail = await reconService.getCaseReconciliation('CLM-WP79', 'tenant-1');
+      expect(detail.billedAed).toBe(510);
+      expect(detail.paidAed).toBe(300);
+      expect(detail.varianceAed).toBe(210);
+      expect(detail.status).toBe(ReconStatus.UNDERPAID);
+      const lines = detail.lines as Array<{ activity_id: string; variance: number; denial_code: string; line_status: string }>;
+      const a1 = lines.find((l) => l.activity_id === 'A1');
+      const a2 = lines.find((l) => l.activity_id === 'A2');
+      expect(a1?.variance).toBe(0);
+      expect(a1?.line_status).toBe(RemitLineStatus.MATCHED);
+      expect(a2?.variance).toBe(210);
+      expect(a2?.denial_code).toBe('CO-151');
+      expect(a2?.line_status).toBe(RemitLineStatus.UNDERPAID);
+    });
+
+    it('quarantines malformed lines instead of dropping the ERA', async () => {
+      const ingested = await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-BAD',
+          claimRef: 'CLM-BAD',
+          lines: [
+            { activityId: 'OK1', code: '99213', netAed: 100, paymentAmountAed: 100 },
+            { activityId: '', code: '99214', netAed: 50, paymentAmountAed: 0 } as any,
+          ],
+        },
+        'tenant-1',
+      );
+      expect(ingested.parseErrors?.length).toBeGreaterThan(0);
+      expect(ingested.lineCount).toBe(1);
+    });
+  });
+
+  describe('WP-83 / WP-84 / WP-86 gates', () => {
+    it('posts once (idempotent) and rejects a duplicate open variance flag', async () => {
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-POST',
+          claimRef: 'CLM-POST',
+          lines: [{ activityId: 'P1', code: '99213', netAed: 100, paymentAmountAed: 100 }],
+        },
+        'tenant-1',
+      );
+      const first = await reconService.postPayment('CLM-POST', { note: 'ok' }, 'tenant-1');
+      const second = await reconService.postPayment('CLM-POST', { note: 'again' }, 'tenant-1');
+      expect(first.postedAt).toBe(second.postedAt);
+      expect(first.paymentStatus).toBe(PaymentStatus.PAID);
+
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-DUP',
+          claimRef: 'CLM-DUP',
+          lines: [
+            {
+              activityId: 'D1',
+              code: '99214',
+              netAed: 200,
+              paymentAmountAed: 0,
+              denialCode: 'CO-151',
+            },
+          ],
+        },
+        'tenant-1',
+      );
+      await reconService.flagVariance('CLM-DUP', { reasonCode: VarianceReasonCode.GENUINE_UNDERPAYMENT }, 'tenant-1');
+      await expect(
+        reconService.flagVariance('CLM-DUP', { reasonCode: VarianceReasonCode.PAYER_ERROR }, 'tenant-1'),
+      ).rejects.toThrow(/already has an open investigating variance/);
+    });
+
+    it('blocks posting while unmatched exceptions are open', async () => {
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-EX',
+          claimRef: 'CLM-EX',
+          submittedActivities: [{ activityId: 'BILLED-ONLY', code: '99213', netAed: 100 }],
+          lines: [{ activityId: 'ERA-EXTRA', code: '99215', netAed: 50, paymentAmountAed: 0 }],
+        },
+        'tenant-1',
+      );
+      await expect(reconService.postPayment('CLM-EX', {}, 'tenant-1')).rejects.toThrow(
+        /Investigation Gate/,
+      );
     });
   });
 });

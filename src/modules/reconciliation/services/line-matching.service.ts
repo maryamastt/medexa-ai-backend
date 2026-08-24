@@ -32,6 +32,7 @@ export class LineMatchingService {
       const unlinked = input.remitLines.map((line) => ({
         ...line,
         serviceLineId: null,
+        varianceAed: Math.round((line.netAed - line.paymentAmountAed) * 100) / 100,
       }));
       return {
         matchedLines: unlinked,
@@ -52,18 +53,21 @@ export class LineMatchingService {
     let unmatchedCount = 0;
 
     const matchedLines = input.remitLines.map((line) => {
+      const varianceAed = Math.round((line.netAed - line.paymentAmountAed) * 100) / 100;
       const match = serviceLineMap.get(String(line.activityId).trim());
       if (match) {
         matchedCount++;
         return {
           ...line,
           serviceLineId: match.id,
+          varianceAed,
         };
       }
       unmatchedCount++;
       return {
         ...line,
         serviceLineId: null,
+        varianceAed,
       };
     });
 

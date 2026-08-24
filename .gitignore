@@ -30,5 +30,6 @@ npm-debug.log*
 .nyc_output/
 .cache/
 
-# Images
-*.png
+STRUCTURE_GUIDE.md
+ARCHITECTURE_AND_RECONCILIATION_ANALYSIS.md
+Medexa-Proposed-Architecture-Diagram-V3.png
