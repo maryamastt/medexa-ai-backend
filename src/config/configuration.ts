@@ -34,6 +34,17 @@ export default () => ({
   },
   s3: {
     documentsBucket: process.env.S3_DOCUMENTS_BUCKET,
+    kmsKeyId: process.env.S3_DOCUMENTS_KMS_KEY_ID,
+    /** Presigned PUT TTL; default 15 minutes (WP-25). */
+    uploadUrlExpiresSeconds: parseInt(
+      process.env.S3_UPLOAD_URL_EXPIRES_SECONDS ?? '900',
+      10,
+    ),
+    /** Max declared upload size in bytes (WP-25). */
+    maxDocumentBytes: parseInt(
+      process.env.S3_MAX_DOCUMENT_BYTES ?? String(25 * 1024 * 1024),
+      10,
+    ),
   },
   eventBridge: {
     busName: process.env.EVENT_BUS_NAME,

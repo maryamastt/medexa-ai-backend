@@ -1,7 +1,13 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module';
 import { CommonModule } from './common/common.module';
+import { TenantContextMiddleware } from './common/tenancy/tenant-context.middleware';
+import { AuthGuard } from './common/guards/auth.guard';
+import { TenantGuard } from './common/guards/tenant.guard';
+import { PermissionGuard } from './common/guards/permission.guard';
+import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { HealthModule } from './modules/health/health.module';
 import { AccountsModule } from './modules/accounts/accounts.module';
@@ -21,6 +27,8 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { PatientsModule } from './modules/patients/patients.module';
+import { FhirModule } from './fhir/fhir.module';
 
 @Module({
   imports: [
@@ -28,6 +36,7 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     AppConfigModule,
     CommonModule,
     InfrastructureModule,
+    FhirModule,
     HealthModule,
     AccountsModule,
     AgentsModule,
@@ -46,6 +55,17 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     AnalyticsModule,
     AmbientListeningModule,
     IntegrationsModule,
+    PatientsModule,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: TenantGuard },
+    { provide: APP_GUARD, useClass: PermissionGuard },
+    { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(TenantContextMiddleware).forRoutes('*');
+  }
+}

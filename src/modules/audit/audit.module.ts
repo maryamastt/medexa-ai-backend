@@ -1,14 +1,32 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditController } from './audit.controller';
+import { AuditLog } from './entities/audit-log.entity';
 import { AuditService } from './audit.service';
+import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 
-/**
- * NestJS domain module skeleton.
- * Controllers, services, DTOs, and entities will be filled from the Medexa API spec.
- */
+
 @Module({
-  controllers: [AuditController],
-  providers: [AuditService],
-  exports: [AuditService],
+
+imports:[
+ TypeOrmModule.forFeature([
+  AuditLog,
+ ])
+],
+
+
+exports:[
+ AuditService,
+],
+
+providers:[
+ AuditService,
+ AuditInterceptor,
+],
+
+controllers:[
+ AuditController,
+],
+
 })
 export class AuditModule {}

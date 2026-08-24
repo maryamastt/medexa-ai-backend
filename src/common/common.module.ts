@@ -5,15 +5,17 @@ import { HttpExceptionFilter } from './filters/http-exception.filter';
 import { RequestIdInterceptor } from './interceptors/request-id.interceptor';
 import { TenantContextInterceptor } from './interceptors/tenant.interceptor';
 import { TenancyService } from './tenancy/tenancy.service';
+import { TenantContextMiddleware } from './tenancy/tenant-context.middleware';
 
 @Module({
   imports: [PrismaModule],
   providers: [
     TenancyService,
+    TenantContextMiddleware,
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TenantContextInterceptor },
   ],
-  exports: [TenancyService],
+  exports: [TenancyService, TenantContextMiddleware],
 })
 export class CommonModule {}

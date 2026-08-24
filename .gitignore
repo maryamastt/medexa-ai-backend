@@ -15,6 +15,7 @@ coverage/
 credentials.json
 
 # IDE / OS
+.cursor/
 .idea/
 .vscode/
 *.swp

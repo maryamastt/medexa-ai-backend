@@ -1,14 +1,21 @@
 import { Module } from '@nestjs/common';
+import { CommonModule } from '../../common/common.module';
+import { StorageModule } from '../../infrastructure/storage/storage.module';
 import { DocumentsController } from './documents.controller';
 import { DocumentsService } from './documents.service';
+import {
+  DocumentScanner,
+  MockDocumentScanner,
+} from './ports/document-scanner';
 
-/**
- * NestJS domain module skeleton.
- * Controllers, services, DTOs, and entities will be filled from the Medexa API spec.
- */
 @Module({
+  imports: [CommonModule, StorageModule],
   controllers: [DocumentsController],
-  providers: [DocumentsService],
-  exports: [DocumentsService],
+  providers: [
+    DocumentsService,
+    MockDocumentScanner,
+    { provide: DocumentScanner, useExisting: MockDocumentScanner },
+  ],
+  exports: [DocumentsService, DocumentScanner, MockDocumentScanner],
 })
 export class DocumentsModule {}
