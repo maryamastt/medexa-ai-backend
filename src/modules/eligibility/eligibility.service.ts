@@ -21,6 +21,7 @@ import { EligibilityCheckItem } from './entities/eligibility-check-item.entity';
 import { EligibilityCheck } from './entities/eligibility-check.entity';
 import { EligibilityReview } from './entities/eligibility-review.entity';
 import { EligibilityRoutingIntent } from './entities/eligibility-routing-intent.entity';
+import { ELIGIBILITY_QA_PAYER_SCENARIO_BY_PLAN_MARKER } from './qa/eligibility-qa-scenarios';
 import {
   buildCoverageEligibilityRequest, buildCoverageEligibilityResponse, FhirBenefitInput,
   validateEligibilityFhir,
@@ -28,10 +29,6 @@ import {
 import { EligibilityRules } from './services/eligibility-rules';
 
 const QA_ENVIRONMENTS = new Set(['qa', 'demo', 'development', 'test']);
-const QA_MARKERS: Record<string, string> = {
-  ELIGIBLE: 'eligible', 'NOT-ELIGIBLE': 'inactive_member', AMBIGUOUS: 'multiple_records',
-  PENDING: 'timeout', 'EMERGENCY-BYPASS': 'timeout',
-};
 
 export interface EligibilityOperationResult extends EligibilityResultDto {
   idempotentReplay: boolean;
@@ -97,7 +94,11 @@ export class EligibilityService {
     if (!this.qaScenariosEnabled()) return 'eligible';
     const marker = 'MEDEXA-QA-SCENARIO-';
     const planName = visit.coverage?.planName ?? '';
-    if (planName.startsWith(marker)) return QA_MARKERS[planName.slice(marker.length).toUpperCase()] ?? 'eligible';
+    if (planName.startsWith(marker)) {
+      return ELIGIBILITY_QA_PAYER_SCENARIO_BY_PLAN_MARKER[
+        planName.slice(marker.length).toUpperCase()
+      ] ?? 'eligible';
+    }
     const value = (requested ?? '').trim().toLowerCase();
     return MOCK_SCENARIOS.has(value) ? value : 'eligible';
   }

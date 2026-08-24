@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
 import { Permission } from '../../accounts/entities/permission.entity';
 import { RolePermission } from '../../accounts/entities/role-permission.entity';
 import { Role } from '../../accounts/entities/role.entity';
@@ -12,16 +12,14 @@ import { Payer } from '../../encounters/entities/payer.entity';
 import { Visit } from '../../encounters/entities/visit.entity';
 import { EligibilityError } from '../eligibility.error';
 import { EligibilityService } from '../eligibility.service';
-import { EligibilityOutcome, NetworkStatus, VisitType } from '../eligibility.types';
+import { EligibilityOutcome, NetworkStatus } from '../eligibility.types';
+import { EligibilityBypass } from '../entities/eligibility-bypass.entity';
+import { EligibilityCheck } from '../entities/eligibility-check.entity';
+import { EligibilityReview } from '../entities/eligibility-review.entity';
+import { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
 import { hashPhi } from '../../../infrastructure/database/phi-crypto';
 
-export const ELIGIBILITY_QA_SCENARIOS = [
-  { key: 'ELIGIBLE', planMarker: 'ELIGIBLE', mrn: 'QA-1', emiratesId: '784-1990-0000000-0', dateOfBirth: '1990-01-01' },
-  { key: 'NOT_ELIGIBLE', planMarker: 'NOT-ELIGIBLE', mrn: 'QA-2', emiratesId: '784-1991-0000001-1', dateOfBirth: '1991-01-01' },
-  { key: 'AMBIGUOUS', planMarker: 'AMBIGUOUS', mrn: 'QA-3', emiratesId: '784-1992-0000002-2', dateOfBirth: '1992-01-01' },
-  { key: 'PENDING', planMarker: 'PENDING', mrn: 'QA-4', emiratesId: '784-1993-0000003-3', dateOfBirth: '1993-01-01' },
-  { key: 'EMERGENCY_BYPASS', planMarker: 'EMERGENCY-BYPASS', mrn: 'QA-5', emiratesId: '784-1994-0000004-4', dateOfBirth: '1994-01-01' },
-] as const;
+export { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
 const PERMISSIONS = ['eligibility:read', 'eligibility:run', 'eligibility:bypass'] as const;
 
 @Injectable()
@@ -101,9 +99,7 @@ export class EligibilityQaSeeder {
       if (!payer) payer = await payerRepo.save(payerRepo.create({ payerCode: 'MOCK-QA', name: 'Mock QA Payer', active: true }));
 
       const visitIds: string[] = [];
-      for (let offset = 0; offset < ELIGIBILITY_QA_SCENARIOS.length; offset += 1) {
-        const index = offset + 1;
-        const scenario = ELIGIBILITY_QA_SCENARIOS[offset];
+      for (const scenario of ELIGIBILITY_QA_SCENARIOS) {
         const patientRepo = manager.getRepository(Patient);
         let patient = await patientRepo.findOne({ where: { tenantId: tenant.id, mrn: scenario.mrn } });
         if (!patient) {
@@ -113,15 +109,15 @@ export class EligibilityQaSeeder {
           });
         }
         patient.emiratesId = scenario.emiratesId;
-        patient.fullName = `Synthetic Eligibility Patient ${index}`;
+        patient.fullName = scenario.patientName;
         patient.dateOfBirth = scenario.dateOfBirth;
+        patient.gender = scenario.gender;
         patient = await patientRepo.save(patient);
 
         const coverageRepo = manager.getRepository(Coverage);
-        let coverage = await coverageRepo.findOne({ where: { tenantId: tenant.id, payerId: payer.id, memberIdHash: hashPhi(`QA-MEMBER-${index}`) }, relations: { payer: true, patient: true } });
+        let coverage = await coverageRepo.findOne({ where: { tenantId: tenant.id, payerId: payer.id, memberIdHash: hashPhi(scenario.memberId) }, relations: { payer: true, patient: true } });
         const today = new Date();
-        const start = new Date(today); start.setUTCDate(start.getUTCDate() - 30);
-        const end = new Date(today); end.setUTCDate(end.getUTCDate() + 30);
+        const { effectiveFrom, effectiveTo } = coveragePeriod(scenario.coverageWindow, today);
         if (!coverage) {
           coverage = coverageRepo.create({
             tenantId: tenant.id, patientId: patient.id, patient, payerId: payer.id, payer,
@@ -129,34 +125,101 @@ export class EligibilityQaSeeder {
             deductibleAed: null, deductibleRemainingAed: null, referralRequired: null,
             status: 'ACTIVE', fhirCoverageId: null,
           });
-          coverage.memberId = `QA-MEMBER-${index}`;
+          coverage.memberId = scenario.memberId;
           coverage.policyNumber = null;
         }
         Object.assign(coverage, {
           patientId: patient.id, patient, planName: `MEDEXA-QA-SCENARIO-${scenario.planMarker}`,
-          effectiveFrom: start.toISOString().slice(0, 10), effectiveTo: end.toISOString().slice(0, 10), status: 'ACTIVE',
+          networkStatus: NetworkStatus.IN_NETWORK,
+          effectiveFrom,
+          effectiveTo,
+          deductibleAed: '1000.00',
+          deductibleRemainingAed: '400.00',
+          referralRequired: false,
+          status: scenario.coverageStatus,
         });
+        coverage.memberId = scenario.memberId;
+        coverage.policyNumber = null;
         coverage = await coverageRepo.save(coverage);
 
         const visitRepo = manager.getRepository(Visit);
-        let visit = await visitRepo.findOne({ where: { tenantId: tenant.id, patientId: patient.id, departmentKey: `qa-${index}`, registeredOn: today.toISOString().slice(0, 10) } });
+        const registeredOn = today.toISOString().slice(0, 10);
+        let visit = await visitRepo.findOne({ where: { tenantId: tenant.id, patientId: patient.id, departmentKey: scenario.departmentKey, registeredOn } });
         if (!visit) visit = visitRepo.create({
           tenantId: tenant.id, patientId: patient.id, patient, coverageId: coverage.id, coverage,
-          facilityId: facility.code, department: `QA ${index}`, departmentKey: `qa-${index}`,
-          visitType: scenario.key === 'EMERGENCY_BYPASS' ? VisitType.EMERGENCY : VisitType.SCHEDULED,
-          requestedCptCode: '99213', serviceDescription: 'Synthetic QA visit',
-          benefitCategory: 'Evaluation and Management', serviceContextSource: 'MANUAL',
-          registeredOn: today.toISOString().slice(0, 10), checkedInAt: new Date(), checkedInBy: user.id,
+          facilityId: facility.code, department: scenario.department, departmentKey: scenario.departmentKey,
+          visitType: scenario.visitType,
+          requestedCptCode: scenario.requestedCptCode, serviceDescription: scenario.serviceDescription,
+          benefitCategory: scenario.benefitCategory, serviceContextSource: 'MANUAL',
+          registeredOn, checkedInAt: new Date(), checkedInBy: user.id,
           eligibilityState: EligibilityOutcome.PENDING, eligibilityReference: null, bypassReason: null,
           bypassReconciledAt: null, closedAt: null,
         });
-        visit.coverageId = coverage.id;
-        visit.coverage = coverage;
-        visit.visitType = scenario.key === 'EMERGENCY_BYPASS' ? VisitType.EMERGENCY : VisitType.SCHEDULED;
+        Object.assign(visit, {
+          patientId: patient.id,
+          patient,
+          coverageId: coverage.id,
+          coverage,
+          facilityId: facility.code,
+          department: scenario.department,
+          departmentKey: scenario.departmentKey,
+          visitType: scenario.visitType,
+          requestedCptCode: scenario.requestedCptCode,
+          serviceDescription: scenario.serviceDescription,
+          benefitCategory: scenario.benefitCategory,
+          serviceContextSource: 'MANUAL',
+          registeredOn,
+          checkedInBy: user.id,
+          eligibilityState: EligibilityOutcome.PENDING,
+          eligibilityReference: null,
+          bypassReason: null,
+          bypassReconciledAt: null,
+          closedAt: null,
+        });
         visit = await visitRepo.save(visit);
+        await manager.getRepository(EligibilityCheck).update(
+          { tenantId: tenant.id, visitId: visit.id, isCurrent: true },
+          { isCurrent: false },
+        );
+        await manager.getRepository(EligibilityBypass).update(
+          { tenantId: tenant.id, visitId: visit.id, reconciledAt: IsNull() },
+          {
+            reconciledAt: new Date(),
+            financialDisposition: 'RECONCILED',
+            financialNote: 'Closed by idempotent Eligibility QA reseed.',
+          },
+        );
+        await manager.getRepository(EligibilityReview).update(
+          { tenantId: tenant.id, visitId: visit.id, status: 'OPEN' },
+          {
+            status: 'RESOLVED',
+            decision: 'RESEEDED',
+            explanation: 'Closed by idempotent Eligibility QA reseed.',
+            resolvedAt: new Date(),
+          },
+        );
         visitIds.push(visit.id);
       }
       return { tenantId: tenant.id, userSub: user.cognitoSub, crossTenantUserSub, visitIds };
     });
   }
+}
+
+function coveragePeriod(
+  window: 'ACTIVE' | 'EXPIRED',
+  today: Date,
+): { effectiveFrom: string; effectiveTo: string } {
+  const start = new Date(today);
+  const end = new Date(today);
+  if (window === 'EXPIRED') {
+    start.setUTCDate(start.getUTCDate() - 365);
+    end.setUTCDate(end.getUTCDate() - 1);
+  } else {
+    start.setUTCDate(start.getUTCDate() - 30);
+    end.setUTCDate(end.getUTCDate() + 30);
+  }
+  return {
+    effectiveFrom: start.toISOString().slice(0, 10),
+    effectiveTo: end.toISOString().slice(0, 10),
+  };
 }
