@@ -6,7 +6,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
-import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
+import type { JWTPayload } from 'jose';
+
+type JoseModule = typeof import('jose');
+
+/** Keep jose's ESM entry point lazy under the CommonJS Nest/Jest build. */
+const loadJose = (): Promise<JoseModule> =>
+  Function('return import("jose")')() as Promise<JoseModule>;
 
 type AuthedRequest = Request & { user?: JWTPayload & Record<string, unknown> };
 
@@ -17,7 +23,7 @@ type AuthedRequest = Request & { user?: JWTPayload & Record<string, unknown> };
  */
 @Injectable()
 export class CognitoAuthGuard implements CanActivate {
-  private jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
+  private jwks: ReturnType<JoseModule['createRemoteJWKSet']> | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -42,6 +48,7 @@ export class CognitoAuthGuard implements CanActivate {
     if (!token) throw new UnauthorizedException('Missing Bearer token');
 
     try {
+      const { createRemoteJWKSet, jwtVerify } = await loadJose();
       if (!this.jwks) {
         this.jwks = createRemoteJWKSet(
           new URL(`${issuer.replace(/\/$/, '')}/.well-known/jwks.json`),

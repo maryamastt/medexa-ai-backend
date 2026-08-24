@@ -16,7 +16,10 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "prebuild": "prisma generate",
-    "check:persist": "ts-node --transpile-only src/infrastructure/prisma/persist.check.ts"
+    "check:persist": "ts-node --transpile-only src/infrastructure/prisma/persist.check.ts",
+    "migration:run": "typeorm-ts-node-commonjs migration:run -d src/infrastructure/database/data-source.ts",
+    "migration:show": "typeorm-ts-node-commonjs migration:show -d src/infrastructure/database/data-source.ts",
+    "seed:eligibility-qa": "ts-node src/modules/eligibility/qa/seed-eligibility-qa.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.758.0",
@@ -24,12 +27,14 @@
     "@aws-sdk/client-s3": "^3.758.0",
     "@aws-sdk/client-sfn": "^3.758.0",
     "@aws-sdk/client-sqs": "^3.758.0",
+    "@aws-sdk/s3-request-presigner": "^3.758.0",
     "@nestjs/common": "^11.0.12",
     "@nestjs/config": "^4.0.2",
     "@nestjs/core": "^11.0.12",
     "@nestjs/platform-express": "^11.0.12",
     "@nestjs/swagger": "^11.1.1",
     "@nestjs/terminus": "^11.0.0",
+    "@nestjs/typeorm": "^11.0.3",
     "@prisma/adapter-pg": "^7.9.1",
     "@prisma/client": "^7.9.1",
     "class-transformer": "^0.5.1",
@@ -40,7 +45,8 @@
     "pg": "^8.23.0",
     "prisma": "^7.9.1",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "typeorm": "^1.1.0"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.6",

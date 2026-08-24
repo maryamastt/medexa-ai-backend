@@ -8,7 +8,27 @@ import {
   type FhirEncounter,
 } from '../types/encounter';
 
-export type EncounterRow = Encounter & {
+export type EncounterRow = Pick<
+  Encounter,
+  | 'id'
+  | 'tenantId'
+  | 'patientId'
+  | 'visitId'
+  | 'coverageId'
+  | 'caseId'
+  | 'clinicianId'
+  | 'facilityId'
+  | 'encounterType'
+  | 'startAt'
+  | 'endAt'
+  | 'attestedAt'
+  | 'version'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'deletedAt'
+  | 'createdBy'
+  | 'updatedBy'
+> & {
   patient?: Pick<Patient, 'id'> | null;
   case?: Pick<Case, 'caseRef'> | null;
 };

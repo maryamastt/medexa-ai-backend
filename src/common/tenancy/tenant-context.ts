@@ -38,6 +38,23 @@ export function requireCurrentTenantId(): string {
   return id;
 }
 
+/** Compatibility API used by the FHIR layer introduced on master. */
+export function getCurrentTenantId(): string | null {
+  return currentTenantId() ?? null;
+}
+
+export function requireCurrentTenantId(): string {
+  const tenantId = currentTenantId();
+  if (!tenantId) {
+    throw new Error('tenant context required');
+  }
+  return tenantId;
+}
+
+export function runWithTenant<T>(tenantId: string, fn: () => T): T {
+  return tenantAls.run({ tenantId }, fn);
+}
+
 /** Deterministic UUID from a seed (spine upserts). */
 export function uuidFromSeed(seed: string): string {
   const h = createHash('sha256').update(seed).digest();

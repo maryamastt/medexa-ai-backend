@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { PatientIngestDto } from './dto/patient-ingest.dto';
 import { PatientLookupDto, PatientReidentifyDto } from './dto/patient-lookup.dto';
@@ -20,6 +21,29 @@ import {
   normalizeEmiratesId,
   validateEmiratesId,
 } from './utils/emirates-id.util';
+
+const PATIENT_PERSISTED_SELECT = {
+  id: true,
+  tenantId: true,
+  emiratesIdEnc: true,
+  emiratesIdHash: true,
+  mrn: true,
+  fullNameEnc: true,
+  dateOfBirth: true,
+  gender: true,
+  nationality: true,
+  contactPhoneEnc: true,
+  contactEmail: true,
+  passportNumberEnc: true,
+  city: true,
+  fhirPatientId: true,
+  source: true,
+  createdBy: true,
+  updatedBy: true,
+  createdAt: true,
+  updatedAt: true,
+  deletedAt: true,
+} satisfies Prisma.PatientSelect;
 
 /**
  * WP-22: Patient Data Ingestion Connector
@@ -200,6 +224,7 @@ export class PatientsService {
             emiratesIdHash: eidHash,
           },
         },
+        select: PATIENT_PERSISTED_SELECT,
       });
       if (existingRow && !existingRow.deletedAt) {
         const existing = this.rowToEntity(existingRow);
@@ -279,6 +304,7 @@ export class PatientsService {
           createdBy: entity.createdBy,
           updatedBy: entity.updatedBy,
         },
+        select: PATIENT_PERSISTED_SELECT,
       });
     }
     return this.toApiResponse(entity, tenantId);
@@ -291,6 +317,7 @@ export class PatientsService {
     if (this.persistEnabled(tenantId) && this.prisma) {
       const row = await this.prisma.db.patient.findFirst({
         where: { id, tenantId, deletedAt: null },
+        select: PATIENT_PERSISTED_SELECT,
       });
       if (!row) throw new NotFoundException(`Patient ${id} not found.`);
       return this.toApiResponse(this.rowToEntity(row), tenantId);
@@ -330,14 +357,17 @@ export class PatientsService {
         const eidHash = hashValue(dto.value);
         found = await this.prisma.db.patient.findFirst({
           where: { tenantId, emiratesIdHash: eidHash, deletedAt: null },
+          select: PATIENT_PERSISTED_SELECT,
         });
       } else if (dto.mrn) {
         found = await this.prisma.db.patient.findFirst({
           where: { tenantId, mrn: dto.mrn, deletedAt: null },
+          select: PATIENT_PERSISTED_SELECT,
         });
       } else if (dto.token) {
         const all = await this.prisma.db.patient.findMany({
           where: { tenantId, deletedAt: null },
+          select: PATIENT_PERSISTED_SELECT,
         });
         const match = all.find((p) => {
           if (!p.emiratesIdEnc) return false;
@@ -386,6 +416,7 @@ export class PatientsService {
       const rows = await this.prisma.db.patient.findMany({
         where: { tenantId, deletedAt: null },
         orderBy: { createdAt: 'desc' },
+        select: PATIENT_PERSISTED_SELECT,
       });
       return rows.map((r) => this.toApiResponse(this.rowToEntity(r), tenantId));
     }
@@ -416,6 +447,7 @@ export class PatientsService {
     if (this.persistEnabled(tenantId) && this.prisma) {
       const row = await this.prisma.db.patient.findFirst({
         where: { id, tenantId, deletedAt: null },
+        select: PATIENT_PERSISTED_SELECT,
       });
       if (!row) throw new NotFoundException(`Patient ${id} not found.`);
       const entity = this.rowToEntity(row);

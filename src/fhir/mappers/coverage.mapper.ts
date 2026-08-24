@@ -8,7 +8,17 @@ import {
   type FhirCoverage,
 } from '../types/coverage';
 
-export type CoverageRow = Coverage & {
+export type CoverageRow = Pick<
+  Coverage,
+  | 'id'
+  | 'tenantId'
+  | 'payerId'
+  | 'tpaId'
+  | 'memberId'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'deletedAt'
+> & {
   payer: Pick<Payer, 'payerCode' | 'name'>;
   tpa?: Pick<Tpa, 'tpaCode' | 'name'> | null;
   /** Optional LLD fields not always present on Nest Coverage. */

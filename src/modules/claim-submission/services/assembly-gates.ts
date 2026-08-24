@@ -12,13 +12,122 @@ import {
   type Tpa,
 } from '@prisma/client';
 
-export type CaseAssemblyContext = Case & {
-  payer: Payer;
-  coverage: (Coverage & { tpa: Tpa | null }) | null;
-  visit: Visit | null;
-  diagnoses: Diagnosis[];
-  serviceLines: ServiceLine[];
-  documentationQueries: DocumentationQuery[];
+export type CaseAssemblyContext = Pick<
+  Case,
+  | 'id'
+  | 'tenantId'
+  | 'caseRef'
+  | 'payerId'
+  | 'coverageId'
+  | 'visitId'
+  | 'patientId'
+  | 'encounterId'
+  | 'status'
+  | 'submissionStatus'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'deletedAt'
+  | 'createdBy'
+  | 'updatedBy'
+> & {
+  payer: Pick<
+    Payer,
+    | 'id'
+    | 'payerCode'
+    | 'name'
+    | 'license'
+    | 'active'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
+  >;
+  coverage:
+    | (Pick<
+        Coverage,
+        | 'id'
+        | 'tenantId'
+        | 'payerId'
+        | 'tpaId'
+        | 'memberId'
+        | 'createdAt'
+        | 'updatedAt'
+        | 'deletedAt'
+      > & {
+        tpa: Pick<
+          Tpa,
+          | 'id'
+          | 'tpaCode'
+          | 'name'
+          | 'active'
+          | 'createdAt'
+          | 'updatedAt'
+          | 'deletedAt'
+        > | null;
+      })
+    | null;
+  visit: Pick<
+    Visit,
+    | 'id'
+    | 'tenantId'
+    | 'eligibilityState'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
+  > | null;
+  diagnoses: Array<
+    Pick<
+      Diagnosis,
+      | 'id'
+      | 'tenantId'
+      | 'caseId'
+      | 'encounterId'
+      | 'code'
+      | 'description'
+      | 'type'
+      | 'isPrimary'
+      | 'ordinal'
+      | 'createdBy'
+      | 'updatedBy'
+      | 'createdAt'
+      | 'updatedAt'
+      | 'deletedAt'
+    >
+  >;
+  serviceLines: Array<
+    Pick<
+      ServiceLine,
+      | 'id'
+      | 'activityId'
+      | 'code'
+      | 'codeSystem'
+      | 'description'
+      | 'quantity'
+      | 'netAed'
+      | 'clinicianId'
+      | 'authRequired'
+      | 'docReady'
+      | 'priorAuthorizationId'
+      | 'encounterId'
+      | 'caseId'
+      | 'createdAt'
+      | 'updatedAt'
+      | 'deletedAt'
+      | 'createdBy'
+      | 'updatedBy'
+    >
+  >;
+  documentationQueries: Array<
+    Pick<
+      DocumentationQuery,
+      | 'id'
+      | 'tenantId'
+      | 'caseId'
+      | 'reason'
+      | 'status'
+      | 'createdAt'
+      | 'updatedAt'
+    >
+  >;
 };
 
 const ELIGIBLE_STATES: EligibilityOutcome[] = [
