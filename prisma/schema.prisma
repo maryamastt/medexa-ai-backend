@@ -144,6 +144,24 @@ model Tenant {
   encounters           Encounter[]
   activityObservations ActivityObservation[]
   supportingDocuments  SupportingDocument[]
+  appUsers             AppUser[]
+  scribeSessions       ScribeSession[]
+  consultationNotes    ConsultationNote[]
+  noteSections         NoteSection[]
+  remittances          Remittance[]
+  remitLines           RemitLine[]
+  reconciliations      Reconciliation[]
+  variances            Variance[]
+  reconExceptions      ReconException[]
+  denialCases          DenialCase[]
+  appeals              Appeal[]
+  recoveryCases        RecoveryCase[]
+  hicalReports         HicalReport[]
+  evidenceItems        EvidenceItem[]
+  appealAssignments    AppealAssignment[]
+  denialCaseHistories  DenialCaseHistory[]
+  hicalSubmissions     HicalSubmission[]
+  modelInvocationLogs  ModelInvocationLog[]
 
   @@map("tenant")
 }
@@ -162,6 +180,8 @@ model Payer {
   cases            Case[]
   claimSubmissions ClaimSubmission[]
   coverages        Coverage[]
+  reconciliations  Reconciliation[]
+  denialCases      DenialCase[]
 
   @@map("payer")
 }
@@ -210,9 +230,10 @@ model Visit {
   updatedAt        DateTime           @updatedAt @map("updated_at")
   deletedAt        DateTime?          @map("deleted_at")
 
-  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  cases      Case[]
-  encounters Encounter[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cases             Case[]
+  encounters        Encounter[]
+  consultationNotes ConsultationNote[]
 
   @@index([tenantId])
   @@map("visit")
@@ -229,9 +250,10 @@ model Patient {
   updatedAt   DateTime  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
 
-  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  cases      Case[]
-  encounters Encounter[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cases          Case[]
+  encounters     Encounter[]
+  scribeSessions ScribeSession[]
 
   @@index([tenantId, mrn])
   @@map("patient")
@@ -272,6 +294,8 @@ model Encounter {
   diagnoses           Diagnosis[]
   serviceLines        ServiceLine[]
   supportingDocuments SupportingDocument[]
+  scribeSessions      ScribeSession[]
+  consultationNotes   ConsultationNote[]
 
   @@index([tenantId])
   @@index([tenantId, patientId])
@@ -330,6 +354,10 @@ model Case {
   supportingDocuments  SupportingDocument[]
   auditEvents          AuditEvent[]
   documentationQueries DocumentationQuery[]
+  reconciliations      Reconciliation[]
+  denialCases          DenialCase[]
+  recoveryCases        RecoveryCase[]
+  consultationNotes    ConsultationNote[]
 
   @@unique([tenantId, caseRef], map: "uniq_case_tenant_case_ref")
   @@index([tenantId, submissionStatus])
@@ -393,6 +421,9 @@ model ServiceLine {
   case                Case?                 @relation(fields: [caseId], references: [id], onDelete: Cascade)
   observations        ActivityObservation[]
   supportingDocuments SupportingDocument[]
+  remitLines          RemitLine[]
+  variances           Variance[]
+  reconExceptions     ReconException[]
 
   @@index([tenantId, caseId])
   @@index([tenantId, encounterId])
@@ -531,6 +562,7 @@ model ClaimSubmission {
   eclaimPayloads EclaimPayload[]
   scrubFindings  ScrubFinding[]
   resubmissions  Resubmission[]
+  remittances    Remittance[]
 
   @@unique([tenantId, claimId], map: "uniq_claim_submission_tenant_claim_id")
   @@index([tenantId, caseId])
@@ -633,4 +665,559 @@ model BrvrRule {
 
   @@index([object, element])
   @@map("brvr_rule")
+}
+
+// ─── Group C / Denials graft (from Mary NestJS port) ─────────────────────────
+
+model AppUser {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  cognitoSub  String    @unique @map("cognito_sub")
+  email       String
+  displayName String    @map("display_name")
+  status      String    @default("ACTIVE") @db.VarChar(32)
+  mfaEnabled  Boolean   @default(false) @map("mfa_enabled")
+  lastLoginAt DateTime? @map("last_login_at")
+  createdBy   String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy   String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ownedVariances     Variance[]         @relation("VarianceOwner")
+  resolvedExceptions ReconException[]   @relation("ExceptionResolver")
+  signedNotes        ConsultationNote[] @relation("SignedNotes")
+  authoredSections   NoteSection[]      @relation("AuthoredSections")
+
+  @@unique([tenantId, email], name: "uniq_app_user_tenant_email")
+  @@map("app_user")
+}
+
+model DenialCode {
+  code              String    @id
+  description       String
+  family            String    @map("root_cause_family") @db.VarChar(8)
+  evidenceCategory  String?   @map("evidence_category") @db.VarChar(100)
+  fwaFlag           Boolean   @default(false) @map("fwa_flag")
+  payerSpecificNote String?   @map("payer_specific_note")
+  effectiveFrom     DateTime? @map("effective_from") @db.Date
+  effectiveTo       DateTime? @map("effective_to") @db.Date
+  importedAt        DateTime  @default(now()) @map("imported_at")
+
+  remitLines  RemitLine[]
+  variances   Variance[]
+  denialCases DenialCase[]
+
+  @@index([family])
+  @@map("denial_code")
+}
+
+model ScribeSession {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  encounterId          String    @map("encounter_id") @db.Uuid
+  patientId            String    @map("patient_id") @db.Uuid
+  clinicianId          String    @map("clinician_id") @db.Uuid
+  sessionType          String    @map("session_type") @db.VarChar(20)
+  status               String    @default("ACTIVE") @db.VarChar(20)
+  streamToken          String?   @map("stream_token") @db.VarChar(255)
+  streamExpiresAt      DateTime? @map("stream_expires_at")
+  audioBucketKey       String?   @map("audio_bucket_key") @db.VarChar(512)
+  audioDurationSeconds Int?      @map("audio_duration_seconds")
+  transcriptRaw        String?   @map("transcript_raw")
+  transcriptCleaned    String?   @map("transcript_cleaned")
+  startedAt            DateTime  @default(now()) @map("started_at")
+  completedAt          DateTime? @map("completed_at")
+  createdBy            String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy            String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+  deletedAt            DateTime? @map("deleted_at")
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  encounter         Encounter          @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  patient           Patient            @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  consultationNotes ConsultationNote[]
+
+  @@index([tenantId, encounterId])
+  @@index([tenantId, status])
+  @@index([patientId])
+  @@map("scribe_session")
+}
+
+model ConsultationNote {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  visitId         String    @map("visit_id") @db.Uuid
+  encounterId     String    @map("encounter_id") @db.Uuid
+  scribeSessionId String?   @map("scribe_session_id") @db.Uuid
+  caseId          String?   @map("case_id") @db.Uuid
+  parentNoteId    String?   @map("parent_note_id") @db.Uuid
+  noteKind        String    @default("CONSULTATION") @map("note_kind") @db.VarChar(32)
+  status          String    @default("DRAFT") @db.VarChar(32)
+  signedAt        DateTime? @map("signed_at")
+  signedById      String?   @map("signed_by") @db.Uuid
+  signerLicenceId String?   @map("signer_licence_id")
+  contentHash     Bytes?    @map("content_hash")
+  createdBy       String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy       String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  visit         Visit              @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  encounter     Encounter          @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  scribeSession ScribeSession?     @relation(fields: [scribeSessionId], references: [id], onDelete: SetNull)
+  case          Case?              @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  parentNote    ConsultationNote?  @relation("NoteAddenda", fields: [parentNoteId], references: [id], onDelete: SetNull)
+  addenda       ConsultationNote[] @relation("NoteAddenda")
+  signedBy      AppUser?           @relation("SignedNotes", fields: [signedById], references: [id], onDelete: SetNull)
+  sections      NoteSection[]
+
+  @@index([scribeSessionId])
+  @@map("consultation_note")
+}
+
+model NoteSection {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  noteId       String    @map("note_id") @db.Uuid
+  section      String    @db.VarChar(32)
+  bodyEnc      Bytes     @map("body_enc")
+  structured   Json      @default("{}")
+  authoredById String    @map("authored_by") @db.Uuid
+  aiAssisted   Boolean   @default(false) @map("ai_assisted")
+  createdBy    String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy    String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  note       ConsultationNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  authoredBy AppUser          @relation("AuthoredSections", fields: [authoredById], references: [id], onDelete: Restrict)
+
+  @@unique([noteId, section], name: "uniq_note_section_note_section")
+  @@map("note_section")
+}
+
+model Remittance {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  claimSubmissionId    String    @map("claim_submission_id") @db.Uuid
+  paymentReference     String    @map("payment_reference")
+  transactionReference String?   @map("transaction_reference")
+  idPayer              String?   @map("id_payer")
+  dateSettlement       DateTime  @map("date_settlement") @db.Date
+  xmlS3Key             String    @map("xml_s3_key")
+  receivedAt           DateTime  @default(now()) @map("received_at")
+  parseStatus          String    @default("PARSED") @map("parse_status") @db.VarChar(32)
+  parseError           String?   @map("parse_error")
+  createdBy            String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy            String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+  deletedAt            DateTime? @map("deleted_at")
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  claimSubmission ClaimSubmission  @relation(fields: [claimSubmissionId], references: [id], onDelete: Restrict)
+  lines           RemitLine[]
+  reconciliations Reconciliation[]
+
+  @@unique([tenantId, paymentReference, claimSubmissionId], name: "uniq_remittance_tenant_payref_submission")
+  @@index([tenantId, claimSubmissionId])
+  @@index([paymentReference])
+  @@index([tenantId, parseStatus])
+  @@index([tenantId, transactionReference])
+  @@map("remittance")
+}
+
+model RemitLine {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  remittanceId     String   @map("remittance_id") @db.Uuid
+  activityId       String   @map("activity_id")
+  code             String
+  netAed           Decimal  @map("net_aed") @db.Decimal(12, 2)
+  paymentAmountAed Decimal  @map("payment_amount_aed") @db.Decimal(12, 2)
+  denialCodeId     String?  @map("denial_code")
+  status           String   @db.VarChar(32)
+  serviceLineId    String?  @map("service_line_id") @db.Uuid
+  adjustmentReason String?  @map("adjustment_reason")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  remittance      Remittance       @relation(fields: [remittanceId], references: [id], onDelete: Cascade)
+  denialCode      DenialCode?      @relation(fields: [denialCodeId], references: [code], onDelete: Restrict)
+  serviceLine     ServiceLine?     @relation(fields: [serviceLineId], references: [id], onDelete: Restrict)
+  variances       Variance[]
+  reconExceptions ReconException[]
+
+  @@index([tenantId, remittanceId])
+  @@index([denialCodeId])
+  @@index([serviceLineId])
+  @@map("remit_line")
+}
+
+model Reconciliation {
+  id                  String    @id @default(uuid()) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  caseId              String    @map("case_id") @db.Uuid
+  claimId             String    @map("claim_id")
+  payerId             String    @map("payer_id") @db.Uuid
+  billedAed           Decimal   @default(0.00) @map("billed_aed") @db.Decimal(12, 2)
+  paidAed             Decimal   @default(0.00) @map("paid_aed") @db.Decimal(12, 2)
+  varianceAed         Decimal   @default(0.00) @map("variance_aed") @db.Decimal(12, 2)
+  status              String    @default("UNMATCHED") @db.VarChar(32)
+  postedAt            DateTime? @map("posted_at")
+  remittanceId        String?   @map("remittance_id") @db.Uuid
+  agentDecisionId     String?   @map("agent_decision_id") @db.Uuid
+  investigationStatus String    @default("NONE") @map("investigation_status") @db.VarChar(32)
+  createdBy           String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy           String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  case       Case             @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  payer      Payer            @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  remittance Remittance?      @relation(fields: [remittanceId], references: [id], onDelete: SetNull)
+  variances  Variance[]
+  exceptions ReconException[]
+
+  @@index([tenantId, caseId])
+  @@index([tenantId, claimId])
+  @@index([tenantId, status])
+  @@index([payerId])
+  @@index([tenantId, investigationStatus])
+  @@map("reconciliation")
+}
+
+model Variance {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  reconciliationId String    @map("reconciliation_id") @db.Uuid
+  remitLineId      String?   @map("remit_line_id") @db.Uuid
+  serviceLineId    String?   @map("service_line_id") @db.Uuid
+  amountAed        Decimal   @map("amount_aed") @db.Decimal(12, 2)
+  denialCodeId     String?   @map("denial_code")
+  reason           String?
+  reasonCode       String    @map("reason_code") @db.VarChar(32)
+  status           String    @default("INVESTIGATING") @db.VarChar(32)
+  ownerId          String?   @map("owner_id") @db.Uuid
+  dueAt            DateTime? @map("due_at")
+  resolvedAed      Decimal?  @map("resolved_aed") @db.Decimal(12, 2)
+  resolvedAt       DateTime? @map("resolved_at")
+  routedToAppeal   Boolean   @default(false) @map("routed_to_appeal")
+  appealId         String?   @map("appeal_id") @db.Uuid
+  createdBy        String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy        String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reconciliation Reconciliation @relation(fields: [reconciliationId], references: [id], onDelete: Restrict)
+  remitLine      RemitLine?     @relation(fields: [remitLineId], references: [id], onDelete: SetNull)
+  serviceLine    ServiceLine?   @relation(fields: [serviceLineId], references: [id], onDelete: SetNull)
+  denialCode     DenialCode?    @relation(fields: [denialCodeId], references: [code], onDelete: Restrict)
+  owner          AppUser?       @relation("VarianceOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  appeal         Appeal?        @relation(fields: [appealId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, reconciliationId])
+  @@index([denialCodeId])
+  @@index([appealId])
+  @@index([tenantId, status, dueAt])
+  @@map("variance")
+}
+
+model ReconException {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  reconciliationId String    @map("reconciliation_id") @db.Uuid
+  kind             String    @db.VarChar(32)
+  activityId       String    @default("") @map("activity_id")
+  serviceLineId    String?   @map("service_line_id") @db.Uuid
+  remitLineId      String?   @map("remit_line_id") @db.Uuid
+  status           String    @default("OPEN") @db.VarChar(32)
+  resolutionKind   String?   @map("resolution_kind") @db.VarChar(32)
+  resolutionNotes  String?   @map("resolution_notes")
+  resolvedById     String?   @map("resolved_by") @db.Uuid
+  resolvedAt       DateTime? @map("resolved_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reconciliation Reconciliation @relation(fields: [reconciliationId], references: [id], onDelete: Cascade)
+  serviceLine    ServiceLine?   @relation(fields: [serviceLineId], references: [id], onDelete: SetNull)
+  remitLine      RemitLine?     @relation(fields: [remitLineId], references: [id], onDelete: SetNull)
+  resolvedBy     AppUser?       @relation("ExceptionResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, reconciliationId])
+  @@index([tenantId, status])
+  @@map("recon_exception")
+}
+
+model DenialCase {
+  id                    String    @id @default(uuid()) @db.Uuid
+  tenantId              String    @map("tenant_id") @db.Uuid
+  caseId                String?   @map("case_id") @db.Uuid
+  claimId               String    @map("claim_id")
+  payerId               String    @map("payer_id") @db.Uuid
+  denialCodeId          String    @map("denial_code")
+  rootCause             String    @default("CODE") @map("root_cause") @db.VarChar(64)
+  evidenceTemplateId    String?   @map("evidence_template_id") @db.VarChar(100)
+  amountAed             Decimal   @map("amount_aed") @db.Decimal(12, 2)
+  deadlineAt            DateTime? @map("deadline_at")
+  winnability           Decimal?  @db.Decimal(5, 2)
+  status                String    @default("DRAFT") @db.VarChar(32)
+  appealStatusUpdatedAt DateTime? @map("appeal_status_updated_at")
+  appealDraft           String?   @map("appeal_draft")
+  urgencyScore          Decimal?  @map("urgency_score") @db.Decimal(5, 2)
+  winnabilityScore      Decimal?  @map("winnability_score") @db.Decimal(5, 2)
+  priorityRank          Decimal?  @map("priority_rank") @db.Decimal(5, 2)
+  valueAtStake          Decimal?  @map("value_at_stake") @db.Decimal(12, 2)
+  eclaimPayloadId       String?   @map("eclaim_payload_id") @db.Uuid
+  submittedAt           DateTime? @map("submitted_at")
+  transactionReference  String?   @map("transaction_reference")
+  outcomeStatus         String?   @map("outcome_status") @db.VarChar(32)
+  outcomeAmount         Decimal?  @map("outcome_amount") @db.Decimal(12, 2)
+  timeToResolution      Int?      @map("time_to_resolution")
+  impactRoi             Decimal?  @map("impact_roi") @db.Decimal(5, 2)
+  decidedAt             DateTime? @map("decided_at")
+  fwaFlag               Boolean   @default(false) @map("fwa_flag")
+  hicalReference        String?   @map("hical_reference")
+  hicalFiledAt          DateTime? @map("hical_filed_at")
+  createdBy             String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy             String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  deletedAt             DateTime? @map("deleted_at")
+
+  tenant           Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  case             Case?               @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  payer            Payer               @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  denialCode       DenialCode          @relation(fields: [denialCodeId], references: [code], onDelete: Restrict)
+  appeals          Appeal[]
+  hicalReports     HicalReport[]
+  evidenceItems    EvidenceItem[]
+  assignments      AppealAssignment[]
+  history          DenialCaseHistory[]
+  hicalSubmissions HicalSubmission[]
+
+  @@index([tenantId, claimId])
+  @@index([tenantId, status])
+  @@index([payerId])
+  @@index([denialCodeId])
+  @@map("denial_case")
+}
+
+model Appeal {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  denialCaseId         String    @map("denial_case_id") @db.Uuid
+  status               String    @default("DRAFT") @db.VarChar(32)
+  draftedBy            String    @map("drafted_by") @db.VarChar(16)
+  evidence             Json      @default("[]")
+  regulatoryCitation   String?   @map("regulatory_citation")
+  urgencyScore         Decimal?  @map("urgency_score") @db.Decimal(5, 2)
+  valueScore           Decimal?  @map("value_score") @db.Decimal(5, 2)
+  winnabilityScore     Decimal?  @map("winnability_score") @db.Decimal(5, 2)
+  priorityScore        Decimal?  @map("priority_score") @db.Decimal(5, 2)
+  appealDraft          String?   @map("appeal_draft")
+  eclaimPayloadId      String?   @map("eclaim_payload_id") @db.Uuid
+  transactionReference String?   @map("transaction_reference")
+  submittedAt          DateTime? @map("submitted_at")
+  outcomeStatus        String?   @map("outcome_status") @db.VarChar(32)
+  outcomeAt            DateTime? @map("outcome_at")
+  recoveredAed         Decimal?  @map("recovered_aed") @db.Decimal(12, 2)
+  timeToResolution     Int?      @map("time_to_resolution")
+  impactRoi            Decimal?  @map("impact_roi") @db.Decimal(5, 2)
+  createdBy            String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy            String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+  deletedAt            DateTime? @map("deleted_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  denialCase DenialCase @relation(fields: [denialCaseId], references: [id], onDelete: Cascade)
+  variances  Variance[]
+
+  @@index([tenantId, denialCaseId])
+  @@index([tenantId, status])
+  @@index([tenantId, priorityScore])
+  @@map("appeal")
+}
+
+model RecoveryCase {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  caseId            String?   @map("case_id") @db.Uuid
+  reason            String    @db.VarChar(64)
+  subrogationTarget String?   @map("subrogation_target") @db.VarChar(64)
+  status            String    @default("FLAGGED") @db.VarChar(64)
+  amountAed         Decimal   @map("amount_aed") @db.Decimal(12, 2)
+  fwaFlag           Boolean   @default(false) @map("fwa_flag")
+  hicalRequired     Boolean   @default(false) @map("hical_required")
+  createdBy         String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy         String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  deletedAt         DateTime? @map("deleted_at")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  case         Case?         @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  hicalReports HicalReport[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, reason])
+  @@index([caseId])
+  @@map("recovery_case")
+}
+
+model HicalReport {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  recoveryCaseId String    @map("recovery_case_id") @db.Uuid
+  denialCaseId   String?   @map("denial_case_id") @db.Uuid
+  reportRef      String    @map("report_ref")
+  submittedTo    String    @default("DHIC") @map("submitted_to")
+  lawReference   String    @default("Law 11/2013") @map("law_reference")
+  filedAt        DateTime? @map("filed_at")
+  status         String    @default("DRAFT") @db.VarChar(32)
+  createdBy      String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy      String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  recoveryCase RecoveryCase @relation(fields: [recoveryCaseId], references: [id], onDelete: Cascade)
+  denialCase   DenialCase?  @relation(fields: [denialCaseId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, reportRef], name: "uniq_hical_report_tenant_report_ref")
+  @@index([tenantId, recoveryCaseId])
+  @@index([denialCaseId])
+  @@map("hical_report")
+}
+
+model EvidenceItem {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  denialCaseId   String    @map("denial_case_id") @db.Uuid
+  evidenceType   String    @map("evidence_type") @db.VarChar(32)
+  sourceType     String    @map("source_type") @db.VarChar(32)
+  sourceId       String?   @map("source_id")
+  citation       String?
+  relevanceScore Decimal?  @map("relevance_score") @db.Decimal(5, 2)
+  extractedAt    DateTime? @map("extracted_at")
+  createdBy      String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy      String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  denialCase DenialCase @relation(fields: [denialCaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, denialCaseId])
+  @@map("evidence_item")
+}
+
+model AppealAssignment {
+  id                 String    @id @default(uuid()) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  denialCaseId       String    @map("denial_case_id") @db.Uuid
+  assignedReviewerId String    @map("assigned_reviewer_id") @db.Uuid
+  assignmentDate     DateTime  @default(now()) @map("assignment_date")
+  assignmentReason   String?   @map("assignment_reason") @db.VarChar(100)
+  status             String    @default("ASSIGNED") @db.VarChar(32)
+  createdBy          String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy          String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  deletedAt          DateTime? @map("deleted_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  denialCase DenialCase @relation(fields: [denialCaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, assignedReviewerId])
+  @@index([tenantId, denialCaseId])
+  @@map("appeal_assignment")
+}
+
+model DenialCaseHistory {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  denialCaseId    String    @map("denial_case_id") @db.Uuid
+  eventType       String    @map("event_type") @db.VarChar(100)
+  fromStatus      String?   @map("from_status") @db.VarChar(50)
+  toStatus        String?   @map("to_status") @db.VarChar(50)
+  actorId         String?   @map("actor_id") @db.Uuid
+  actorName       String?   @map("actor_name")
+  actionTimestamp DateTime  @default(now()) @map("action_timestamp")
+  reason          String?
+  payload         Json?
+  previousHash    Bytes?    @map("previous_hash")
+  eventHash       Bytes?    @map("event_hash")
+  createdBy       String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy       String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  denialCase DenialCase @relation(fields: [denialCaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, denialCaseId, actionTimestamp])
+  @@map("denial_case_history")
+}
+
+model HicalSubmission {
+  id                  String    @id @default(uuid()) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  denialCaseId        String    @map("denial_case_id") @db.Uuid
+  submissionReference String    @unique @map("submission_reference")
+  submissionContent   Json      @default("{}") @map("submission_content")
+  submittedAt         DateTime  @default(now()) @map("submitted_at")
+  status              String    @default("FILED") @db.VarChar(32)
+  dhicResponse        String    @default("") @map("dhic_response")
+  responseReceivedAt  DateTime? @map("response_received_at")
+  createdBy           String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy           String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  denialCase DenialCase @relation(fields: [denialCaseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, denialCaseId])
+  @@index([status])
+  @@map("hical_submission")
+}
+
+model ModelInvocationLog {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  agent           String   @db.VarChar(32)
+  model           String   @db.VarChar(32)
+  promptVersion   String   @map("prompt_version")
+  inputTokens     Int      @default(0) @map("input_tokens")
+  outputTokens    Int      @default(0) @map("output_tokens")
+  cached          Boolean  @default(false)
+  latencyMs       Int?     @map("latency_ms")
+  guardrailAction String?  @map("guardrail_action")
+  tokenized       Boolean  @default(true)
+  requestRef      String?  @map("request_ref")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, agent, model])
+  @@map("model_invocation_log")
 }
