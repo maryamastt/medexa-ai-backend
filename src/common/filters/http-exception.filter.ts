@@ -26,9 +26,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
       exception instanceof HttpException ? exception.getResponse() : null;
 
     if (
-      exceptionResponse &&
       typeof exceptionResponse === 'object' &&
-      'error' in exceptionResponse
+      exceptionResponse !== null &&
+      'error' in exceptionResponse &&
+      typeof (exceptionResponse as { error?: unknown }).error === 'object'
     ) {
       response.status(status).json(exceptionResponse);
       return;
@@ -47,12 +48,22 @@ export class HttpExceptionFilter implements ExceptionFilter {
       );
     }
 
+    const code =
+      status === HttpStatus.UNAUTHORIZED
+        ? 'AUTHENTICATION_REQUIRED'
+        : status === HttpStatus.FORBIDDEN
+          ? 'PERMISSION_DENIED'
+          : status === HttpStatus.BAD_REQUEST
+            ? 'VALIDATION_FAILED'
+            : 'REQUEST_FAILED';
+
     response.status(status).json({
       statusCode: status,
       path: request.url,
       timestamp: new Date().toISOString(),
       message,
       requestId: (request as Request & { requestId?: string }).requestId,
+      error: { code, message, details: [] },
     });
   }
 }

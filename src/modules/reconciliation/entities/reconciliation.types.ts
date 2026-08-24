@@ -1,0 +1,163 @@
+import {
+  InvestigationStatus,
+  ParseStatus,
+  PaymentStatus,
+  ReconExceptionKind,
+  ReconExceptionResolutionKind,
+  ReconExceptionStatus,
+  ReconStatus,
+  RemitLineStatus,
+  SubmissionStatus,
+  VarianceReasonCode,
+  VarianceStatus,
+} from '../enums';
+
+export class DuplicateRemittanceError extends Error {
+  constructor(
+    public readonly transactionReference: string,
+    public readonly existingId?: string,
+  ) {
+    super(`Remittance transaction '${transactionReference}' was already ingested.`);
+    this.name = 'DuplicateRemittanceError';
+  }
+}
+
+export interface RemitLineEntity {
+  id: string;
+  tenantId: string;
+  remittanceId: string;
+  activityId: string;
+  code: string;
+  netAed: number;
+  paymentAmountAed: number;
+  /** WP-80: billed net − PaymentAmount */
+  varianceAed: number;
+  denialCodeId?: string | null;
+  status: RemitLineStatus;
+  serviceLineId?: string | null;
+  adjustmentReason?: string | null;
+  start?: string | null;
+  type?: string | null;
+  quantity?: number | null;
+  clinician?: string | null;
+  createdAt: Date;
+}
+
+export interface RemittanceEntity {
+  id: string;
+  tenantId: string;
+  claimSubmissionId: string;
+  paymentReference: string;
+  transactionReference?: string | null;
+  idPayer?: string | null;
+  dateSettlement: Date;
+  xmlS3Key: string;
+  receivedAt: Date;
+  parseStatus: ParseStatus;
+  parseError?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  lines?: RemitLineEntity[];
+}
+
+export interface ReconciliationEntity {
+  id: string;
+  tenantId: string;
+  caseId: string;
+  claimId: string;
+  payerId: string;
+  billedAed: number;
+  paidAed: number;
+  varianceAed: number;
+  status: ReconStatus;
+  postedAt?: Date | null;
+  remittanceId?: string | null;
+  agentDecisionId?: string | null;
+  investigationStatus: InvestigationStatus;
+  createdAt: Date;
+  updatedAt: Date;
+  decision?: string | null;
+  confidence?: number | null;
+  recommendedAction?: string | null;
+  explanation?: string | null;
+  riskFlags?: string[];
+  citedRuleIds?: string[];
+  humanReviewStatus?: 'pending' | 'accepted' | 'rejected' | null;
+  humanDecision?: string | null;
+  overrideReason?: string | null;
+  reviewedById?: string | null;
+  reviewedAt?: Date | null;
+  remittance?: RemittanceEntity | null;
+  variances?: VarianceEntity[];
+  exceptions?: ReconExceptionEntity[];
+}
+
+export interface VarianceEntity {
+  id: string;
+  tenantId: string;
+  reconciliationId: string;
+  remitLineId?: string | null;
+  serviceLineId?: string | null;
+  amountAed: number;
+  denialCodeId?: string | null;
+  reason?: string | null;
+  reasonCode: VarianceReasonCode;
+  status: VarianceStatus;
+  ownerId?: string | null;
+  dueAt?: Date | null;
+  resolvedAed?: number | null;
+  resolvedAt?: Date | null;
+  routedToAppeal: boolean;
+  appealId?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ReconExceptionEntity {
+  id: string;
+  tenantId: string;
+  reconciliationId: string;
+  kind: ReconExceptionKind;
+  activityId: string;
+  serviceLineId?: string | null;
+  remitLineId?: string | null;
+  status: ReconExceptionStatus;
+  resolutionKind?: ReconExceptionResolutionKind | null;
+  resolutionNotes?: string | null;
+  resolvedById?: string | null;
+  resolvedAt?: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ServiceLineReference {
+  id: string;
+  caseId: string;
+  activityId: string;
+  code: string;
+  netAed: number;
+  priorAuthorizationId?: string | null;
+}
+
+export interface CaseReference {
+  id: string;
+  caseRef: string;
+  tenantId: string;
+  payerId: string;
+  patientName?: string;
+  payerName?: string;
+  paymentStatus: PaymentStatus;
+  status: string;
+  submissionStatus: SubmissionStatus;
+  serviceLines?: ServiceLineReference[];
+}
+
+export interface ClaimSubmissionReference {
+  id: string;
+  tenantId: string;
+  caseId: string;
+  claimId: string;
+  payerId: string;
+  submissionStatus: SubmissionStatus;
+  case?: CaseReference;
+}

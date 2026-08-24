@@ -43,8 +43,9 @@ Each domain is a Nest module with controller, service, DTO, entity, and agent st
 
 ## Local setup
 
+From the repository root:
+
 ```powershell
-cd D:\node-medexa-backend
 Copy-Item .env.example .env
 npm install
 npm run start:dev
@@ -62,4 +63,24 @@ docker compose up --build
 
 ## Current scope
 
-**Architecture skeleton only** — modules, stubs, health, Swagger. Business logic (eligibility checks, claim flows, real Bedrock invoke) is not implemented yet.
+The Patients WP22/WP23 and Reconciliation implementations from the latest master are preserved.
+
+Eligibility has been migrated to NestJS and TypeScript. It includes:
+
+- Five Eligibility outcomes and four deterministic checks
+- Current results, history, and idempotent execution
+- Benefit snapshots
+- Ambiguity candidates and resolution
+- Pending-result retry metadata
+- Emergency bypass and retrospective reconciliation
+- Reviewer inbox compatibility and FHIR projections
+- Tenant scoping, RBAC permissions, audit integration, and QA safety gates
+
+Claim Submission, PreAuth, Denials, and Appeals remain skeleton/stub modules and are not production-complete. Other modules that report a skeleton or stub status must likewise not be presented as production-complete.
+
+## Current production blockers
+
+- Cognito/JWT authentication is not enabled. `x-user-sub` is development-only and must not be exposed on a publicly reachable service.
+- Production `PHI_ENCRYPTION_KEY` and `PHI_HMAC_KEY` values are required.
+- Live EDCH/DHPO transport and credentials are pending.
+- TypeORM database migrations must be run explicitly as a controlled deployment step.

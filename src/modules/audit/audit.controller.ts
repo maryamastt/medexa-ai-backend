@@ -1,14 +1,38 @@
-import { Controller, Get } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import {
+  Controller,
+  Post,
+  Body,
+  Get,
+} from '@nestjs/common';
+
 import { AuditService } from './audit.service';
 
-@ApiTags('audit')
+
 @Controller('audit')
 export class AuditController {
-  constructor(private readonly service: AuditService) {}
 
-  @Get('status')
-  status() {
-    return this.service.status();
+
+  constructor(
+    private readonly service: AuditService,
+  ){}
+
+
+  @Post()
+  create(
+    @Body() body:any,
+  ){
+
+    return this.service.log(body);
+
   }
+
+
+  @Get()
+  findAll(){
+
+    return this.service.findAll();
+
+  }
+
+
 }
