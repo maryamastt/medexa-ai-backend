@@ -9,7 +9,7 @@ import {
 } from '../types/patient';
 
 /** Optional PHI columns not yet on Nest Patient — accepted on mapper enrichment. */
-export type PatientRow = Patient & {
+export type PatientRow = Omit<Patient, 'dateOfBirth'> & {
   gender?: string | null;
   dateOfBirth?: Date | string | null;
   contactPhone?: string | null;
@@ -127,7 +127,9 @@ export function fhirToPatientFields(
     gender: resource.gender
       ? codesys.GENDER_FHIR_TO_DB[resource.gender as string] ?? (resource.gender as string)
       : null,
-    dateOfBirth: (resource.birthDate as string) ?? null,
+    dateOfBirth: resource.birthDate
+      ? new Date(`${resource.birthDate as string}T00:00:00.000Z`)
+      : null,
     contactPhone: contactPhone ?? null,
     contactEmail: contactEmail ?? null,
     city: addresses[0]?.city ?? null,

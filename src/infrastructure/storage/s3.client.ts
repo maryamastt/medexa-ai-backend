@@ -77,4 +77,58 @@ export class S3ClientService {
       return { stub: true };
     }
   }
+
+  getMaxDocumentBytes(): number {
+    return Number(this.config.get('s3.maxDocumentBytes') ?? 10 * 1024 * 1024);
+  }
+
+  async createPresignedPut(input: {
+    tenantId: string;
+    encounterId: string;
+    documentId: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+  }): Promise<{
+    bucket: string;
+    key: string;
+    uploadUrl: string;
+    expiresAt: Date;
+  }> {
+    const bucket = this.bucket() ?? 'medexa-documents';
+    const key = `tenants/${input.tenantId}/encounters/${input.encounterId}/documents/${input.documentId}/${input.filename}`;
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    if (!this.bucket()) {
+      return {
+        bucket,
+        key,
+        uploadUrl: `https://s3.stub.local/${bucket}/${key}`,
+        expiresAt,
+      };
+    }
+    try {
+      const { getSignedUrl } = await import('@aws-sdk/s3-request-presigner');
+      const uploadUrl = await getSignedUrl(
+        this.sdk(),
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          ContentType: input.contentType,
+          ContentLength: input.sizeBytes,
+        }),
+        { expiresIn: 900 },
+      );
+      return { bucket, key, uploadUrl, expiresAt };
+    } catch (err) {
+      this.logger.warn(
+        `S3 presign failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return {
+        bucket,
+        key,
+        uploadUrl: `https://s3.stub.local/${bucket}/${key}`,
+        expiresAt,
+      };
+    }
+  }
 }

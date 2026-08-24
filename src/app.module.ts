@@ -27,14 +27,15 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
-import { PatientsModule } from './modules/patients/patients.module';
 import { FhirModule } from './fhir/fhir.module';
+import { DatabaseModule } from './infrastructure/database/database.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env'] }),
     AppConfigModule,
     CommonModule,
+    DatabaseModule,
     InfrastructureModule,
     FhirModule,
     HealthModule,
@@ -55,7 +56,6 @@ import { FhirModule } from './fhir/fhir.module';
     AnalyticsModule,
     AmbientListeningModule,
     IntegrationsModule,
-    PatientsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

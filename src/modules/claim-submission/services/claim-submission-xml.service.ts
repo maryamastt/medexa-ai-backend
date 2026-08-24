@@ -15,7 +15,7 @@ import {
   type Tenant,
   type Tpa,
 } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma } from '@prisma/client';
 import {
   ACTIVITY_TYPE_CODE,
   DEFAULT_ENCOUNTER_END_TYPE,
@@ -27,6 +27,8 @@ import {
 } from '../constants/xml.constants';
 
 import type { CaseAssemblyContext } from './assembly-gates';
+
+type Decimal = Prisma.Decimal;
 
 export type XmlServiceLine = ServiceLine & { observations: ActivityObservation[] };
 
@@ -351,9 +353,9 @@ export function submissionFieldsFromCase(
     claimId: caseRow.caseRef,
     payer: caseRow.payer,
     tpa: caseRow.coverage?.tpa ?? null,
-    grossAed: new Decimal(net),
-    patientShareAed: new Decimal(0),
-    netAed: new Decimal(net),
+    grossAed: new Prisma.Decimal(net),
+    patientShareAed: new Prisma.Decimal(0),
+    netAed: new Prisma.Decimal(net),
     dispositionFlag: 'PRODUCTION',
   };
 }

@@ -20,10 +20,13 @@ import { EdchPayerAdapter } from './adapters/edch-payer.adapter';
 import { PayerAdapterFactory } from './adapters/payer-adapter.factory';
 import { EligibilityQaSeeder } from './qa/eligibility-qa-seeder.service';
 import { QueueModule } from '../../infrastructure/queue/queue.module';
+import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
+import { EligibilityAgent } from './services/eligibility-agent';
 
 @Module({
   imports: [
     QueueModule,
+    RulesEngineModule,
     TypeOrmModule.forFeature([
       Facility, Patient, Payer, Coverage, Visit, EligibilityCheck, EligibilityCheckItem,
       EligibilityBenefit, EligibilityCandidate, EligibilityRoutingIntent, EligibilityBypass,
@@ -38,7 +41,8 @@ import { QueueModule } from '../../infrastructure/queue/queue.module';
     EdchPayerAdapter,
     PayerAdapterFactory,
     EligibilityQaSeeder,
+    EligibilityAgent,
   ],
-  exports: [EligibilityService, EligibilityQaSeeder],
+  exports: [EligibilityService, EligibilityQaSeeder, EligibilityAgent],
 })
 export class EligibilityModule {}

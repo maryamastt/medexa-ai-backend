@@ -54,6 +54,8 @@ export class ReconciliationAgent extends BaseAgent {
 
   /**
    * WP-80..82 + WP-86 scan: match → classify → rollup → exception gate.
+   * Group K / POST /v1/rules/evaluate is not used here. Line status is
+   * ERA arithmetic only (WP-79–86). WorkflowStep has no Reconciliation value.
    */
   executeReconciliation(
     input: ExecuteReconciliationInput,

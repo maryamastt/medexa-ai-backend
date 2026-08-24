@@ -13,7 +13,7 @@ export function isUuid(value: string | null | undefined): value is string {
 }
 
 export type TenantStore = {
-  tenantId: string;
+  tenantId?: string | null;
   userId?: string;
   role?: string;
   tx?: Prisma.TransactionClient;
@@ -21,8 +21,21 @@ export type TenantStore = {
 
 export const tenantAls = new AsyncLocalStorage<TenantStore>();
 
+/** Alias used by the HTTP tenant middleware. */
+export const tenantContextStorage = tenantAls;
+
 export function currentTenantId(): string | undefined {
-  return tenantAls.getStore()?.tenantId;
+  return tenantAls.getStore()?.tenantId ?? undefined;
+}
+
+export const getCurrentTenantId = currentTenantId;
+
+export function requireCurrentTenantId(): string {
+  const id = currentTenantId();
+  if (!id) {
+    throw new Error('tenant context required');
+  }
+  return id;
 }
 
 /** Deterministic UUID from a seed (spine upserts). */

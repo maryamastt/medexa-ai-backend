@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -26,6 +26,7 @@ import {
   validateEligibilityFhir,
 } from './fhir/eligibility-fhir';
 import { EligibilityRules } from './services/eligibility-rules';
+import { RulesEvaluator } from '../../infrastructure/rules-engine/rules.evaluator';
 
 const QA_ENVIRONMENTS = new Set(['qa', 'demo', 'development', 'test']);
 const QA_MARKERS: Record<string, string> = {
@@ -81,6 +82,7 @@ export class EligibilityService {
     @InjectRepository(EligibilityCandidate) private readonly candidates: Repository<EligibilityCandidate>,
     @InjectRepository(EligibilityBypass) private readonly bypasses: Repository<EligibilityBypass>,
     @InjectRepository(EligibilityReview) private readonly reviews: Repository<EligibilityReview>,
+    @Optional() private readonly groupK?: RulesEvaluator,
   ) {}
 
   status() {
@@ -300,7 +302,7 @@ export class EligibilityService {
       source: this.adapters.provider === 'mock' ? 'MOCK' : 'PAYER_REALTIME', readinessScore: score,
       scoreFactors: factors, recommendation: recommendation(outcome), retryMetadata: retry,
       requestedCptCode: visit.requestedCptCode, serviceDescription: visit.serviceDescription,
-      benefitCategory: visit.benefitCategory, advisoryContext: { abstained: true, reason: 'deterministic_fallback' },
+      benefitCategory: visit.benefitCategory, advisoryContext: this.groupKContext(visit, visit.coverage?.payer?.name ?? visit.coverage?.payer?.payerCode ?? coverage.payerId),
       fhirRequestProjection: requestFhir, fhirProjection: responseFhir,
       fhirCoverageEligibilityResponseId: String(responseFhir.id), operationId, idempotencyKey,
       isCurrent: true, resolvedBy: null, resolutionNote: '', requestedAt: now,
@@ -380,6 +382,32 @@ export class EligibilityService {
       retry: Object.keys(check.retryMetadata).length ? check.retryMetadata : null,
       fhir: check.fhirProjection, requestedAt: check.requestedAt?.toISOString() ?? null,
       completedAt: check.completedAt?.toISOString() ?? null, source: check.source,
+    };
+  }
+
+  private groupKContext(visit: Visit, payer: string | null): Record<string, unknown> {
+    if (!this.groupK) return { groupK: null, reason: 'evaluator_unavailable' };
+    const evaluation = this.groupK.evaluate({
+      workflowStep: 'Eligibility',
+      tenantId: visit.tenantId,
+      payer,
+      facts: {
+        payer,
+        registeredOn: visit.registeredOn,
+        dateOfService: visit.registeredOn,
+        requestedCptCode: visit.requestedCptCode,
+        department: visit.department,
+        visitType: visit.visitType,
+      },
+      asOf: visit.registeredOn,
+    });
+    return {
+      asOf: evaluation.asOf,
+      layerOutcome: evaluation.layerOutcome,
+      decision: evaluation.outcome,
+      citations: evaluation.evaluation.layers.flatMap((l) => l.citations),
+      needsEscalation: evaluation.evaluation.layers.some((l) => l.escalate),
+      deterministic: true,
     };
   }
 

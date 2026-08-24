@@ -2,7 +2,7 @@ import { Injectable, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { TenancyService } from './tenancy.service';
 import { tenantContextStorage } from './tenant-context';
-import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 
 /**
  * Sets app.currentTenant for the request (AsyncLocalStorage + optional Postgres GUC).
@@ -27,6 +27,7 @@ export class TenantContextMiddleware implements NestMiddleware {
   }
 
   private async applyDbGuc(tenantId: string | null): Promise<void> {
+    if (!this.prisma.enabled) return;
     try {
       if (tenantId) {
         await this.prisma.$executeRawUnsafe(

@@ -46,6 +46,50 @@ function num(v: Prisma.Decimal | number | null | undefined): number {
   return Number(v);
 }
 
+function dbCaseStatus(status: string): 'Pending' | 'Approved' | 'Overridden' | 'Escalated' {
+  switch (status.toUpperCase()) {
+    case 'APPROVED':
+      return 'Approved';
+    case 'OVERRIDDEN':
+      return 'Overridden';
+    case 'ESCALATED':
+      return 'Escalated';
+    default:
+      return 'Pending';
+  }
+}
+
+function dbCaseSubmission(
+  status: string,
+): 'NotReady' | 'Ready' | 'Submitted' | 'Acknowledged' | 'Rejected' {
+  switch (status.toUpperCase()) {
+    case 'READY':
+    case 'VALIDATED':
+      return 'Ready';
+    case 'SUBMITTED':
+      return 'Submitted';
+    case 'ACKNOWLEDGED':
+      return 'Acknowledged';
+    case 'REJECTED':
+      return 'Rejected';
+    default:
+      return 'NotReady';
+  }
+}
+
+function dbClaimStatus(status: string): 'Scrubbing' | 'Submitted' | 'Acknowledged' | 'Rejected' {
+  switch (status.toUpperCase()) {
+    case 'SUBMITTED':
+      return 'Submitted';
+    case 'ACKNOWLEDGED':
+      return 'Acknowledged';
+    case 'REJECTED':
+      return 'Rejected';
+    default:
+      return 'Scrubbing';
+  }
+}
+
 export interface SpineResult {
   tenantId: string;
   payerId: string;
@@ -88,7 +132,7 @@ export class ReconciliationRepository {
     if (store?.tx) return fn(store.tx);
     return prisma.runWithTenant({ tenantId }, async () => {
       const s = tenantAls.getStore();
-      return fn(s?.tx ?? prisma.raw);
+      return fn(s?.tx ?? prisma);
     });
   }
 
@@ -257,12 +301,12 @@ export class ReconciliationRepository {
           agentDecision: 'SUBMIT',
           agentExplanation: 'Auto-created for remittance ingest',
           slaMinutesRemaining: 1440,
-          submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+          submissionStatus: dbCaseSubmission(SubmissionStatus.ACKNOWLEDGED),
           paymentStatus: PaymentStatus.NOT_DUE,
-          status: 'PENDING',
+          status: dbCaseStatus('PENDING'),
         },
         update: {
-          submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+          submissionStatus: dbCaseSubmission(SubmissionStatus.ACKNOWLEDGED),
         },
       });
       const resolvedCaseId = caseRow.id;
@@ -283,11 +327,11 @@ export class ReconciliationRepository {
           payerId: payer.id,
           grossAed: billedTotal,
           netAed: billedTotal,
-          status: SubmissionStatus.ACKNOWLEDGED,
+          status: dbClaimStatus(SubmissionStatus.ACKNOWLEDGED),
           acknowledgedAt: now,
         },
         update: {
-          status: SubmissionStatus.ACKNOWLEDGED,
+          status: dbClaimStatus(SubmissionStatus.ACKNOWLEDGED),
           netAed: billedTotal,
           grossAed: billedTotal,
         },
@@ -545,8 +589,8 @@ export class ReconciliationRepository {
         where: { id: caseRef.id },
         data: {
           paymentStatus: caseRef.paymentStatus,
-          status: caseRef.status,
-          submissionStatus: caseRef.submissionStatus,
+          status: dbCaseStatus(String(caseRef.status)),
+          submissionStatus: dbCaseSubmission(String(caseRef.submissionStatus)),
         },
       });
     });
@@ -582,7 +626,7 @@ export class ReconciliationRepository {
         where: { id: caseId },
         data: {
           paymentStatus,
-          ...(status ? { status } : {}),
+          ...(status ? { status: dbCaseStatus(status) } : {}),
         },
       });
     });
@@ -894,14 +938,14 @@ export class ReconciliationRepository {
       paymentStatus: string;
       status: string;
       submissionStatus: string;
-      patient?: { fullNameEnc: Buffer | Uint8Array };
+      patient?: { fullNameEnc?: Buffer | Uint8Array | null } | null;
       serviceLines?: Array<{
         id: string;
-        caseId: string;
+        caseId: string | null;
         activityId: string;
         code: string;
         netAed: Prisma.Decimal;
-      }>;
+      }> | null;
     },
     payerCode: string,
   ): CaseReference {
@@ -921,7 +965,7 @@ export class ReconciliationRepository {
       submissionStatus: c.submissionStatus as SubmissionStatus,
       serviceLines: (c.serviceLines ?? []).map((s) => ({
         id: s.id,
-        caseId: s.caseId,
+        caseId: s.caseId ?? c.id,
         activityId: s.activityId,
         code: s.code,
         netAed: num(s.netAed),

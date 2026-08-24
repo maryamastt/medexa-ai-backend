@@ -81,7 +81,11 @@ export class DenialsService {
           },
           update: {},
         });
-        await tx.denialCode.upsert({
+        const spine = tx as typeof tx & {
+          denialCode: { upsert: (args: unknown) => Promise<unknown> };
+          denialCase: { upsert: (args: unknown) => Promise<unknown> };
+        };
+        await spine.denialCode.upsert({
           where: { code: input.denialCode },
           create: {
             code: input.denialCode,
@@ -90,7 +94,7 @@ export class DenialsService {
           },
           update: {},
         });
-        await tx.denialCase.upsert({
+        await spine.denialCase.upsert({
           where: { id: record.id },
           create: {
             id: record.id,

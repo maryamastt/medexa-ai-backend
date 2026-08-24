@@ -1,13 +1,12 @@
 import { Module } from '@nestjs/common';
+import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
+import { BrvrController } from './brvr.controller';
 import { RulesController } from './rules.controller';
 import { RulesService } from './rules.service';
 
-/**
- * NestJS domain module skeleton.
- * Controllers, services, DTOs, and entities will be filled from the Medexa API spec.
- */
 @Module({
-  controllers: [RulesController],
+  imports: [RulesEngineModule],
+  controllers: [RulesController, BrvrController],
   providers: [RulesService],
   exports: [RulesService],
 })
