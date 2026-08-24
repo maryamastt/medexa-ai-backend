@@ -3,13 +3,9 @@
  * Expand as domain models land from the Medexa API contract.
  */
 export enum AgentMode {
-  /** Alias kept for older Nest stubs. */
   AUTOMATIC = 'AUTOMATIC',
-  /** Django AgentMode.AUTONOMOUS — auto-post / auto-flag when gate is clear. */
-  AUTONOMOUS = 'AUTONOMOUS',
   ASSISTED = 'ASSISTED',
   MANUAL = 'MANUAL',
-  SHADOW = 'SHADOW',
 }
 
 export enum DecisionOutcome {

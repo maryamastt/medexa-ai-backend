@@ -17,8 +17,8 @@ import { DocumentsModule } from './modules/documents/documents.module';
 import { RulesModule } from './modules/rules/rules.module';
 import { RagModule } from './modules/rag/rag.module';
 import { AuditModule } from './modules/audit/audit.module';
-import { PatientsModule } from './modules/patients/patients.module';
-import { CoverageModule } from './modules/coverage/coverage.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 
 @Module({
@@ -41,8 +41,8 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     RulesModule,
     RagModule,
     AuditModule,
-    PatientsModule,
-    CoverageModule,
+    AnalyticsModule,
+    AmbientListeningModule,
     IntegrationsModule,
   ],
 })
