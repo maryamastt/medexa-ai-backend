@@ -1,0 +1,34 @@
+{
+  "source": "Django apps/eligibility/visit_services.py::_checks/_deterministic_outcome/_score",
+  "contractVersion": 1,
+  "canonicalVisit": {
+    "registeredOn": "2026-08-20",
+    "requestedCptCode": "99213",
+    "patient": {
+      "fullName": "Synthetic Eligibility Patient",
+      "dateOfBirth": "1991-01-01",
+      "gender": "Male"
+    }
+  },
+  "basePayerRecord": {
+    "membershipActive": true,
+    "coverageEffectiveFrom": "2026-01-01",
+    "coverageEffectiveTo": "2026-12-31",
+    "fullName": "Synthetic Eligibility Patient",
+    "dateOfBirth": "1991-01-01",
+    "gender": "Male",
+    "coveredServices": ["99213"],
+    "benefitDetails": {"covered": true}
+  },
+  "cases": [
+    {"id": "all-pass", "expectedOutcome": "ELIGIBLE", "expectedScore": 100, "expectedResults": ["PASS", "PASS", "PASS", "PASS"]},
+    {"id": "inactive-member", "expectedOutcome": "NOT_ELIGIBLE", "expectedScore": 70, "expectedResults": ["FAIL", "PASS", "PASS", "PASS"]},
+    {"id": "expired-coverage", "expectedOutcome": "NOT_ELIGIBLE", "expectedScore": 75, "expectedResults": ["PASS", "FAIL", "PASS", "PASS"]},
+    {"id": "coverage-date-unknown", "expectedOutcome": "AMBIGUOUS", "expectedScore": 75, "expectedResults": ["PASS", "AMBIGUOUS", "PASS", "PASS"]},
+    {"id": "demographic-mismatch", "expectedOutcome": "NOT_ELIGIBLE", "expectedScore": 80, "expectedResults": ["PASS", "PASS", "FAIL", "PASS"]},
+    {"id": "demographic-missing", "expectedOutcome": "AMBIGUOUS", "expectedScore": 80, "expectedResults": ["PASS", "PASS", "AMBIGUOUS", "PASS"]},
+    {"id": "procedure-not-covered", "expectedOutcome": "NOT_ELIGIBLE", "expectedScore": 75, "expectedResults": ["PASS", "PASS", "PASS", "FAIL"]},
+    {"id": "payer-timeout", "expectedOutcome": "PENDING", "expectedScore": 0, "expectedResults": ["PENDING", "PENDING", "PENDING", "PENDING"]},
+    {"id": "multiple-records", "expectedOutcome": "AMBIGUOUS", "expectedScore": 0, "expectedResults": ["AMBIGUOUS", "AMBIGUOUS", "AMBIGUOUS", "AMBIGUOUS"]}
+  ]
+}

@@ -1,71 +1,36 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-dist/
-build/
-.coverage
-htmlcov/
-.pytest_cache/
-.mypy_cache/
-Medexa-FE-AST-TEAM/
-# Virtual envs
-.venv/
-venv/
-env/
+# Dependencies
 node_modules/
-package-lock.json
 
-# Local secrets & databases
+# Build
+dist/
+coverage/
+*.tsbuildinfo
+
+# Env / secrets
 .env
-*.sqlite3
-db.sqlite3
-
-# Throwaway schema dumps (often UTF-16; HF Spaces reject them as binary)
-schema_dump.py
-*_schema_dump*
-_lld_extract.txt
-
-
-# Django
-media/
-staticfiles/
+.env.local
+.env.*.local
+*.pem
+*.key
+credentials.json
 
 # IDE / OS
+.cursor/
 .idea/
 .vscode/
-*.code-workspace
+*.swp
 .DS_Store
 Thumbs.db
 
-# Unnecessary docs / notes
-*.md
-!README.md
-
-# Unnecessary text dumps (keep requirements)
-*.txt
-!requirements.txt
-
-# Postman & scratch — keep only the full collaboration E2E collection
-postman/*
-!postman/Medexa_Full_Collaboration_E2E.postman_collection.json
-.tmp-conversations/
-
-# Generated / local junk
-openapi-schema.yml
+# Logs
+logs/
 *.log
-*.tmp
-tmp/
-tmp_*.py
-sqlite_dump.json
-.env.example
+npm-debug.log*
 
-# Local-only planning / notes (do not push)
-ALP72_INTEGRATION_PLAN.md
-TEAM_API_COLLABORATION_PLAN.md
-_local/
-*_INTEGRATION_PLAN.md
-*_COLLABORATION_PLAN.md
-_fix_commit.bat
+# Test / cache
+.nyc_output/
+.cache/
 
+STRUCTURE_GUIDE.md
+ARCHITECTURE_AND_RECONCILIATION_ANALYSIS.md
+Medexa-Proposed-Architecture-Diagram-V3.png

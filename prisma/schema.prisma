@@ -1,0 +1,636 @@
+// Medexa persistence — Group H (LLD §3.3.7) + WP-24/25 encounter/document foundation.
+// API SubmissionStatus (DRAFT|SCRUB_FAILED|…) is NOT stored here; see
+// src/common/claim-submission/status-mapping.ts.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Persistence enums (LLD / Django DB vocabulary — not API Spec) ───────────
+
+enum ClaimSubmissionStatus {
+  Scrubbing
+  Submitted
+  Acknowledged
+  Rejected
+}
+
+/// Case 5-axis submission_status. Acknowledged == AwaitRemittance (WP-76).
+enum CaseSubmissionStatus {
+  NotReady
+  Ready
+  Submitted
+  Acknowledged
+  Rejected
+}
+
+enum EclaimTransactionType {
+  Claim_Submission @map("Claim.Submission")
+  Prior_Request    @map("Prior.Request")
+  Remittance_Advice @map("Remittance.Advice")
+  Person_Register  @map("Person.Register")
+  Electronic_Referral @map("Electronic.Referral")
+  eRx_Request      @map("eRx.Request")
+}
+
+enum ResubmissionStatus {
+  Submitted
+  Acknowledged
+  Rejected
+}
+
+enum ResubmissionType {
+  Correction
+  InternalComplaint
+}
+
+enum ScrubSeverity {
+  Blocker
+  Warning
+}
+
+enum PreAuthDecision {
+  Approve
+  Deny
+  Partial
+}
+
+enum DiagnosisType {
+  Principal
+  Secondary
+  Admitting
+}
+
+enum ActivityCodeSystem {
+  CPT
+  DHA
+}
+
+/// LLD §3.3.3 / API Spec §5.3 encounter class.
+enum EncounterType {
+  Outpatient
+  Inpatient
+  Emergency
+  DayCase
+}
+
+/// API Spec §5.3 document kinds for WP-25 upload.
+enum DocumentKind {
+  REFERRAL_LETTER
+  LAB_REPORT
+  IMAGING
+  CLINICAL_NOTES
+  CONSENT
+}
+
+/// WP-25 scan lifecycle (API Spec §5.3 PENDING_SCAN gate).
+/// Distinct from LLD §3.3.3 document_state (Provided|Missing|Requested|Unavailable) —
+/// that business readiness enum is deferred; CLEAN ≈ attachable after scan.
+enum DocumentScanStatus {
+  PENDING_SCAN
+  CLEAN
+  QUARANTINED
+}
+
+enum CaseStatus {
+  Pending
+  Approved
+  Overridden
+  Escalated
+}
+
+enum QueryStatus {
+  Open
+  Closed
+}
+
+/// Visit eligibility axis — gates claim submission (Group A/C handoff).
+enum EligibilityOutcome {
+  Pending
+  Eligible
+  Ambiguous
+  NotEligible
+  Bypassed
+}
+
+// ─── Tenant & registry (minimal upstream for Group H FKs) ────────────────────
+
+model Tenant {
+  id              String    @id @default(uuid()) @db.Uuid
+  name            String
+  facilityLicense String?   @map("facility_license")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  cases                Case[]
+  coverages            Coverage[]
+  visits               Visit[]
+  documentationQueries DocumentationQuery[]
+  claimSubmissions     ClaimSubmission[]
+  eclaimPayloads       EclaimPayload[]
+  scrubFindings        ScrubFinding[]
+  resubmissions        Resubmission[]
+  diagnoses            Diagnosis[]
+  serviceLines         ServiceLine[]
+  auditEvents          AuditEvent[]
+  provenances          Provenance[]
+  patients             Patient[]
+  encounters           Encounter[]
+  activityObservations ActivityObservation[]
+  supportingDocuments  SupportingDocument[]
+
+  @@map("tenant")
+}
+
+/// Global eClaimLink payer registry (no tenant).
+model Payer {
+  id        String    @id @default(uuid()) @db.Uuid
+  payerCode String    @unique @map("payer_code")
+  name      String
+  license   String?
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  cases            Case[]
+  claimSubmissions ClaimSubmission[]
+  coverages        Coverage[]
+
+  @@map("payer")
+}
+
+/// Global TPA channel registry (no tenant).
+model Tpa {
+  id        String    @id @default(uuid()) @db.Uuid
+  tpaCode   String    @unique @map("tpa_code")
+  name      String
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  claimSubmissions ClaimSubmission[]
+  coverages        Coverage[]
+
+  @@map("tpa")
+}
+
+model Coverage {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  payerId   String    @map("payer_id") @db.Uuid
+  tpaId     String?   @map("tpa_id") @db.Uuid
+  memberId  String?   @map("member_id")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payer   Payer   @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  tpa     Tpa?    @relation(fields: [tpaId], references: [id], onDelete: SetNull)
+  cases   Case[]
+  encounters Encounter[]
+
+  @@index([tenantId])
+  @@map("coverage")
+}
+
+model Visit {
+  id               String             @id @default(uuid()) @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  eligibilityState EligibilityOutcome @default(Pending) @map("eligibility_state")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+  deletedAt        DateTime?          @map("deleted_at")
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cases      Case[]
+  encounters Encounter[]
+
+  @@index([tenantId])
+  @@map("visit")
+}
+
+/// Minimal patient row for WP-73 Claim.EmiratesIDNumber / Encounter.PatientID.
+model Patient {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  mrn         String
+  emiratesId  String?   @map("emirates_id")
+  fullName    String?   @map("full_name")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cases      Case[]
+  encounters Encounter[]
+
+  @@index([tenantId, mrn])
+  @@map("patient")
+}
+
+/// Clinical encounter — WP-24 owner before attestation; WP-73 Claim.Encounter block.
+/// caseId stays null until Case linkage (WP-31 / attestation — not this step).
+model Encounter {
+  id            String        @id @default(uuid()) @db.Uuid
+  tenantId      String        @map("tenant_id") @db.Uuid
+  patientId     String?       @map("patient_id") @db.Uuid
+  visitId       String?       @map("visit_id") @db.Uuid
+  coverageId    String?       @map("coverage_id") @db.Uuid
+  /// Nullable until Case is created (WP-31). LLD §3.3.3 case_id NULL pre-linkage.
+  caseId        String?       @map("case_id") @db.Uuid
+  facilityId    String        @default("") @map("facility_id")
+  /// LLD §3.3.3 clinician_id NOT NULL — default "" preserves Group H fixtures.
+  clinicianId   String        @default("") @map("clinician_id")
+  encounterType EncounterType @default(Outpatient) @map("encounter_type")
+  startAt       DateTime      @map("start_at")
+  endAt         DateTime?     @map("end_at")
+  /// Set when attested (WP-31); null = editable open encounter.
+  attestedAt    DateTime?     @map("attested_at")
+  /// Optimistic concurrency for API Spec If-Match (WP-24).
+  version       Int           @default(1)
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  deletedAt     DateTime?     @map("deleted_at")
+  createdBy     String        @default("") @map("created_by")
+  updatedBy     String        @default("") @map("updated_by")
+
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  patient             Patient?             @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  visit               Visit?               @relation(fields: [visitId], references: [id], onDelete: SetNull)
+  coverage            Coverage?            @relation(fields: [coverageId], references: [id], onDelete: SetNull)
+  case                Case?                @relation("EncounterCase", fields: [caseId], references: [id], onDelete: SetNull)
+  casesAsOrigin       Case[]               @relation("CaseOriginEncounter")
+  diagnoses           Diagnosis[]
+  serviceLines        ServiceLine[]
+  supportingDocuments SupportingDocument[]
+
+  @@index([tenantId])
+  @@index([tenantId, patientId])
+  @@index([tenantId, startAt])
+  @@index([tenantId, encounterType])
+  @@index([caseId])
+  @@index([coverageId])
+  @@map("encounter")
+}
+
+model DocumentationQuery {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @map("tenant_id") @db.Uuid
+  caseId    String      @map("case_id") @db.Uuid
+  reason    String
+  status    QueryStatus @default(Open)
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  case   Case   @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, caseId, status])
+  @@map("documentation_query")
+}
+
+/// Minimal Case aggregate for Claim Submission FKs + AwaitRemittance axis.
+model Case {
+  id               String               @id @default(uuid()) @db.Uuid
+  tenantId         String               @map("tenant_id") @db.Uuid
+  caseRef          String               @map("case_ref")
+  payerId          String               @map("payer_id") @db.Uuid
+  coverageId       String?              @map("coverage_id") @db.Uuid
+  visitId          String?              @map("visit_id") @db.Uuid
+  patientId        String?              @map("patient_id") @db.Uuid
+  encounterId      String?              @map("encounter_id") @db.Uuid
+  status           CaseStatus           @default(Pending)
+  submissionStatus CaseSubmissionStatus @default(NotReady) @map("submission_status")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+  deletedAt        DateTime?            @map("deleted_at")
+  createdBy        String               @default("") @map("created_by")
+  updatedBy        String               @default("") @map("updated_by")
+
+  tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payer                Payer                @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  coverage             Coverage?            @relation(fields: [coverageId], references: [id], onDelete: SetNull)
+  visit                Visit?               @relation(fields: [visitId], references: [id], onDelete: SetNull)
+  patient              Patient?             @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  encounter            Encounter?           @relation("CaseOriginEncounter", fields: [encounterId], references: [id], onDelete: SetNull)
+  linkedEncounters     Encounter[]          @relation("EncounterCase")
+  claimSubmissions     ClaimSubmission[]
+  resubmissions        Resubmission[]
+  diagnoses            Diagnosis[]
+  serviceLines         ServiceLine[]
+  supportingDocuments  SupportingDocument[]
+  auditEvents          AuditEvent[]
+  documentationQueries DocumentationQuery[]
+
+  @@unique([tenantId, caseRef], map: "uniq_case_tenant_case_ref")
+  @@index([tenantId, submissionStatus])
+  @@index([tenantId, status])
+  @@map("case")
+}
+
+/// Diagnosis — WP-24 encounter-owned before Case; Group H still reads via caseId.
+/// caseId nullable until Case linkage (WP-31).
+model Diagnosis {
+  id          String        @id @default(uuid()) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  encounterId String?       @map("encounter_id") @db.Uuid
+  caseId      String?       @map("case_id") @db.Uuid
+  code        String
+  description String
+  type        DiagnosisType
+  isPrimary   Boolean       @default(false) @map("is_primary")
+  ordinal     Int
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  deletedAt   DateTime?     @map("deleted_at")
+  createdBy   String        @default("") @map("created_by")
+  updatedBy   String        @default("") @map("updated_by")
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  encounter Encounter? @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  case      Case?      @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@unique([caseId, ordinal], map: "uniq_diagnosis_case_ordinal")
+  @@unique([encounterId, ordinal], map: "uniq_diagnosis_encounter_ordinal")
+  @@index([tenantId, caseId])
+  @@index([tenantId, encounterId])
+  @@map("diagnosis")
+}
+
+/// Service line / Activity — WP-24 encounter-owned before Case; Group H via caseId.
+model ServiceLine {
+  id                   String             @id @default(uuid()) @db.Uuid
+  tenantId             String             @map("tenant_id") @db.Uuid
+  encounterId          String?            @map("encounter_id") @db.Uuid
+  caseId               String?            @map("case_id") @db.Uuid
+  activityId           String             @default("") @map("activity_id")
+  code                 String
+  codeSystem           ActivityCodeSystem @default(CPT) @map("code_system")
+  description          String
+  quantity             Decimal            @default(1) @db.Decimal(10, 2)
+  netAed               Decimal            @map("net_aed") @db.Decimal(12, 2)
+  clinicianId          String             @map("clinician_id")
+  authRequired         Boolean            @default(false) @map("auth_required")
+  docReady             Boolean            @default(false) @map("doc_ready")
+  priorAuthorizationId String?            @map("prior_authorization_id")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+  deletedAt            DateTime?          @map("deleted_at")
+  createdBy            String             @default("") @map("created_by")
+  updatedBy            String             @default("") @map("updated_by")
+
+  tenant              Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  encounter           Encounter?            @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  case                Case?                 @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  observations        ActivityObservation[]
+  supportingDocuments SupportingDocument[]
+
+  @@index([tenantId, caseId])
+  @@index([tenantId, encounterId])
+  @@map("service_line")
+}
+
+/// Activity-level observation for WP-73 Activity.Observation[] (+ WP-24 ingest).
+model ActivityObservation {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  serviceLineId String    @map("service_line_id") @db.Uuid
+  obsType       String    @map("obs_type")
+  code          String
+  value         String?
+  valueType     String?   @map("value_type")
+  /// LLD §3.9.2 — for Observation.Type = File.
+  fileS3Key     String?   @map("file_s3_key")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  serviceLine ServiceLine @relation(fields: [serviceLineId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, serviceLineId])
+  @@map("activity_observation")
+}
+
+/// WP-25 supporting document — encounter-owned before Case; scanned before attach.
+model SupportingDocument {
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @map("tenant_id") @db.Uuid
+  encounterId   String             @map("encounter_id") @db.Uuid
+  /// Nullable until Case linkage (WP-31).
+  caseId        String?            @map("case_id") @db.Uuid
+  serviceLineId String?            @map("service_line_id") @db.Uuid
+  kind          DocumentKind
+  filename      String
+  mimeType      String?            @map("mime_type")
+  scanStatus    DocumentScanStatus @default(PENDING_SCAN) @map("scan_status")
+  s3Bucket      String?            @map("s3_bucket")
+  s3Key         String?            @map("s3_key")
+  sizeBytes     Int?               @map("size_bytes")
+  contentHash   String?            @map("content_hash")
+  uploadedAt    DateTime?          @map("uploaded_at")
+  /// Optimistic concurrency for If-Match on document metadata updates.
+  version       Int                @default(1)
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+  deletedAt     DateTime?          @map("deleted_at")
+  createdBy     String             @default("") @map("created_by")
+  updatedBy     String             @default("") @map("updated_by")
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  encounter   Encounter    @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  case        Case?        @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  serviceLine ServiceLine? @relation(fields: [serviceLineId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, encounterId])
+  @@index([tenantId, caseId])
+  @@index([tenantId, scanStatus])
+  @@index([serviceLineId])
+  @@map("supporting_document")
+}
+
+/// Append-only audit provenance (LLD audit_event). Hash-chained; no UPDATE/DELETE.
+model AuditEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  caseId      String?  @map("case_id") @db.Uuid
+  action      String
+  actor       String   @default("")
+  detail      String   @default("")
+  /// WP-39 hash chain (app-maintained; DB trigger also refuses UPDATE/DELETE).
+  sequence    Int      @default(0)
+  contentHash String?  @map("content_hash")
+  prevHash    String?  @map("prev_hash")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  case   Case?  @relation(fields: [caseId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, caseId])
+  @@index([tenantId, action])
+  @@index([tenantId, sequence])
+  @@map("audit_event")
+}
+
+/// WP-40 Provenance — source / agent / model_invocation / rule_ids (LLD).
+model Provenance {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  resourceType       String   @map("resource_type")
+  resourceId         String   @map("resource_id") @db.Uuid
+  source             String
+  agent              String?
+  modelInvocationId  String?  @map("model_invocation_id")
+  ruleIds            String[] @default([]) @map("rule_ids")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, resourceType, resourceId])
+  @@map("provenance")
+}
+
+// ─── Group H — LLD §3.3.7 ────────────────────────────────────────────────────
+
+model ClaimSubmission {
+  id               String                @id @default(uuid()) @db.Uuid
+  tenantId         String                @map("tenant_id") @db.Uuid
+  caseId           String                @map("case_id") @db.Uuid
+  claimId          String                @map("claim_id")
+  payerId          String                @map("payer_id") @db.Uuid
+  tpaId            String?               @map("tpa_id") @db.Uuid
+  grossAed         Decimal               @map("gross_aed") @db.Decimal(12, 2)
+  patientShareAed  Decimal               @default(0) @map("patient_share_aed") @db.Decimal(12, 2)
+  netAed           Decimal               @map("net_aed") @db.Decimal(12, 2)
+  status           ClaimSubmissionStatus @default(Scrubbing)
+  scrubFlags       Int                   @default(0) @map("scrub_flags")
+  dispositionFlag  String                @default("PRODUCTION") @map("disposition_flag")
+  paymentReference String?               @map("payment_reference")
+  submittedAt      DateTime?             @map("submitted_at")
+  /// LLD dual-use: DHPO ack time (WP-76) or technical-reject time (WP-77).
+  acknowledgedAt   DateTime?             @map("acknowledged_at")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+  deletedAt        DateTime?             @map("deleted_at")
+  createdBy        String                @default("") @map("created_by")
+  updatedBy        String                @default("") @map("updated_by")
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  case           Case            @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  payer          Payer           @relation(fields: [payerId], references: [id], onDelete: Restrict)
+  tpa            Tpa?            @relation(fields: [tpaId], references: [id], onDelete: SetNull)
+  eclaimPayloads EclaimPayload[]
+  scrubFindings  ScrubFinding[]
+  resubmissions  Resubmission[]
+
+  @@unique([tenantId, claimId], map: "uniq_claim_submission_tenant_claim_id")
+  @@index([tenantId, caseId])
+  @@index([tenantId, status])
+  @@index([payerId])
+  @@map("claim_submission")
+}
+
+/// One row per transmitted (or prepared) Claim.Submission envelope — append new rows per attempt.
+model EclaimPayload {
+  id               String                @id @default(uuid()) @db.Uuid
+  tenantId         String                @map("tenant_id") @db.Uuid
+  claimSubmissionId String               @map("claim_submission_id") @db.Uuid
+  transactionType  EclaimTransactionType @map("transaction_type")
+  senderId         String                @map("sender_id")
+  receiverId       String                @map("receiver_id")
+  payerId          String                @map("payer_id")
+  xmlS3Key         String                @map("xml_s3_key")
+  signatureRef     String?               @map("signature_ref")
+  generatedAt      DateTime              @default(now()) @map("generated_at")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
+  deletedAt        DateTime?             @map("deleted_at")
+  createdBy        String                @default("") @map("created_by")
+  updatedBy        String                @default("") @map("updated_by")
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  claimSubmission ClaimSubmission @relation(fields: [claimSubmissionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, claimSubmissionId])
+  @@map("eclaim_payload")
+}
+
+/// BRVR / rejection findings (same table per LLD; split by submitted_at in app layer).
+model ScrubFinding {
+  id                String        @id @default(uuid()) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  claimSubmissionId String        @map("claim_submission_id") @db.Uuid
+  /// FK to BrvrRule.eclVrId (LLD / Django to_field=ecl_vr_id).
+  brvrRuleId        String        @map("brvr_rule_id")
+  object            String
+  element           String?
+  message           String
+  severity          ScrubSeverity
+  fix               String?
+  createdAt         DateTime      @default(now()) @map("created_at")
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  claimSubmission ClaimSubmission @relation(fields: [claimSubmissionId], references: [id], onDelete: Cascade)
+  brvrRule        BrvrRule        @relation(fields: [brvrRuleId], references: [eclVrId], onDelete: Restrict)
+
+  @@index([tenantId, claimSubmissionId])
+  @@index([brvrRuleId])
+  @@map("scrub_finding")
+}
+
+/// Corrected re-lodge after technical rejection — original ClaimSubmission stays Rejected.
+model Resubmission {
+  id                 String             @id @default(uuid()) @db.Uuid
+  tenantId           String             @map("tenant_id") @db.Uuid
+  caseId             String             @map("case_id") @db.Uuid
+  claimSubmissionId  String             @map("claim_submission_id") @db.Uuid
+  status             ResubmissionStatus @default(Submitted)
+  correctedDecision  PreAuthDecision    @map("corrected_decision")
+  notes              String?
+  resubmissionType   ResubmissionType?  @map("resubmission_type")
+  comment            String?
+  attachmentS3Key    String?            @map("attachment_s3_key")
+  submittedAt        DateTime           @default(now()) @map("submitted_at")
+  resolvedAt         DateTime?          @map("resolved_at")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  deletedAt          DateTime?          @map("deleted_at")
+  createdBy          String             @default("") @map("created_by")
+  updatedBy          String             @default("") @map("updated_by")
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  case            Case            @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  claimSubmission ClaimSubmission @relation(fields: [claimSubmissionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, caseId])
+  @@index([tenantId, claimSubmissionId])
+  @@index([tenantId, status])
+  @@map("resubmission")
+}
+
+/// Global DHA eClaimLink BRVR register — LLD §3.3.10 (no tenant).
+model BrvrRule {
+  id           String   @id @default(uuid()) @db.Uuid
+  eclVrId      String   @unique @map("ecl_vr_id")
+  object       String
+  element      String
+  rule         String
+  transactions Json     @default("[]")
+  local        Boolean  @default(false)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  scrubFindings ScrubFinding[]
+
+  @@index([object, element])
+  @@map("brvr_rule")
+}
