@@ -1,7 +1,33 @@
 import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { EligibilityError } from '../eligibility/eligibility.error';
+import { EligibilityOutcome } from '../eligibility/eligibility.types';
+import { CreateVisitDto } from './dto/create-visit.dto';
+import { Coverage } from './entities/coverage.entity';
+import { Facility } from './entities/facility.entity';
+import { Patient } from './entities/patient.entity';
+import { Visit } from './entities/visit.entity';
+import { hashPhi } from '../../infrastructure/database/phi-crypto';
+
+const CPT_REFERENCE: Record<string, [string, string]> = {
+  '72148': ['MRI lumbar spine without contrast', 'Radiology'],
+  '70450': ['CT head or brain without contrast', 'Radiology'],
+  '97110': ['Therapeutic exercises', 'Medicine'],
+  '99213': ['Established patient outpatient visit', 'Evaluation and Management'],
+  '99214': ['Established patient outpatient visit, moderate complexity', 'Evaluation and Management'],
+  '20610': ['Major joint or bursa aspiration/injection', 'Musculoskeletal System'],
+};
 
 @Injectable()
 export class EncountersService {
+  constructor(
+    @InjectRepository(Visit) private readonly visits: Repository<Visit>,
+    @InjectRepository(Patient) private readonly patients: Repository<Patient>,
+    @InjectRepository(Coverage) private readonly coverages: Repository<Coverage>,
+    @InjectRepository(Facility) private readonly facilities: Repository<Facility>,
+  ) {}
+
   status() {
     return {
       module: 'encounters',
@@ -9,4 +35,60 @@ export class EncountersService {
       message: 'Module scaffolded — business logic not implemented yet.',
     };
   }
+
+  async list(tenantId: string): Promise<Array<Record<string, unknown>>> {
+    const visits = await this.visits.find({ where: { tenantId }, order: { checkedInAt: 'DESC' } });
+    return visits.map(mapVisit);
+  }
+
+  async get(tenantId: string, visitId: string): Promise<Record<string, unknown>> {
+    const visit = await this.visits.findOne({ where: { tenantId, id: visitId } });
+    if (!visit) throw new EligibilityError('VISIT_NOT_FOUND', 'The Visit was not found.', 404);
+    return mapVisit(visit);
+  }
+
+  async create(tenantId: string, userId: string, input: CreateVisitDto): Promise<{ visit: Visit; reused: boolean }> {
+    const department = input.department.normalize('NFKC').trim().replace(/\s+/g, ' ');
+    if (!department) throw new EligibilityError('INVALID_DEPARTMENT', 'Department is required.', 400);
+    const facility = await this.facilities.findOne({ where: { tenantId, code: input.facilityId.trim(), active: true } });
+    if (!facility) throw new EligibilityError('FACILITY_NOT_FOUND', 'The selected facility is not active for this tenant.', 404);
+    const patient = await this.patients.findOne({ where: { tenantId, emiratesIdHash: hashPhi(input.emiratesId.trim()) } });
+    if (!patient) throw new EligibilityError('PATIENT_NOT_FOUND', 'No patient was found for the supplied Emirates ID.', 404);
+    let coverage: Coverage | null = null;
+    if (input.coverageId) {
+      coverage = await this.coverages.findOne({ where: { tenantId, id: input.coverageId, patientId: patient.id }, relations: { payer: true, patient: true } });
+      if (!coverage) throw new EligibilityError('COVERAGE_NOT_FOUND', 'Coverage was not found for this patient.', 404);
+    }
+    const service = parseService(input.serviceType);
+    const registeredOn = new Date().toISOString().slice(0, 10);
+    const departmentKey = department.toLocaleLowerCase();
+    const visit = this.visits.create({
+      tenantId, patientId: patient.id, patient, coverageId: coverage?.id ?? null, coverage,
+      facilityId: facility.code, department, departmentKey, visitType: input.visitType,
+      requestedCptCode: service.code, serviceDescription: service.description,
+      benefitCategory: service.category, serviceContextSource: input.serviceContextSource,
+      registeredOn, checkedInAt: new Date(), checkedInBy: userId,
+      eligibilityState: EligibilityOutcome.PENDING, eligibilityReference: null,
+      bypassReason: null, bypassReconciledAt: null, closedAt: null,
+    });
+    return { visit: await this.visits.save(visit), reused: false };
+  }
+}
+
+function parseService(value: string): { code: string; description: string; category: string } {
+  const match = /^\s*(\d{5})(?:\s*[-–—]\s*(.+))?\s*$/.exec(value);
+  if (!match || !CPT_REFERENCE[match[1]]) throw new EligibilityError('INVALID_SERVICE_TYPE', 'Service Type is not present in the configured CPT reference dictionary.', 400);
+  const [defaultDescription, category] = CPT_REFERENCE[match[1]];
+  return { code: match[1], description: match[2]?.trim() || defaultDescription, category };
+}
+
+export function mapVisit(visit: Visit): Record<string, unknown> {
+  return {
+    id: visit.id, tenantId: visit.tenantId, patientId: visit.patientId, coverageId: visit.coverageId,
+    facilityId: visit.facilityId, department: visit.department,
+    requestedService: visit.requestedCptCode ? { cptCode: visit.requestedCptCode, serviceDescription: visit.serviceDescription, benefitCategory: visit.benefitCategory, source: visit.serviceContextSource } : null,
+    visitType: visit.visitType, registeredAt: visit.checkedInAt.toISOString(), registeredOn: visit.registeredOn,
+    registeredBy: visit.checkedInBy, eligibilityState: visit.eligibilityState,
+    eligibilityReference: visit.eligibilityReference, closedAt: visit.closedAt?.toISOString() ?? null,
+  };
 }

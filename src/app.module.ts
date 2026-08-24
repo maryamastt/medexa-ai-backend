@@ -20,6 +20,12 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { PatientsModule } from './modules/patients/patients.module';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { AuthGuard } from './common/guards/auth.guard';
+import { TenantGuard } from './common/guards/tenant.guard';
+import { PermissionGuard } from './common/guards/permission.guard';
+import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
 @Module({
   imports: [
@@ -44,6 +50,25 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
     AnalyticsModule,
     AmbientListeningModule,
     IntegrationsModule,
+    PatientsModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: AuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: TenantGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: PermissionGuard,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: AuditInterceptor,
+    },
   ],
 })
 export class AppModule {}
