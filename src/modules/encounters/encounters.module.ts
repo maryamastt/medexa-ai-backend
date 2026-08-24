@@ -8,6 +8,8 @@ import { Patient } from './entities/patient.entity';
 import { Payer } from './entities/payer.entity';
 import { Coverage } from './entities/coverage.entity';
 import { Visit } from './entities/visit.entity';
+import { CheckInReadController } from './check-in-read.controller';
+import { CheckInReadService } from './check-in-read.service';
 
 /**
  * NestJS domain module skeleton.
@@ -15,8 +17,8 @@ import { Visit } from './entities/visit.entity';
  */
 @Module({
   imports: [TypeOrmModule.forFeature([Facility, Patient, Payer, Coverage, Visit]), EligibilityModule],
-  controllers: [EncountersController],
-  providers: [EncountersService],
-  exports: [EncountersService],
+  controllers: [EncountersController, CheckInReadController],
+  providers: [EncountersService, CheckInReadService],
+  exports: [EncountersService, CheckInReadService],
 })
 export class EncountersModule {}

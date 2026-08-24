@@ -5,6 +5,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Param,
   Post,
 } from '@nestjs/common';
@@ -18,12 +19,18 @@ import {
 import { PatientIngestDto } from './dto/patient-ingest.dto';
 import { PatientLookupDto, PatientReidentifyDto } from './dto/patient-lookup.dto';
 import { PatientsService } from './patients.service';
+import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
+import { RequirePermission } from '../../common/decorators/permissions.decorator';
+import { CheckInReadService } from '../encounters/check-in-read.service';
 
 @ApiTags('patients')
 @ApiBearerAuth()
 @Controller()
 export class PatientsController {
-  constructor(private readonly service: PatientsService) {}
+  constructor(
+    private readonly service: PatientsService,
+    private readonly checkInReads: CheckInReadService,
+  ) {}
 
   @Post(['patients', 'api/patients'])
   @HttpCode(HttpStatus.CREATED)
@@ -55,16 +62,27 @@ export class PatientsController {
 
   @Post(['patients/lookup', 'api/patients/lookup'])
   @HttpCode(HttpStatus.OK)
+  @RequirePermission('eligibility:read')
   @ApiOperation({
     summary: 'Lookup Patient by Emirates ID or Token',
     description: 'Performs blind hash lookup without decrypting PHI at rest.',
   })
   async lookupPatient(
     @Body() dto: PatientLookupDto,
-    @Headers('x-tenant-id') tenantHeader?: string,
+    @CurrentTenant() tenant: { id: string },
   ) {
-    const tenantId = tenantHeader ?? 'tenant-default';
-    return this.service.lookupPatient(dto, tenantId);
+    try {
+      const patient = await this.service.lookupPatient(dto, tenant.id);
+      return {
+        ...patient,
+        name: { text: patient.fullName },
+        birthDate: patient.dateOfBirth,
+        gender: patient.gender ?? 'UNKNOWN',
+      };
+    } catch (error) {
+      if (!(error instanceof NotFoundException) || !dto.value) throw error;
+      return this.checkInReads.lookupPatientByEmiratesId(tenant.id, dto.value);
+    }
   }
 
   @Get(['patients/:id', 'api/patients/:id'])
