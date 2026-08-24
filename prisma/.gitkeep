@@ -1,0 +1,5 @@
+# Aurora PostgreSQL + pgvector schema will live here (Prisma or TypeORM).
+# Tenancy: RLS on tenant_id. Vector store for Bedrock Knowledge Base / RAG.
+# PHI permitted in Aurora; tokenized-only payloads go to Bedrock.
+
+# placeholder — choose ORM in a follow-up and add schema.prisma or entities.
