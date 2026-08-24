@@ -69,6 +69,7 @@ export class ReconciliationService {
   private readonly cases = new Map<string, CaseReference>();
   private readonly submissions = new Map<string, ClaimSubmissionReference>();
   private readonly txRefs = new Set<string>();
+  private readonly audits: Record<string, unknown>[] = [];
 
   constructor(
     private readonly agent: ReconciliationAgent,
@@ -110,8 +111,17 @@ export class ReconciliationService {
     const transactionReference =
       dto.transactionReference ?? dto.transaction_reference;
     const lines = dto.lines ?? [];
+    const submittedActivities = dto.submittedActivities ?? dto.submitted_activities ?? [];
 
-    // 1. Resolve ClaimSubmission & Case
+    const mapActivities = (rows: typeof submittedActivities | typeof lines, caseId: string) =>
+      rows.map((l: any, idx: number) => ({
+        id: `sline-${caseId}-${idx + 1}`,
+        caseId,
+        activityId: String(l.activityId ?? l.activity_id ?? idx + 1),
+        code: String(l.code ?? l.cpt_code ?? 'UNKNOWN'),
+        netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? 0),
+      }));
+
     let submission = this.submissions.get(claimRef);
     if (!submission) {
       submission = {
@@ -126,6 +136,10 @@ export class ReconciliationService {
     }
 
     let caseRef = this.cases.get(submission.caseId);
+    const billedLines =
+      submittedActivities.length > 0
+        ? mapActivities(submittedActivities, submission.caseId)
+        : mapActivities(lines, submission.caseId);
     if (!caseRef) {
       caseRef = {
         id: submission.caseId,
@@ -135,14 +149,11 @@ export class ReconciliationService {
         paymentStatus: PaymentStatus.NOT_DUE,
         status: 'PENDING',
         submissionStatus: submission.submissionStatus,
-        serviceLines: lines.map((l: any, idx) => ({
-          id: `sline-${idx + 1}`,
-          caseId: submission!.caseId,
-          activityId: String(l.activityId ?? l.activity_id ?? idx + 1),
-          code: String(l.code ?? l.cpt_code ?? 'UNKNOWN'),
-          netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? 0),
-        })),
+        serviceLines: billedLines,
       };
+      this.cases.set(caseRef.id, caseRef);
+    } else if (submittedActivities.length > 0) {
+      caseRef.serviceLines = billedLines;
       this.cases.set(caseRef.id, caseRef);
     }
 
@@ -150,12 +161,12 @@ export class ReconciliationService {
     const ingestResult = this.ingestService.ingest(dto, {
       tenantId,
       claimSubmission: submission,
-      allowReplay: dto.allowReplay,
+      allowReplay: dto.allowReplay ?? dto.allow_replay,
       existingTransactionReferences: this.txRefs,
     });
 
-    if (dto.transactionReference) {
-      this.txRefs.add(dto.transactionReference);
+    if (transactionReference) {
+      this.txRefs.add(transactionReference);
     }
 
     // 3. Execute End-to-End Reconciliation Pipeline
@@ -222,6 +233,11 @@ export class ReconciliationService {
    * Retrieve Claim Reconciliation Comparison
    */
   async getCaseReconciliation(caseId: string, tenantId = 'tenant-default') {
+    const recon = this.loadRecon(caseId);
+    return this.formatReconDetail(recon);
+  }
+
+  private loadRecon(caseId: string): ReconciliationEntity {
     const matchingRecons = Array.from(this.reconciliations.values()).filter(
       (r) =>
         r.caseId === caseId ||
@@ -229,11 +245,14 @@ export class ReconciliationService {
         r.id === caseId ||
         r.remittanceId === caseId,
     );
-
     const recon = matchingRecons[matchingRecons.length - 1];
     if (!recon) {
       throw new NotFoundException(`No reconciliation found for case ${caseId}.`);
     }
+    return recon;
+  }
+
+  private formatReconDetail(recon: ReconciliationEntity) {
 
     const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
     const remitLines = remittance?.lines ?? [];
@@ -249,7 +268,7 @@ export class ReconciliationService {
       cpt_code: l.code,
       billed_amount: l.netAed,
       paid_amount: l.paymentAmountAed,
-      variance: Math.round((l.netAed - l.paymentAmountAed) * 100) / 100,
+      variance: l.varianceAed ?? Math.round((l.netAed - l.paymentAmountAed) * 100) / 100,
       denial_code: l.denialCodeId ?? '',
       adjustment_reason: l.adjustmentReason ?? '',
       inferred_reason:
@@ -301,7 +320,7 @@ export class ReconciliationService {
     remittanceId?: string,
     tenantId = 'tenant-default',
   ) {
-    const recon = await this.getCaseReconciliation(caseId, tenantId);
+    const recon = this.loadRecon(caseId);
     const resolvedRemitId = remittanceId ?? recon.remittanceId;
     const remittance = resolvedRemitId ? this.remittances.get(resolvedRemitId) : null;
     if (!remittance) {
@@ -363,7 +382,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ): Promise<PostPaymentResponseDto> {
-    const recon = await this.getCaseReconciliation(caseId, tenantId);
+    const recon = this.loadRecon(caseId);
     const caseRef = this.cases.get(recon.caseId) ?? {
       id: recon.caseId,
       caseRef: recon.claimId,
@@ -383,6 +402,7 @@ export class ReconciliationService {
 
     this.reconciliations.set(recon.id, result.updatedReconciliation);
     this.cases.set(caseRef.id, result.updatedCase);
+    this.audits.push(result.auditPayload);
 
     return {
       claim_status: 'Paid',
@@ -405,7 +425,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ): Promise<any> {
-    const recon = await this.getCaseReconciliation(caseId, tenantId);
+    const recon = this.loadRecon(caseId);
     const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
     const remitLines = remittance?.lines ?? [];
 
@@ -447,6 +467,7 @@ export class ReconciliationService {
 
     this.variances.set(result.variance.id, result.variance);
     this.cases.set(caseRef.id, result.updatedCase);
+    this.audits.push(result.auditPayload);
 
     const denialDisplayId = recon.claimId.startsWith('APL-')
       ? recon.claimId
@@ -526,7 +547,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     actorId = 'user-reviewer',
   ) {
-    const recon = await this.getCaseReconciliation(caseId, tenantId);
+    const recon = this.loadRecon(caseId);
     const variance = Array.from(this.variances.values()).find(
       (v) => v.reconciliationId === recon.id && v.status === VarianceStatus.INVESTIGATING,
     );
@@ -618,7 +639,7 @@ export class ReconciliationService {
    * WP-86 Get Exceptions for Claim
    */
   async getExceptions(caseId: string, tenantId = 'tenant-default'): Promise<ReconExceptionEntity[]> {
-    const recon = await this.getCaseReconciliation(caseId, tenantId);
+    const recon = this.loadRecon(caseId);
     return Array.from(this.exceptions.values()).filter((e) => e.reconciliationId === recon.id);
   }
 
@@ -632,7 +653,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     actorId = 'user-investigator',
   ): Promise<ResolveExceptionResponseDto> {
-    const recon = await this.getCaseReconciliation(caseId, tenantId);
+    const recon = this.loadRecon(caseId);
     const exception = this.exceptions.get(exceptionId);
 
     if (!exception || exception.reconciliationId !== recon.id) {
@@ -660,6 +681,10 @@ export class ReconciliationService {
     recon.investigationStatus = result.updatedInvestigationStatus;
     this.reconciliations.set(recon.id, recon);
 
+    if (resolutionKind === ReconExceptionResolutionKind.CORRELATED) {
+      this.recomputeAfterException(recon, result.resolvedException, tenantId);
+    }
+
     return {
       exceptionId,
       status: result.resolvedException.status,
@@ -678,7 +703,7 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ) {
-    const recon = await this.getCaseReconciliation(caseId, tenantId);
+    const recon = this.loadRecon(caseId);
     recon.humanDecision = dto.decision;
     recon.overrideReason = dto.overrideReason ?? '';
     recon.humanReviewStatus = dto.decision === 'reject' ? 'rejected' : 'accepted';
@@ -696,6 +721,61 @@ export class ReconciliationService {
       reviewedAt: recon.reviewedAt.toISOString(),
       status: 'Reviewed',
     };
+  }
+
+  /**
+   * WP-86: after a Correlated resolution, re-match/classify/rollup so claim-level variance updates.
+   */
+  private recomputeAfterException(
+    recon: ReconciliationEntity,
+    exception: ReconExceptionEntity,
+    tenantId: string,
+  ) {
+    const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
+    const caseRef = this.cases.get(recon.caseId);
+    if (!remittance || !caseRef) return;
+
+    const extraLine = (remittance.lines ?? []).find((l) => l.activityId === exception.activityId);
+    if (extraLine && !(caseRef.serviceLines ?? []).some((s) => s.activityId === extraLine.activityId)) {
+      caseRef.serviceLines = [
+        ...(caseRef.serviceLines ?? []),
+        {
+          id: `sline-correlated-${extraLine.activityId}`,
+          caseId: caseRef.id,
+          activityId: extraLine.activityId,
+          code: extraLine.code,
+          netAed: extraLine.netAed,
+        },
+      ];
+      this.cases.set(caseRef.id, caseRef);
+    }
+
+    const submission = this.submissions.get(recon.claimId) ?? {
+      id: `sub-${recon.claimId}`,
+      tenantId,
+      caseId: recon.caseId,
+      claimId: recon.claimId,
+      payerId: recon.payerId,
+      submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+    };
+
+    const agentResult = this.agent.executeReconciliation({
+      tenantId,
+      remittance,
+      remitLines: remittance.lines ?? [],
+      claimSubmission: submission,
+      caseRef,
+      mode: AgentMode.ASSISTED,
+      existingExceptions: Array.from(this.exceptions.values()).filter(
+        (e) => e.reconciliationId === recon.id,
+      ),
+    });
+
+    this.remittances.set(agentResult.remittance.id, agentResult.remittance);
+    this.reconciliations.set(recon.id, {
+      ...agentResult.reconciliation,
+      id: recon.id,
+    });
   }
 
   /**

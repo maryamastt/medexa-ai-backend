@@ -49,7 +49,7 @@ export function generateCoherentEmiratesId(seed: string): string {
   
   // Extract pseudo-random numbers from hash
   const yearOffset = parseInt(hash.slice(0, 4), 16) % 60; // Age between 10 and 70
-  const birthYear = 2026 - (10 + yearOffset);
+  const birthYear = new Date().getFullYear() - (10 + yearOffset);
   
   const seqNum = (parseInt(hash.slice(4, 12), 16) % 9000000) + 1000000;
   const checkDigit = parseInt(hash.slice(12, 14), 16) % 10;

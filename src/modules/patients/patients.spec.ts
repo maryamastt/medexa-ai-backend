@@ -67,7 +67,30 @@ describe('WP-22: Patient Data Ingestion Connector', () => {
       expect(result.fullName).toBe('Amina Al Mansoori');
       expect(result.emiratesIdMasked).toBe('784-****-***4567-1');
       expect(result.emiratesIdHash).toBeDefined();
+      expect(result.mrn).toBe('MRN-1001');
+      expect(result.emiratesId).toBe('784-1990-1234567-1');
       expect(result.source).toBe('HIS_INGEST');
+
+      const fetched = await service.getPatientById(result.id, 'tenant-alpha');
+      expect(fetched.id).toBe(result.id);
+      expect(fetched.tenantId).toBe('tenant-alpha');
+      expect(fetched.mrn).toBe('MRN-1001');
+    });
+
+    it('generates a coherent 784 Emirates ID and MRN for scribe-originated ingest without an EID', async () => {
+      const result = await service.ingestPatient(
+        {
+          fullName: 'Scribe Encounter Patient',
+          source: 'SCRIBE',
+          mrn: 'MRN-882100',
+        },
+        'tenant-alpha',
+      );
+
+      expect(result.source).toBe('SCRIBE');
+      expect(result.mrn).toBe('MRN-882100');
+      expect(validateEmiratesId(result.emiratesId)).toBe(true);
+      expect(result.emiratesId).toBe(generateCoherentEmiratesId('MRN-882100'));
     });
 
     it('prevents duplicate Emirates ID within the same tenant (409 Conflict)', async () => {

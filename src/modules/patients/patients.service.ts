@@ -129,13 +129,15 @@ export class PatientsService {
       });
     }
 
+    const mrn = (dto.mrn ?? '').trim() || `MRN-${eidHash.slice(0, 10).toUpperCase()}`;
+
     const id = crypto.randomUUID();
     const entity: PatientEntity = {
       id,
       tenantId,
       emiratesIdEnc: encryptField(normalizedEmiratesId),
       emiratesIdHash: eidHash,
-      mrn: dto.mrn ?? null,
+      mrn,
       fullNameEnc: encryptField(fullName.trim()),
       dateOfBirth: birthDate,
       gender,
