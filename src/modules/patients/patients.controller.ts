@@ -62,6 +62,16 @@ export class PatientsController {
     return { data, nextCursor: null, hasMore: false };
   }
 
+  @Get('patients/all-claims')
+  @ApiOperation({
+    summary: 'List tenant patients as claim-level rows, including patients with no claim',
+  })
+  async listAllClaims(@Headers('x-tenant-id') tenantHeader?: string) {
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
+    const data = await this.service.listAllClaims(tenantId);
+    return { data, nextCursor: null, hasMore: false };
+  }
+
   @Post(['patients/lookup', 'api/patients/lookup'])
   @HttpCode(HttpStatus.OK)
   @RequirePermission('eligibility:read')

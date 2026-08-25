@@ -13,6 +13,10 @@ import { PatientIngestDto } from './dto/patient-ingest.dto';
 import { PatientLookupDto, PatientReidentifyDto } from './dto/patient-lookup.dto';
 import { PatientApiResponse, PatientEntity } from './entities/patient.entity';
 import {
+  AllClaimsRow,
+  NO_CLAIM_STATUS,
+} from './entities/all-claims-row.entity';
+import {
   decryptField,
   encryptField,
   generateCoherentEmiratesId,
@@ -462,6 +466,135 @@ export class PatientsService {
       .filter((p) => p.tenantId === tenantId && !p.deletedAt)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .map((p) => this.toApiResponse(p, tenantId));
+  }
+
+  /**
+   * Claim-level register projection with one placeholder only when a patient
+   * has no real ClaimSubmission. Nothing is written by this read path.
+   */
+  async listAllClaims(tenantId = 'tenant-default'): Promise<AllClaimsRow[]> {
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      const patients = await this.prisma.db.patient.findMany({
+        where: { tenantId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          mrn: true,
+          fullNameEnc: true,
+          createdAt: true,
+          cases: {
+            where: { tenantId, deletedAt: null },
+            select: {
+              id: true,
+              caseRef: true,
+              status: true,
+              serviceSummary: true,
+              workflowStep: true,
+              riskLevel: true,
+              readinessScore: true,
+              claimSubmissions: {
+                where: { tenantId, deletedAt: null },
+                orderBy: { createdAt: 'desc' },
+                select: {
+                  id: true,
+                  claimId: true,
+                  status: true,
+                  grossAed: true,
+                  patientShareAed: true,
+                  netAed: true,
+                  createdAt: true,
+                  payer: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      return patients
+        .flatMap((patient): AllClaimsRow[] => {
+          const patientName = decryptField(Buffer.from(patient.fullNameEnc));
+          const claims = patient.cases.flatMap((caseRow) =>
+            caseRow.claimSubmissions.map((claim): AllClaimsRow => ({
+              patientId: patient.id,
+              patientMrn: patient.mrn || null,
+              patientName,
+              patientCreatedAt: patient.createdAt.toISOString(),
+              claimId: claim.claimId,
+              claimNumber: claim.claimId,
+              claimRowId: claim.id,
+              claimStatus: String(claim.status),
+              caseId: caseRow.id,
+              caseRef: caseRow.caseRef,
+              caseStatus: String(caseRow.status),
+              serviceSummary: caseRow.serviceSummary,
+              workflowStep: caseRow.workflowStep,
+              riskLevel: caseRow.riskLevel,
+              readinessScore: caseRow.readinessScore,
+              payerName: claim.payer.name,
+              grossAed: Number(claim.grossAed),
+              patientShareAed: Number(claim.patientShareAed),
+              netAed: Number(claim.netAed),
+              createdAt: claim.createdAt.toISOString(),
+            })),
+          );
+
+          if (claims.length > 0) return claims;
+          const createdAt = patient.createdAt.toISOString();
+          return [{
+            patientId: patient.id,
+            patientMrn: patient.mrn || null,
+            patientName,
+            patientCreatedAt: createdAt,
+            claimId: null,
+            claimNumber: null,
+            claimRowId: null,
+            claimStatus: NO_CLAIM_STATUS,
+            caseId: null,
+            caseRef: null,
+            caseStatus: null,
+            serviceSummary: null,
+            workflowStep: null,
+            riskLevel: null,
+            readinessScore: null,
+            payerName: null,
+            grossAed: 0,
+            patientShareAed: 0,
+            netAed: 0,
+            createdAt,
+          }];
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+
+    return Array.from(this.patients.values())
+      .filter((patient) => patient.tenantId === tenantId && !patient.deletedAt)
+      .map((patient): AllClaimsRow => {
+        const createdAt = patient.createdAt.toISOString();
+        return {
+          patientId: patient.id,
+          patientMrn: patient.mrn || null,
+          patientName: decryptField(patient.fullNameEnc),
+          patientCreatedAt: createdAt,
+          claimId: null,
+          claimNumber: null,
+          claimRowId: null,
+          claimStatus: NO_CLAIM_STATUS,
+          caseId: null,
+          caseRef: null,
+          caseStatus: null,
+          serviceSummary: null,
+          workflowStep: null,
+          riskLevel: null,
+          readinessScore: null,
+          payerName: null,
+          grossAed: 0,
+          patientShareAed: 0,
+          netAed: 0,
+          createdAt,
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   /**
