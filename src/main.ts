@@ -10,7 +10,10 @@ async function bootstrap() {
 
   const prefix = config.get<string>('API_PREFIX', 'api/v1');
   app.setGlobalPrefix(prefix, {
-    exclude: [{ path: '/', method: RequestMethod.GET }],
+    exclude: [
+      { path: '/', method: RequestMethod.GET },
+      { path: 'ops', method: RequestMethod.GET },
+    ],
   });
 
   app.useGlobalPipes(

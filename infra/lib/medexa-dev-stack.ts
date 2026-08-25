@@ -1,4 +1,5 @@
 import * as path from 'node:path';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import {
   CfnOutput,
   Duration,
@@ -7,6 +8,7 @@ import {
   type StackProps,
 } from 'aws-cdk-lib';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecrassets from 'aws-cdk-lib/aws-ecr-assets';
@@ -16,10 +18,44 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
-import {
-  BACKEND_ENV_SECRET_KEYS,
-  BACKEND_ENV_SECRET_NAME,
-} from '../../src/config/backend-env-secret-contract';
+
+const BACKEND_ENV_SECRET_NAME = 'medexa/dev/backend-env';
+const BACKEND_ENV_SECRET_KEYS = [
+  'NODE_ENV',
+  'PORT',
+  'API_PREFIX',
+  'CORS_ALLOWED_ORIGINS',
+  'BEDROCK_SONNET_MODEL_ID',
+  'BEDROCK_HAIKU_MODEL_ID',
+  'BEDROCK_GUARDRAIL_ID',
+  'BEDROCK_GUARDRAIL_VERSION',
+  'DB_AUTH_MODE',
+  'DATABASE_URL',
+  'DB_HOST',
+  'DB_PORT',
+  'DB_NAME',
+  'DB_USER',
+  'TYPEORM_MIGRATIONS_RUN',
+  'PAYER_PROVIDER',
+  'DEPLOYMENT_ENVIRONMENT',
+  'ELIGIBILITY_QA_MODE',
+  'REDIS_URL',
+  'COGNITO_USER_POOL_ID',
+  'COGNITO_CLIENT_ID',
+  'COGNITO_ISSUER',
+  'STEP_FUNCTIONS_STATE_MACHINE_ARN',
+  'SQS_AGENT_TASKS_URL',
+  'S3_DOCUMENTS_BUCKET',
+  'S3_DOCUMENTS_KMS_KEY_ID',
+  'S3_UPLOAD_URL_EXPIRES_SECONDS',
+  'S3_MAX_DOCUMENT_BYTES',
+  'EVENT_BUS_NAME',
+  'DEFAULT_TENANT_HEADER',
+  'OPS_ADMIN_USERNAME',
+  'OPS_ADMIN_PASSWORD',
+  'PHI_ENCRYPTION_KEY',
+  'PHI_HMAC_KEY',
+] as const;
 
 export class MedexaDevStack extends Stack {
   constructor(scope: Construct, id: string, props: StackProps) {
@@ -97,6 +133,18 @@ export class MedexaDevStack extends Stack {
       retention: logs.RetentionDays.THREE_MONTHS,
       removalPolicy: RemovalPolicy.RETAIN,
     });
+    const accessLogGroup = new logs.LogGroup(this, 'ApiAccessLogGroup', {
+      logGroupName: '/medexa/dev/api-gateway',
+      retention: logs.RetentionDays.THREE_MONTHS,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    accessLogGroup.addToResourcePolicy(
+      new iam.PolicyStatement({
+        principals: [new iam.ServicePrincipal('apigateway.amazonaws.com')],
+        actions: ['logs:CreateLogStream', 'logs:PutLogEvents'],
+        resources: [`${accessLogGroup.logGroupArn}:*`],
+      }),
+    );
 
     const imageAsset = new ecrassets.DockerImageAsset(this, 'ApiImage', {
       directory: path.join(__dirname, '..', '..'),
@@ -190,7 +238,7 @@ export class MedexaDevStack extends Stack {
       port: 80,
       open: false,
     });
-    listener.addTargets('ApiTargets', {
+    const targetGroup = listener.addTargets('ApiTargets', {
       port: 3000,
       protocol: elbv2.ApplicationProtocol.HTTP,
       targets: [
@@ -222,9 +270,22 @@ export class MedexaDevStack extends Stack {
       corsPreflight: {
         allowOrigins: ['*'],
         allowMethods: [apigwv2.CorsHttpMethod.GET],
-        allowHeaders: ['content-type', 'x-correlation-id'],
+        allowHeaders: ['authorization', 'content-type', 'x-correlation-id'],
       },
     });
+    const defaultStage = httpApi.defaultStage?.node
+      .defaultChild as apigwv2.CfnStage;
+    defaultStage.accessLogSettings = {
+      destinationArn: accessLogGroup.logGroupArn,
+      format: JSON.stringify({
+        requestId: '$context.requestId',
+        requestTime: '$context.requestTime',
+        routeKey: '$context.routeKey',
+        status: '$context.status',
+        responseLatency: '$context.responseLatency',
+        integrationError: '$context.integrationErrorMessage',
+      }),
+    };
     const albIntegration = new integrations.HttpAlbIntegration(
       'InternalAlbIntegration',
       listener,
@@ -237,11 +298,140 @@ export class MedexaDevStack extends Stack {
       '/',
       '/api/v1/health',
       '/api/v1/health/ready',
+      '/ops',
+      '/api/v1/ops/summary',
+      '/api/v1/ops/logs',
     ]) {
       httpApi.addRoutes({
         path: routePath,
         methods: [apigwv2.HttpMethod.GET],
         integration: albIntegration,
+      });
+    }
+
+    container.addEnvironment('OPS_API_ID', httpApi.apiId);
+    container.addEnvironment('OPS_ECS_CLUSTER', cluster.clusterName);
+    container.addEnvironment('OPS_ECS_SERVICE', service.serviceName);
+    container.addEnvironment(
+      'OPS_ALB_FULL_NAME',
+      loadBalancer.loadBalancerFullName,
+    );
+    container.addEnvironment(
+      'OPS_TARGET_GROUP_FULL_NAME',
+      targetGroup.targetGroupFullName,
+    );
+    container.addEnvironment('OPS_LOG_GROUP', logGroup.logGroupName);
+
+    logGroup.grantRead(taskDefinition.taskRole);
+    taskDefinition.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ['cloudwatch:GetMetricData', 'cloudwatch:GetMetricStatistics'],
+        resources: ['*'],
+      }),
+    );
+
+    const apiDimensions = { ApiId: httpApi.apiId };
+    const apiRequests = new cloudwatch.Metric({
+      namespace: 'AWS/ApiGateway',
+      metricName: 'Count',
+      dimensionsMap: apiDimensions,
+      statistic: 'Sum',
+      period: Duration.minutes(5),
+    });
+    const apiLatency = new cloudwatch.Metric({
+      namespace: 'AWS/ApiGateway',
+      metricName: 'Latency',
+      dimensionsMap: apiDimensions,
+      statistic: 'Average',
+      period: Duration.minutes(5),
+    });
+    const api5xx = new cloudwatch.Metric({
+      namespace: 'AWS/ApiGateway',
+      metricName: '5xx',
+      dimensionsMap: apiDimensions,
+      statistic: 'Sum',
+      period: Duration.minutes(5),
+    });
+    new cloudwatch.Alarm(this, 'Api5xxAlarm', {
+      metric: api5xx,
+      threshold: 5,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    new cloudwatch.Alarm(this, 'UnhealthyTargetsAlarm', {
+      metric: targetGroup.metricUnhealthyHostCount(),
+      threshold: 1,
+      evaluationPeriods: 2,
+      treatMissingData: cloudwatch.TreatMissingData.BREACHING,
+    });
+    new cloudwatch.Alarm(this, 'ApiCpuAlarm', {
+      metric: service.metricCpuUtilization(),
+      threshold: 80,
+      evaluationPeriods: 3,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    new cloudwatch.Alarm(this, 'ApiMemoryAlarm', {
+      metric: service.metricMemoryUtilization(),
+      threshold: 80,
+      evaluationPeriods: 3,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
+    const dashboardName = 'medexa-dev-operations';
+    const dashboard = new cloudwatch.Dashboard(this, 'OperationsDashboard', {
+      dashboardName,
+    });
+    dashboard.addWidgets(
+      new cloudwatch.GraphWidget({
+        title: 'API traffic and errors',
+        left: [apiRequests, api5xx],
+      }),
+      new cloudwatch.GraphWidget({
+        title: 'API latency',
+        left: [apiLatency],
+      }),
+      new cloudwatch.GraphWidget({
+        title: 'ECS CPU and memory',
+        left: [
+          service.metricCpuUtilization(),
+          service.metricMemoryUtilization(),
+        ],
+      }),
+      new cloudwatch.GraphWidget({
+        title: 'ALB target health',
+        left: [
+          targetGroup.metricHealthyHostCount(),
+          targetGroup.metricUnhealthyHostCount(),
+        ],
+      }),
+      new cloudwatch.LogQueryWidget({
+        title: 'Recent API errors',
+        logGroupNames: [logGroup.logGroupName],
+        queryString:
+          'fields @timestamp, @message | filter @message like /ERROR|Exception/ | sort @timestamp desc | limit 50',
+        width: 24,
+      }),
+    );
+
+    if (this.node.tryGetContext('enableCustomDomain') === 'true') {
+      const certificate = acm.Certificate.fromCertificateArn(
+        this,
+        'ApiCertificate',
+        'arn:aws:acm:us-east-1:732681370746:certificate/25b573c0-1089-48b5-b4c4-4f00807c0fe5',
+      );
+      const domainName = new apigwv2.DomainName(this, 'ApiDomainName', {
+        domainName: 'medexa-v2.allstartech.net',
+        certificate,
+      });
+      new apigwv2.ApiMapping(this, 'ApiDomainMapping', {
+        api: httpApi,
+        domainName,
+        stage: httpApi.defaultStage,
+      });
+      new CfnOutput(this, 'CustomDomainDnsTarget', {
+        value: domainName.regionalDomainName,
+        description:
+          'Create a CNAME for medexa-v2.allstartech.net at the external DNS provider',
       });
     }
 
@@ -257,6 +447,15 @@ export class MedexaDevStack extends Stack {
     });
     new CfnOutput(this, 'EcsServiceName', {
       value: service.serviceName,
+    });
+    new CfnOutput(this, 'OpsUrl', {
+      value: `${httpApi.apiEndpoint}/ops`,
+    });
+    new CfnOutput(this, 'BackendEnvSecretName', {
+      value: BACKEND_ENV_SECRET_NAME,
+    });
+    new CfnOutput(this, 'CloudWatchDashboardUrl', {
+      value: `https://${this.region}.console.aws.amazon.com/cloudwatch/home?region=${this.region}#dashboards:name=${dashboardName}`,
     });
   }
 }

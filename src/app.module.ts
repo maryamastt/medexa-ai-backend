@@ -28,6 +28,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
+import { OpsModule } from './modules/ops/ops.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { FhirModule } from './fhir/fhir.module';
     AnalyticsModule,
     AmbientListeningModule,
     IntegrationsModule,
+    OpsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
