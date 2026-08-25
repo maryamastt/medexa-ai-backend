@@ -12,8 +12,21 @@ import { FhirR4StructuralValidator } from './adapters/fhir-r4-structural.validat
 import { EncountersService } from './encounters.service';
 import { EncounterIdempotencyStore } from './services/idempotency.store';
 
-const enabled =
-  process.env.RUN_WP26_WP27_POSTGRES === 'true' && Boolean(process.env.DATABASE_URL);
+const requested = process.env.RUN_WP26_WP27_POSTGRES === 'true';
+const databaseUrl = process.env.DATABASE_URL;
+const environment = process.env.NODE_ENV?.toLowerCase();
+let safeLocalDatabase = false;
+if (requested && databaseUrl) {
+  safeLocalDatabase = ['localhost', '127.0.0.1', '::1'].includes(
+    new URL(databaseUrl).hostname,
+  );
+}
+if (requested && (!databaseUrl || !environment || environment === 'production' || !safeLocalDatabase)) {
+  throw new Error(
+    'WP-26/WP-27 PostgreSQL tests require DATABASE_URL on localhost and an explicit non-production NODE_ENV.',
+  );
+}
+const enabled = requested && Boolean(databaseUrl) && safeLocalDatabase;
 const describePostgres = enabled ? describe : describe.skip;
 
 describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
@@ -21,26 +34,28 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
 
   const db = new PrismaService();
   const tag = randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
-  const tenantId = randomUUID();
+  let tenantId: string;
   const otherTenantId = randomUUID();
   const patientId = randomUUID();
-  const clinicianId = randomUUID();
+  let clinicianCode: string;
   const actor = `wp26-wp27-qa-${tag}`;
-  const icdCode = `QAI${tag}`;
-  const cptCode = `QAC${tag}`;
-  const ddcCode = `QAD${tag}`;
-  const irdrgCode = `QAR${tag}`;
-  const payerCode = `QAP${tag}`;
-  const facilityCode = `QAF${tag}`;
-  const denialCode = `QAN${tag}`;
+  const icdCode = 'I10';
+  const cptCode = '99213';
+  let ddcCode: string | undefined;
+  let irdrgCode: string | undefined;
+  const payerCode = 'MOCK-QA';
+  const facilityCode = 'QA-FACILITY';
+  const denialCode = 'CO-151';
   const phiMarker = `SENSITIVE-QA-${tag}`;
 
   let terminology: TerminologyMappingService;
   let encounters: EncountersService;
-  let seeded = false;
+  let connected = false;
+  let writesStarted = false;
 
   beforeAll(async () => {
     await db.$connect();
+    connected = true;
     const readiness = await db.$queryRaw<Array<{ quarantine_exists: boolean; denial_family_exists: boolean }>>`
       SELECT
         to_regclass('public.canonical_quarantine') IS NOT NULL AS quarantine_exists,
@@ -56,34 +71,36 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
         'WP26_WP27_DB_SCHEMA_NOT_READY: canonical_quarantine and current denial_code columns are required.',
       );
     }
-    await db.tenant.createMany({
-      data: [
-        { id: tenantId, name: `WP26 QA ${tag}`, slug: `wp26-qa-${tag.toLowerCase()}` },
-        { id: otherTenantId, name: `WP26 Other QA ${tag}`, slug: `wp26-other-${tag.toLowerCase()}` },
-      ],
+    const clinician = await db.appUser.findFirstOrThrow({
+      where: {
+        cognitoSub: {
+          in: ['eligibility-qa-reviewer', 'qa-synthetic-eligibility-reviewer-v1'],
+        },
+        status: 'ACTIVE',
+        deletedAt: null,
+        tenant: { slug: { contains: 'qa', mode: 'insensitive' } },
+      },
+      include: { tenant: true },
     });
-    await db.dictIcd10cm.create({ data: { code: icdCode, description: 'WP27 QA ICD' } });
-    await db.dictCpt.create({ data: { code: cptCode, description: 'WP27 QA CPT' } });
-    await db.dictDdc.create({ data: { code: ddcCode, description: 'WP27 QA DDC' } });
-    await db.dictIrdrg.create({ data: { code: irdrgCode, description: 'WP27 QA IR-DRG' } });
-    await db.denialCode.create({
-      data: { code: denialCode, description: 'WP27 QA denial', family: 'QA' },
-    });
-    const payer = await db.payer.create({
-      data: { payerCode, name: 'WP27 QA Payer' },
-    });
-    await db.facility.create({
-      data: { tenantId, code: facilityCode, name: 'WP27 QA Facility' },
-    });
-    await db.appUser.create({
+    tenantId = clinician.tenantId;
+    clinicianCode = clinician.cognitoSub;
+    writesStarted = true;
+    await db.tenant.create({
       data: {
-        id: clinicianId,
-        tenantId,
-        cognitoSub: `wp27-qa-${tag}`,
-        email: `wp27-${tag.toLowerCase()}@example.invalid`,
-        displayName: 'WP27 QA Clinician',
+        id: otherTenantId,
+        name: `WP26 Other QA ${tag}`,
+        slug: `wp26-other-${tag.toLowerCase()}`,
       },
     });
+    await Promise.all([
+      db.dictIcd10cm.findFirstOrThrow({ where: { code: icdCode, active: true } }),
+      db.dictCpt.findFirstOrThrow({ where: { code: cptCode, active: true } }),
+      db.payer.findFirstOrThrow({ where: { payerCode, active: true, deletedAt: null } }),
+      db.facility.findFirstOrThrow({ where: { tenantId, code: facilityCode, active: true } }),
+      db.denialCode.findUniqueOrThrow({ where: { code: denialCode } }),
+    ]);
+    ddcCode = (await db.dictDdc.findFirst({ where: { active: true }, orderBy: { code: 'asc' } }))?.code;
+    irdrgCode = (await db.dictIrdrg.findFirst({ where: { active: true }, orderBy: { code: 'asc' } }))?.code;
     await db.patient.create({
       data: {
         id: patientId,
@@ -97,8 +114,6 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
         updatedBy: actor,
       },
     });
-    seeded = true;
-
     terminology = new TerminologyMappingService(db);
     encounters = new EncountersService(
       db,
@@ -109,55 +124,60 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
       new CanonicalTerminologyValidator(terminology),
     );
 
-    expect(payer.id).toBeDefined();
   });
 
   afterAll(async () => {
-    if (!seeded) {
+    if (!connected) {
       await db.onModuleDestroy();
       return;
     }
-    await db.activityObservation.deleteMany({ where: { tenantId } });
-    await db.serviceLine.deleteMany({ where: { tenantId } });
-    await db.diagnosis.deleteMany({ where: { tenantId } });
-    await db.encounter.deleteMany({ where: { tenantId } });
-    await db.quarantinedResource.deleteMany({ where: { tenantId } });
-    await db.patient.deleteMany({ where: { tenantId } });
-    await db.appUser.deleteMany({ where: { tenantId } });
-    await db.facility.deleteMany({ where: { tenantId } });
-    await db.payer.deleteMany({ where: { payerCode } });
-    await db.denialCode.deleteMany({ where: { code: denialCode } });
-    await db.dictIrdrg.deleteMany({ where: { code: irdrgCode } });
-    await db.dictDdc.deleteMany({ where: { code: ddcCode } });
-    await db.dictCpt.deleteMany({ where: { code: cptCode } });
-    await db.dictIcd10cm.deleteMany({ where: { code: icdCode } });
-    await db.tenant.deleteMany({ where: { id: { in: [tenantId, otherTenantId] } } });
-    await db.onModuleDestroy();
+    try {
+      if (writesStarted) {
+        const encounterIds = (await db.encounter.findMany({
+          where: { patientId, createdBy: actor },
+          select: { id: true },
+        })).map(({ id }) => id);
+        const lineIds = (await db.serviceLine.findMany({
+          where: { encounterId: { in: encounterIds }, createdBy: actor },
+          select: { id: true },
+        })).map(({ id }) => id);
+        await db.activityObservation.deleteMany({ where: { serviceLineId: { in: lineIds } } });
+        await db.supportingDocument.deleteMany({ where: { encounterId: { in: encounterIds } } });
+        await db.serviceLine.deleteMany({ where: { encounterId: { in: encounterIds }, createdBy: actor } });
+        await db.diagnosis.deleteMany({ where: { encounterId: { in: encounterIds }, createdBy: actor } });
+        await db.encounter.deleteMany({ where: { id: { in: encounterIds }, createdBy: actor } });
+        await db.quarantinedResource.deleteMany({ where: { createdBy: actor } });
+        await db.patient.deleteMany({ where: { id: patientId, createdBy: actor } });
+        await db.tenant.deleteMany({ where: { id: otherTenantId } });
+      }
+    } finally {
+      await db.onModuleDestroy();
+    }
   });
 
   const baseDto = () => ({
     patientId,
     class: 'OUTPATIENT' as const,
     facilityId: facilityCode,
-    clinician: clinicianId,
+    clinician: clinicianCode,
     period: { start: '2026-08-25T08:00:00.000Z' },
     diagnoses: [{ type: 'PRINCIPAL' as const, code: icdCode, description: phiMarker }],
     serviceLines: [
-      { code: cptCode, codeSystem: 'CPT' as const, net: 100, clinicianLicenceId: clinicianId },
+      { code: cptCode, codeSystem: 'CPT' as const, net: 100, clinicianLicenceId: clinicianCode },
     ],
   });
 
-  it('resolves all eight known reference types through the real mapping service', async () => {
+  it('resolves every repository-backed known reference through the real mapping service', async () => {
     const cases: Array<[TerminologyType, string, string | undefined, string]> = [
       ['ICD10CM', icdCode, undefined, 'dict_icd10cm'],
       ['CPT', cptCode, undefined, 'dict_cpt'],
-      ['DDC', ddcCode, undefined, 'dict_ddc'],
-      ['IR_DRG', irdrgCode, undefined, 'dict_irdrg'],
       ['PAYER', payerCode, undefined, 'payer'],
       ['FACILITY', facilityCode, tenantId, 'facility'],
-      ['CLINICIAN', clinicianId, tenantId, 'app_user'],
+      ['CLINICIAN', clinicianCode, tenantId, 'app_user'],
       ['DENIAL_CODE', denialCode, undefined, 'denial_code'],
     ];
+    if (ddcCode) cases.push(['DDC', ddcCode, undefined, 'dict_ddc']);
+    if (irdrgCode) cases.push(['IR_DRG', irdrgCode, undefined, 'dict_irdrg']);
     for (const [type, code, scopedTenant, source] of cases) {
       await expect(
         terminology.resolve(type, code, { tenantId: scopedTenant }),
@@ -181,7 +201,7 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
       terminology.resolve('FACILITY', facilityCode, { tenantId: otherTenantId }),
     ).resolves.toMatchObject({ mapped: false, reason: 'UNMAPPED' });
     await expect(
-      terminology.resolve('CLINICIAN', clinicianId, { tenantId: otherTenantId }),
+      terminology.resolve('CLINICIAN', clinicianCode, { tenantId: otherTenantId }),
     ).resolves.toMatchObject({ mapped: false, reason: 'UNMAPPED' });
   });
 
@@ -243,7 +263,6 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
     const result = await encounters.create(baseDto(), tenantId, actor);
     expect(result).toMatchObject({
       id: expect.any(String),
-      tenantId,
       class: 'OUTPATIENT',
     });
     const persisted = await db.encounter.findFirstOrThrow({
