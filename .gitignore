@@ -5,6 +5,7 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
+infra/cdk.out/
 
 # Env / secrets
 .env
