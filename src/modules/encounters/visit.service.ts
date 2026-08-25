@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { hashPhi } from '../../infrastructure/database/phi-crypto';
 import { EligibilityError } from '../eligibility/eligibility.error';
 import { EligibilityOutcome } from '../eligibility/eligibility.types';
@@ -40,7 +40,7 @@ export class VisitService {
   }
 
   async create(tenantId: string, userId: string, input: CreateVisitDto): Promise<{ visit: Visit; reused: boolean }> {
-    const department = input.department.normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const department = normalizeDepartment(input.department);
     if (!department) throw new EligibilityError('INVALID_DEPARTMENT', 'Department is required.', 400);
     const facility = await this.facilities.findOne({ where: { tenantId, code: input.facilityId.trim(), active: true } });
     if (!facility) throw new EligibilityError('FACILITY_NOT_FOUND', 'The selected facility is not active for this tenant.', 404);
@@ -54,6 +54,25 @@ export class VisitService {
     const service = parseService(input.serviceType);
     const registeredOn = new Date().toISOString().slice(0, 10);
     const departmentKey = department.toLocaleLowerCase();
+
+    // WP-168 / WP idempotency: same patient + department + service date (+ coverage + CPT)
+    // reuses the Visit. A different department always creates a new Visit so Eligibility
+    // cannot be served from another department's check.
+    const existing = await this.visits.findOne({
+      where: {
+        tenantId,
+        patientId: patient.id,
+        departmentKey,
+        registeredOn,
+        coverageId: coverage?.id ?? IsNull(),
+        requestedCptCode: service.code,
+      },
+      order: { checkedInAt: 'DESC' },
+    });
+    if (existing) {
+      return { visit: existing, reused: true };
+    }
+
     const visit = this.visits.create({
       tenantId, patientId: patient.id, patient, coverageId: coverage?.id ?? null, coverage,
       facilityId: facility.code, department, departmentKey, visitType: input.visitType,
@@ -65,6 +84,10 @@ export class VisitService {
     });
     return { visit: await this.visits.save(visit), reused: false };
   }
+}
+
+export function normalizeDepartment(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ');
 }
 
 function parseService(value: string): { code: string; description: string; category: string } {
