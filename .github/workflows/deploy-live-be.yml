@@ -36,6 +36,9 @@ jobs:
       - name: Install backend dependencies
         run: npm ci
 
+      - name: Generate Prisma client
+        run: npx prisma generate
+
       - name: Test
         run: npm test -- --runInBand
 

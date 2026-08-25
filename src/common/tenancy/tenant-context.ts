@@ -58,6 +58,9 @@ export function isPublicApiPath(url: string): boolean {
   if (path === '/health' || path.endsWith('/health') || path.includes('/health/')) {
     return true;
   }
+  if (path === '/ops' || path.endsWith('/ops') || path.includes('/ops/')) {
+    return true;
+  }
   if (path.includes('/api/docs')) return true;
   return false;
 }

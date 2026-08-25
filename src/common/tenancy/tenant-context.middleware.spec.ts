@@ -4,7 +4,12 @@ import { TenantContextMiddleware } from './tenant-context.middleware';
 import type { TenancyService } from './tenancy.service';
 
 describe('TenantContextMiddleware', () => {
-  it('does not require tenant context for public health paths', () => {
+  it.each([
+    '/api/v1/health/ready',
+    '/ops',
+    '/api/v1/ops/summary',
+    '/api/v1/ops/logs',
+  ])('does not require tenant context for public path %s', (path) => {
     const tenancy = {
       resolveTenantId: jest.fn(),
       resolveForRequest: jest.fn(() => {
@@ -16,7 +21,7 @@ describe('TenantContextMiddleware', () => {
 
     middleware.use(
       {
-        originalUrl: '/api/v1/health/ready',
+        originalUrl: path,
         headers: {},
       } as Request,
       {} as Response,
