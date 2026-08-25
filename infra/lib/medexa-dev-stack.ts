@@ -14,7 +14,12 @@ import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
+import {
+  BACKEND_ENV_SECRET_KEYS,
+  BACKEND_ENV_SECRET_NAME,
+} from '../../src/config/backend-env-secret-contract';
 
 export class MedexaDevStack extends Stack {
   constructor(scope: Construct, id: string, props: StackProps) {
@@ -90,7 +95,7 @@ export class MedexaDevStack extends Stack {
     const logGroup = new logs.LogGroup(this, 'ApiLogGroup', {
       logGroupName: '/medexa/dev/api',
       retention: logs.RetentionDays.THREE_MONTHS,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
     });
 
     const imageAsset = new ecrassets.DockerImageAsset(this, 'ApiImage', {
@@ -117,29 +122,26 @@ export class MedexaDevStack extends Stack {
       }),
     );
 
+    const backendEnvSecret = secretsmanager.Secret.fromSecretNameV2(
+      this,
+      'BackendEnvSecret',
+      BACKEND_ENV_SECRET_NAME,
+    );
+    backendEnvSecret.grantRead(taskDefinition.obtainExecutionRole());
+    const containerSecrets = Object.fromEntries(
+      BACKEND_ENV_SECRET_KEYS.map((key) => [
+        key,
+        ecs.Secret.fromSecretsManager(backendEnvSecret, key),
+      ]),
+    );
+
     const container = taskDefinition.addContainer('ApiContainer', {
       image: ecs.ContainerImage.fromDockerImageAsset(imageAsset),
       logging: ecs.LogDrivers.awsLogs({
         logGroup,
         streamPrefix: 'api',
       }),
-      environment: {
-        NODE_ENV: 'development',
-        PORT: '3000',
-        API_PREFIX: 'api/v1',
-        AWS_REGION: 'us-east-1',
-        DEPLOYMENT_ENVIRONMENT: 'development',
-        PAYER_PROVIDER: 'mock',
-        ELIGIBILITY_QA_MODE: 'true',
-        TYPEORM_MIGRATIONS_RUN: 'false',
-        CORS_ALLOWED_ORIGINS: '*',
-        DB_AUTH_MODE: 'iam',
-        DB_HOST:
-          'database-1.cluster-c89cm88wc3gv.us-east-1.rds.amazonaws.com',
-        DB_PORT: '5432',
-        DB_NAME: 'postgres',
-        DB_USER: 'postgres',
-      },
+      secrets: containerSecrets,
       healthCheck: {
         command: [
           'CMD-SHELL',

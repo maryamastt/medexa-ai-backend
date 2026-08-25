@@ -17,14 +17,18 @@
     "test:cov": "jest --coverage",
     "prebuild": "prisma generate",
     "check:persist": "ts-node --transpile-only src/infrastructure/prisma/persist.check.ts",
+    "secret:bootstrap": "ts-node scripts/bootstrap-backend-env-secret.ts",
     "migration:run": "typeorm-ts-node-commonjs migration:run -d src/infrastructure/database/data-source.ts",
     "migration:show": "typeorm-ts-node-commonjs migration:show -d src/infrastructure/database/data-source.ts",
     "seed:eligibility-qa": "ts-node src/modules/eligibility/qa/seed-eligibility-qa.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.758.0",
+    "@aws-sdk/client-cloudwatch": "^3.1117.0",
+    "@aws-sdk/client-cloudwatch-logs": "^3.1117.0",
     "@aws-sdk/client-eventbridge": "^3.758.0",
     "@aws-sdk/client-s3": "^3.758.0",
+    "@aws-sdk/client-secrets-manager": "^3.1117.0",
     "@aws-sdk/client-sfn": "^3.758.0",
     "@aws-sdk/client-sqs": "^3.758.0",
     "@aws-sdk/rds-signer": "^3.1117.0",
