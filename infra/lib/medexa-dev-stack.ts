@@ -112,7 +112,7 @@ export class MedexaDevStack extends Stack {
       securityGroups: [databaseSecurityGroup],
       storageEncrypted: true,
       backup: {
-        retention: Duration.days(7),
+        retention: Duration.days(1),
       },
       deletionProtection: false,
       removalPolicy: RemovalPolicy.SNAPSHOT,
