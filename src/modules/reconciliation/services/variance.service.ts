@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import {
   CaseReference,
   ReconciliationEntity,
@@ -111,7 +112,7 @@ export class VarianceService {
     const defaultDueDate = new Date(now.getTime() + windowDays * 24 * 60 * 60 * 1000);
     const finalDueDate = input.dueDate ? new Date(input.dueDate) : defaultDueDate;
 
-    const varianceId = `var-${input.reconciliation.id}-${now.getTime()}`;
+    const varianceId = randomUUID();
 
     let variance: VarianceEntity = {
       id: varianceId,

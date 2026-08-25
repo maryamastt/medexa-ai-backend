@@ -8,7 +8,19 @@ import {
   type FhirAuditEvent,
 } from '../types/audit-event';
 
-export type AuditEventRow = AuditEvent & {
+export type AuditEventRow = Pick<
+  AuditEvent,
+  | 'id'
+  | 'tenantId'
+  | 'caseId'
+  | 'action'
+  | 'actor'
+  | 'detail'
+  | 'createdAt'
+  | 'sequence'
+  | 'contentHash'
+  | 'prevHash'
+> & {
   case?: Pick<Case, 'caseRef'> | null;
   sequence?: number | null;
   contentHash?: string | null;

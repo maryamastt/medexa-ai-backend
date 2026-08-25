@@ -1,4 +1,5 @@
-import { Decimal } from '@prisma/client/runtime/library';
+import { Decimal } from '@prisma/client/runtime/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import {
   CaseStatus,
   ClaimSubmissionStatus,
@@ -28,7 +29,12 @@ async function databaseReachable(): Promise<boolean> {
 }
 
 describe('WP-71 / WP-72 integration (optional DB)', () => {
-  const prisma = new PrismaClient();
+  const prisma = new PrismaClient({
+    adapter: new PrismaPg({
+      connectionString:
+        databaseUrl ?? 'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
+    }),
+  });
   const assembly = new ClaimAssemblyService(prisma as never);
   const scrub = new BrvrScrubService(prisma as never);
   const suffix = `${Date.now()}`;
@@ -48,7 +54,11 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
 
     try {
       const tenant = await prisma.tenant.create({
-        data: { name: `wp71-${suffix}`, facilityLicense: 'DHA-F-0009999' },
+        data: {
+          name: `wp71-${suffix}`,
+          slug: `wp71-${suffix}`,
+          facilityLicense: 'DHA-F-0009999',
+        },
       });
       tenantId = tenant.id;
     } catch (err) {
@@ -64,12 +74,24 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
       data: { payerCode: `PAY-${suffix}`, name: 'WP71 Payer' },
     });
 
+    const user = await prisma.appUser.create({
+      data: {
+        tenantId,
+        cognitoSub: `wp71-${suffix}`,
+        email: `wp71-${suffix}@example.test`,
+        displayName: 'WP71 Test User',
+      },
+    });
+
     const patient = await prisma.patient.create({
       data: {
         tenantId,
         mrn: `MRN-${suffix}`,
         emiratesId: '784-1990-1111111-1',
         fullName: 'Integration Patient',
+        emiratesIdEnc: Buffer.from('784-1990-1111111-1'),
+        emiratesIdHash: `eid-${suffix}`,
+        fullNameEnc: Buffer.from('Integration Patient'),
       },
     });
 
@@ -82,11 +104,37 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
     });
 
     const visit = await prisma.visit.create({
-      data: { tenantId, eligibilityState: EligibilityOutcome.Eligible },
+      data: {
+        tenantId,
+        patientId: patient.id,
+        facilityId: 'DHA-F-0009999',
+        department: 'OPD',
+        visitType: 'OUTPATIENT',
+        checkedInAt: new Date(),
+        checkedInById: user.id,
+        eligibilityState: EligibilityOutcome.Eligible,
+      },
     });
 
     const coverage = await prisma.coverage.create({
-      data: { tenantId, payerId: payer.id, memberId: `MEM-${suffix}` },
+      data: {
+        tenantId,
+        payerId: payer.id,
+        patientId: patient.id,
+        memberId: `MEM-${suffix}`,
+        memberIdEnc: Buffer.from(`MEM-${suffix}`),
+        memberIdHash: `member-${suffix}`,
+      },
+    });
+
+    const note = await prisma.consultationNote.create({
+      data: {
+        tenantId,
+        visitId: visit.id,
+        encounterId: encounter.id,
+        status: 'SIGNED',
+        signedAt: new Date(),
+      },
     });
 
     const kase = await prisma.case.create({
@@ -98,6 +146,13 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
         visitId: visit.id,
         patientId: patient.id,
         encounterId: encounter.id,
+        consultationNoteId: note.id,
+        serviceSummary: 'WP71 integration claim',
+        riskLevel: 'LOW',
+        readinessScore: 100,
+        agentDecision: 'SUBMIT',
+        agentExplanation: 'Integration fixture',
+        slaMinutesRemaining: 120,
         status: CaseStatus.Approved,
       },
     });
@@ -115,6 +170,11 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
       },
     });
 
+    await prisma.dictCpt.upsert({
+      where: { code: '99213' },
+      create: { code: '99213', description: 'Office visit' },
+      update: {},
+    });
     await prisma.serviceLine.create({
       data: {
         tenantId,
@@ -123,6 +183,7 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
         code: '99213',
         description: 'Visit',
         netAed: new Decimal(150),
+        requestedAmountAed: new Decimal(150),
         clinicianId: 'DHA-P-1234567',
         docReady: true,
       },
@@ -137,10 +198,12 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
     await prisma.diagnosis.deleteMany({ where: { tenantId } });
     await prisma.documentationQuery.deleteMany({ where: { tenantId } });
     await prisma.case.deleteMany({ where: { tenantId } });
+    await prisma.consultationNote.deleteMany({ where: { tenantId } });
     await prisma.encounter.deleteMany({ where: { tenantId } });
-    await prisma.patient.deleteMany({ where: { tenantId } });
-    await prisma.coverage.deleteMany({ where: { tenantId } });
     await prisma.visit.deleteMany({ where: { tenantId } });
+    await prisma.coverage.deleteMany({ where: { tenantId } });
+    await prisma.patient.deleteMany({ where: { tenantId } });
+    await prisma.appUser.deleteMany({ where: { tenantId } });
     await prisma.payer.deleteMany({ where: { payerCode: { startsWith: 'PAY-' } } });
     await prisma.tenant.delete({ where: { id: tenantId } });
     await prisma.$disconnect();
@@ -214,6 +277,15 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
         caseRef: `CASE-PEND-${suffix}`,
         payerId: (await prisma.payer.findFirstOrThrow()).id,
         visitId: (await prisma.visit.findFirstOrThrow({ where: { tenantId } })).id,
+        consultationNoteId: (
+          await prisma.consultationNote.findFirstOrThrow({ where: { tenantId } })
+        ).id,
+        serviceSummary: 'Pending integration claim',
+        riskLevel: 'LOW',
+        readinessScore: 0,
+        agentDecision: 'HOLD',
+        agentExplanation: 'Pending reviewer approval',
+        slaMinutesRemaining: 120,
         status: CaseStatus.Pending,
       },
     });

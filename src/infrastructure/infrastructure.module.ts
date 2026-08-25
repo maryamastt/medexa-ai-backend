@@ -7,20 +7,20 @@ import { QueueModule } from './queue/queue.module';
 import { CacheModule } from './cache/cache.module';
 import { StorageModule } from './storage/storage.module';
 import { IdentityModule } from './identity/identity.module';
-import { PrismaModule } from './database/prisma.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { PrismaModule as DatabasePrismaModule } from './database/prisma.module';
+import { EventsModule } from './events/events.module';
 import { DatabaseModule } from './database/database.module';
 
 /**
  * Shared AWS / platform adapters for the modular monolith (ECS Fargate).
  * Domain modules import what they need; they must NOT call Bedrock without
  * going through Deidentification → BedrockGateway.
- *
- * PrismaModule: Group H / WP-24/25 / Group D persistence.
- * DatabaseModule (TypeORM): accounts / eligibility / patients from master.
  */
 @Module({
   imports: [
     PrismaModule,
+    DatabasePrismaModule,
     DatabaseModule,
     BedrockModule,
     DeidentificationModule,
@@ -30,9 +30,11 @@ import { DatabaseModule } from './database/database.module';
     CacheModule,
     StorageModule,
     IdentityModule,
+    EventsModule,
   ],
   exports: [
     PrismaModule,
+    DatabasePrismaModule,
     DatabaseModule,
     BedrockModule,
     DeidentificationModule,
@@ -42,6 +44,7 @@ import { DatabaseModule } from './database/database.module';
     CacheModule,
     StorageModule,
     IdentityModule,
+    EventsModule,
   ],
 })
 export class InfrastructureModule {}

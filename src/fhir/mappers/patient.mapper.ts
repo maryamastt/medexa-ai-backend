@@ -9,7 +9,17 @@ import {
 } from '../types/patient';
 
 /** Optional PHI columns not yet on Nest Patient — accepted on mapper enrichment. */
-export type PatientRow = Patient & {
+export type PatientRow = Pick<
+  Patient,
+  | 'id'
+  | 'tenantId'
+  | 'mrn'
+  | 'emiratesId'
+  | 'fullName'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'deletedAt'
+> & {
   gender?: string | null;
   dateOfBirth?: Date | string | null;
   contactPhone?: string | null;

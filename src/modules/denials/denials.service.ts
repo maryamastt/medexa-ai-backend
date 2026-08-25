@@ -416,4 +416,41 @@ export class DenialsService {
   newId() {
     return randomUUID();
   }
+
+  /**
+   * Compatibility for reconciliation's in-memory flagVariance path.
+   * Real persistence uses createDenialFromVariance.
+   */
+  async upsertDenial(input: {
+    id: string;
+    denial_id: string;
+    denial_number: string;
+    claimId: string;
+    patientName: string;
+    payer: string;
+    amountAed: number;
+    denialCode: string;
+    denialReason: string;
+    status: string;
+    tenantId: string;
+    payerId?: string;
+    caseId?: string;
+  }) {
+    return {
+      id: input.id,
+      denial_id: input.denial_id,
+      denial_number: input.denial_number,
+      claimId: input.claimId,
+      patientName: input.patientName,
+      payer: input.payer,
+      amountAed: input.amountAed,
+      denialCode: input.denialCode,
+      denialReason: input.denialReason,
+      status: input.status,
+      filedAt: new Date().toISOString(),
+      tenantId: input.tenantId,
+      payerId: input.payerId,
+      caseId: input.caseId,
+    };
+  }
 }

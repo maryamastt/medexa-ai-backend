@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { DataSource } from 'typeorm';
 import { EligibilityVisitDomain1787558400000 } from './1787558400000-EligibilityVisitDomain';
 import { EligibilityLegacyCompatibilityFix1787558400001 } from './1787558400001-EligibilityLegacyCompatibilityFix';
+import { EligibilityServiceDescriptionLength1787558400002 } from './1787558400002-EligibilityServiceDescriptionLength';
 
 const databaseTest = process.env.ELIGIBILITY_DB_TESTS === 'true' ? describe : describe.skip;
 
@@ -20,6 +21,9 @@ databaseTest('Eligibility PostgreSQL migration integration', () => {
       await runner.query(`SET LOCAL search_path TO "${schema}", public`);
       await new EligibilityVisitDomain1787558400000().up(runner);
       await new EligibilityLegacyCompatibilityFix1787558400001().up(runner);
+      await runner.query(`ALTER TABLE visit ALTER COLUMN service_description TYPE varchar(512)`);
+      await runner.query(`ALTER TABLE eligibility_check ALTER COLUMN service_description TYPE varchar(512)`);
+      await new EligibilityServiceDescriptionLength1787558400002().up(runner);
       const tables = await runner.query(
         `SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY table_name`,
         [schema],
@@ -42,6 +46,17 @@ databaseTest('Eligibility PostgreSQL migration integration', () => {
       ) as Array<{ indexdef: string }>;
       expect(visitDayIndex).toHaveLength(1);
       expect(visitDayIndex[0].indexdef).not.toContain('UNIQUE INDEX');
+      const serviceDescriptionColumns = await runner.query(
+        `SELECT table_name, character_maximum_length FROM information_schema.columns
+         WHERE table_schema = $1 AND column_name = 'service_description'
+           AND table_name IN ('visit', 'eligibility_check')
+         ORDER BY table_name`,
+        [schema],
+      ) as Array<{ table_name: string; character_maximum_length: number }>;
+      expect(serviceDescriptionColumns).toEqual([
+        { table_name: 'eligibility_check', character_maximum_length: 600 },
+        { table_name: 'visit', character_maximum_length: 600 },
+      ]);
 
       const [{ id: patientId }] = await runner.query(
         `INSERT INTO patient (tenant_id, emirates_id_enc, emirates_id_hash, full_name_enc)

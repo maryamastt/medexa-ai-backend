@@ -416,6 +416,7 @@ export class EncountersService {
         description: line.description?.trim() || line.code.trim(),
         quantity: line.quantity ?? 1,
         netAed: line.net,
+        requestedAmountAed: line.net,
         clinicianId: line.clinicianLicenceId,
         priorAuthorizationId: line.priorAuthorizationId ?? null,
         createdBy: actor,

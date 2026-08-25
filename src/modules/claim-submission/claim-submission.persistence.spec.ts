@@ -6,14 +6,22 @@ import {
   ScrubSeverity,
   PreAuthDecision,
   DiagnosisType,
+  EligibilityOutcome,
 } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 
 /**
  * Persistence smoke tests for Group H Step 0.
  * Auto-skips when DATABASE_URL is unreachable (no Docker/postgres locally).
  * Force off with RUN_DB_TESTS=0.
  */
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({
+    connectionString:
+      process.env.DATABASE_URL ??
+      'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
+  }),
+});
 
 async function databaseReachable(): Promise<boolean> {
   if (!process.env.DATABASE_URL) return false;
@@ -45,6 +53,89 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
   let claimSubmissionId: string;
   let ready = false;
 
+  async function createCaseSpine(
+    spineTenantId: string,
+    spinePayerId: string,
+    caseRef: string,
+  ) {
+    const key = caseRef.toLowerCase();
+    const user = await prisma.appUser.create({
+      data: {
+        tenantId: spineTenantId,
+        cognitoSub: `persistence-${key}`,
+        email: `${key}@example.test`,
+        displayName: 'Persistence Test User',
+      },
+    });
+    const patient = await prisma.patient.create({
+      data: {
+        tenantId: spineTenantId,
+        mrn: `MRN-${caseRef}`,
+        emiratesIdEnc: Buffer.from(`EID-${caseRef}`),
+        emiratesIdHash: `eid-${caseRef}`,
+        fullNameEnc: Buffer.from('Persistence Patient'),
+      },
+    });
+    const coverage = await prisma.coverage.create({
+      data: {
+        tenantId: spineTenantId,
+        payerId: spinePayerId,
+        patientId: patient.id,
+        memberIdEnc: Buffer.from(`MEM-${caseRef}`),
+        memberIdHash: `member-${caseRef}`,
+      },
+    });
+    const visit = await prisma.visit.create({
+      data: {
+        tenantId: spineTenantId,
+        patientId: patient.id,
+        coverageId: coverage.id,
+        facilityId: 'FAC-TEST',
+        department: 'OPD',
+        visitType: 'OUTPATIENT',
+        checkedInAt: new Date(),
+        checkedInById: user.id,
+        eligibilityState: EligibilityOutcome.Eligible,
+      },
+    });
+    const encounter = await prisma.encounter.create({
+      data: {
+        tenantId: spineTenantId,
+        patientId: patient.id,
+        coverageId: coverage.id,
+        visitId: visit.id,
+        startAt: new Date(),
+      },
+    });
+    const note = await prisma.consultationNote.create({
+      data: {
+        tenantId: spineTenantId,
+        visitId: visit.id,
+        encounterId: encounter.id,
+        status: 'SIGNED',
+        signedAt: new Date(),
+      },
+    });
+    return prisma.case.create({
+      data: {
+        tenantId: spineTenantId,
+        caseRef,
+        payerId: spinePayerId,
+        patientId: patient.id,
+        coverageId: coverage.id,
+        visitId: visit.id,
+        encounterId: encounter.id,
+        consultationNoteId: note.id,
+        serviceSummary: `Persistence fixture ${caseRef}`,
+        riskLevel: 'LOW',
+        readinessScore: 100,
+        agentDecision: 'SUBMIT',
+        agentExplanation: 'Persistence fixture',
+        slaMinutesRemaining: 120,
+      },
+    });
+  }
+
   beforeAll(async () => {
     ready = await databaseReachable();
     if (!ready) {
@@ -56,10 +147,13 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
 
     try {
       const tenant = await prisma.tenant.create({
-        data: { name: `tenant-${suffix}` },
+        data: { name: `tenant-${suffix}`, slug: `tenant-${suffix}` },
       });
       const other = await prisma.tenant.create({
-        data: { name: `tenant-other-${suffix}` },
+        data: {
+          name: `tenant-other-${suffix}`,
+          slug: `tenant-other-${suffix}`,
+        },
       });
       tenantId = tenant.id;
       otherTenantId = other.id;
@@ -90,13 +184,11 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
       },
     });
 
-    const kase = await prisma.case.create({
-      data: {
-        tenantId,
-        caseRef: `CASE-${suffix}`,
-        payerId,
-      },
-    });
+    const kase = await createCaseSpine(
+      tenantId,
+      payerId,
+      `CASE-${suffix}`,
+    );
     caseId = kase.id;
 
     await prisma.diagnosis.create({
@@ -111,6 +203,11 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
       },
     });
 
+    await prisma.dictCpt.upsert({
+      where: { code: '99213' },
+      create: { code: '99213', description: 'Office visit' },
+      update: {},
+    });
     await prisma.serviceLine.create({
       data: {
         tenantId,
@@ -118,6 +215,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         code: '99213',
         description: 'Office visit',
         netAed: 100,
+        requestedAmountAed: 100,
         clinicianId: 'DOC-1',
         docReady: true,
       },
@@ -148,6 +246,24 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
       where: { tenantId: { in: [tenantId, otherTenantId] } },
     });
     await prisma.case.deleteMany({
+      where: { tenantId: { in: [tenantId, otherTenantId] } },
+    });
+    await prisma.consultationNote.deleteMany({
+      where: { tenantId: { in: [tenantId, otherTenantId] } },
+    });
+    await prisma.encounter.deleteMany({
+      where: { tenantId: { in: [tenantId, otherTenantId] } },
+    });
+    await prisma.visit.deleteMany({
+      where: { tenantId: { in: [tenantId, otherTenantId] } },
+    });
+    await prisma.coverage.deleteMany({
+      where: { tenantId: { in: [tenantId, otherTenantId] } },
+    });
+    await prisma.patient.deleteMany({
+      where: { tenantId: { in: [tenantId, otherTenantId] } },
+    });
+    await prisma.appUser.deleteMany({
       where: { tenantId: { in: [tenantId, otherTenantId] } },
     });
     await prisma.brvrRule.deleteMany({
@@ -209,13 +325,11 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
 
   it('allows same claimId under a different tenant', async () => {
     if (!ready) return;
-    const otherCase = await prisma.case.create({
-      data: {
-        tenantId: otherTenantId,
-        caseRef: `CASE-OTHER-${suffix}`,
-        payerId,
-      },
-    });
+    const otherCase = await createCaseSpine(
+      otherTenantId,
+      payerId,
+      `CASE-OTHER-${suffix}`,
+    );
 
     const otherSub = await prisma.claimSubmission.create({
       data: {

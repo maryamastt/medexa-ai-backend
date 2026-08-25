@@ -18,6 +18,7 @@ import { ClaimsModule } from './modules/claims/claims.module';
 import { ClaimSubmissionModule } from './modules/claim-submission/claim-submission.module';
 import { EncountersModule } from './modules/encounters/encounters.module';
 import { DenialsModule } from './modules/denials/denials.module';
+import { PatientsModule } from './modules/patients/patients.module';
 import { ReconciliationModule } from './modules/reconciliation/reconciliation.module';
 import { DocumentsModule } from './modules/documents/documents.module';
 import { RulesModule } from './modules/rules/rules.module';
@@ -26,7 +27,6 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
-import { PatientsModule } from './modules/patients/patients.module';
 import { FhirModule } from './fhir/fhir.module';
 
 @Module({
@@ -44,6 +44,7 @@ import { FhirModule } from './fhir/fhir.module';
     ClaimsModule,
     ClaimSubmissionModule,
     EncountersModule,
+    PatientsModule,
     DenialsModule,
     ReconciliationModule,
     DocumentsModule,
@@ -53,7 +54,6 @@ import { FhirModule } from './fhir/fhir.module';
     AnalyticsModule,
     AmbientListeningModule,
     IntegrationsModule,
-    PatientsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

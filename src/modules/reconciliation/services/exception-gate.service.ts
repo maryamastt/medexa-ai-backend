@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { isUuid } from '../../../common/tenancy/tenant-context';
 import {
   ReconciliationEntity,
   ReconExceptionEntity,
@@ -71,7 +73,7 @@ export class ExceptionGateService {
       if (!rLine.activityId) continue;
       if (!isAlreadyTracked(ReconExceptionKind.EXTRA_REMIT_LINE, rLine.activityId)) {
         newExceptions.push({
-          id: `ex-extra-${input.reconciliation.id}-${rLine.activityId}`,
+          id: randomUUID(),
           tenantId: input.reconciliation.tenantId,
           reconciliationId: input.reconciliation.id,
           kind: ReconExceptionKind.EXTRA_REMIT_LINE,
@@ -96,13 +98,13 @@ export class ExceptionGateService {
         if (!sActId || receivedActivityIds.has(sActId)) continue;
         if (!isAlreadyTracked(ReconExceptionKind.MISSING_REMIT_LINE, sActId)) {
           newExceptions.push({
-            id: `ex-missing-${input.reconciliation.id}-${sActId}`,
+            id: randomUUID(),
             tenantId: input.reconciliation.tenantId,
             reconciliationId: input.reconciliation.id,
             kind: ReconExceptionKind.MISSING_REMIT_LINE,
             activityId: sActId,
             remitLineId: null,
-            serviceLineId: sLine.id,
+            serviceLineId: isUuid(sLine.id) ? sLine.id : null,
             status: ReconExceptionStatus.OPEN,
             createdAt: new Date(),
             updatedAt: new Date(),
@@ -118,7 +120,7 @@ export class ExceptionGateService {
         const parseKey = `parse:${i}:${errorDesc}`;
         if (isAlreadyTracked(ReconExceptionKind.PARSE_FAILURE, parseKey)) continue;
         newExceptions.push({
-          id: `ex-parse-${input.reconciliation.id}-${i}`,
+          id: randomUUID(),
           tenantId: input.reconciliation.tenantId,
           reconciliationId: input.reconciliation.id,
           kind: ReconExceptionKind.PARSE_FAILURE,

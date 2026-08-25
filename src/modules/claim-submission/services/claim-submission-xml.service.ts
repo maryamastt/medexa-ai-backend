@@ -15,7 +15,7 @@ import {
   type Tenant,
   type Tpa,
 } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Decimal } from '@prisma/client/runtime/client';
 import {
   ACTIVITY_TYPE_CODE,
   DEFAULT_ENCOUNTER_END_TYPE,
@@ -28,19 +28,113 @@ import {
 
 import type { CaseAssemblyContext } from './assembly-gates';
 
-export type XmlServiceLine = ServiceLine & { observations: ActivityObservation[] };
+export type XmlServiceLine = Pick<
+  ServiceLine,
+  | 'id'
+  | 'activityId'
+  | 'code'
+  | 'codeSystem'
+  | 'quantity'
+  | 'netAed'
+  | 'clinicianId'
+  | 'priorAuthorizationId'
+  | 'encounterId'
+  | 'caseId'
+  | 'description'
+  | 'authRequired'
+  | 'docReady'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'deletedAt'
+  | 'createdBy'
+  | 'updatedBy'
+> & {
+  observations: Array<
+    Pick<
+      ActivityObservation,
+      | 'id'
+      | 'tenantId'
+      | 'serviceLineId'
+      | 'obsType'
+      | 'code'
+      | 'value'
+      | 'valueType'
+      | 'fileS3Key'
+      | 'createdAt'
+      | 'updatedAt'
+      | 'deletedAt'
+    >
+  >;
+};
 
 export type XmlCaseContext = CaseAssemblyContext & {
-  tenant: Tenant;
-  patient: Patient | null;
-  encounter: Encounter | null;
+  tenant: Pick<
+    Tenant,
+    | 'id'
+    | 'name'
+    | 'facilityLicense'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
+  >;
+  patient: Pick<
+    Patient,
+    | 'id'
+    | 'tenantId'
+    | 'mrn'
+    | 'emiratesId'
+    | 'fullName'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
+  > | null;
+  encounter: Pick<
+    Encounter,
+    | 'id'
+    | 'tenantId'
+    | 'patientId'
+    | 'visitId'
+    | 'coverageId'
+    | 'caseId'
+    | 'facilityId'
+    | 'clinicianId'
+    | 'encounterType'
+    | 'startAt'
+    | 'endAt'
+    | 'attestedAt'
+    | 'version'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
+    | 'createdBy'
+    | 'updatedBy'
+  > | null;
   serviceLines: XmlServiceLine[];
 };
 
 export type SubmissionXmlFields = {
   claimId: string;
-  payer: Payer;
-  tpa?: Tpa | null;
+  payer: Pick<
+    Payer,
+    | 'id'
+    | 'payerCode'
+    | 'name'
+    | 'license'
+    | 'active'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
+  >;
+  tpa?: Pick<
+    Tpa,
+    | 'id'
+    | 'tpaCode'
+    | 'name'
+    | 'active'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
+  > | null;
   grossAed: Decimal;
   patientShareAed: Decimal;
   netAed: Decimal;

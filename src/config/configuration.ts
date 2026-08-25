@@ -18,7 +18,8 @@ export default () => ({
     url: process.env.DATABASE_URL,
   },
   redis: {
-    url: process.env.REDIS_URL ?? 'redis://localhost:6379',
+    /** Empty → RedisClient stays stub; health skips ping. */
+    url: process.env.REDIS_URL || undefined,
   },
   cognito: {
     userPoolId: process.env.COGNITO_USER_POOL_ID,
@@ -44,6 +45,9 @@ export default () => ({
       process.env.S3_MAX_DOCUMENT_BYTES ?? String(25 * 1024 * 1024),
       10,
     ),
+  },
+  eventBridge: {
+    busName: process.env.EVENT_BUS_NAME,
   },
   tenancy: {
     tenantHeader: process.env.DEFAULT_TENANT_HEADER ?? 'x-tenant-id',

@@ -19,7 +19,28 @@ const CODE_SYSTEM_DB_TO_FHIR: Record<string, string> = {
   [ActivityCodeSystem.DHA]: codesys.DHA_SERVICE,
 };
 
-export type ServiceLineRow = ServiceLine & {
+export type ServiceLineRow = Pick<
+  ServiceLine,
+  | 'id'
+  | 'tenantId'
+  | 'encounterId'
+  | 'caseId'
+  | 'activityId'
+  | 'code'
+  | 'codeSystem'
+  | 'description'
+  | 'quantity'
+  | 'netAed'
+  | 'clinicianId'
+  | 'authRequired'
+  | 'docReady'
+  | 'priorAuthorizationId'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'deletedAt'
+  | 'createdBy'
+  | 'updatedBy'
+> & {
   case?: (Pick<Case, 'caseRef' | 'patientId' | 'encounterId'> & {
     patient?: Pick<Patient, 'id'> | null;
     encounter?: Pick<Encounter, 'id'> | null;
