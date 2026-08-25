@@ -21,6 +21,8 @@ import {
   normalizeEmiratesId,
   validateEmiratesId,
 } from './utils/emirates-id.util';
+import { FhirR4ValidationService } from '../../fhir/services/fhir-r4-validation.service';
+import * as idsys from '../../fhir/constants/identifier-systems';
 
 const PATIENT_PERSISTED_SELECT = {
   id: true,
@@ -54,7 +56,10 @@ const PATIENT_PERSISTED_SELECT = {
 export class PatientsService {
   private readonly patients = new Map<string, PatientEntity>();
 
-  constructor(@Optional() private readonly prisma?: PrismaService) {}
+  constructor(
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly fhirValidation?: FhirR4ValidationService,
+  ) {}
 
   private persistEnabled(tenantId: string): boolean {
     return Boolean(this.prisma?.canPersist(tenantId));
@@ -151,17 +156,51 @@ export class PatientsService {
     const fullName =
       dto.name?.text ?? dto.fullName ?? dto.full_name ?? (dto as any).name;
 
-    if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
-      throw new BadRequestException('fullName or name.text is required');
-    }
-
     // Deterministic coherent generator for scribe-originated encounters without raw Emirates ID
     let normalizedEmiratesId = '';
-    if (!rawEmiratesId && dto.source === 'SCRIBE') {
+    if (!rawEmiratesId && dto.source === 'SCRIBE' && typeof fullName === 'string') {
       normalizedEmiratesId = generateCoherentEmiratesId(dto.mrn || fullName);
     } else if (rawEmiratesId) {
       normalizedEmiratesId = normalizeEmiratesId(rawEmiratesId);
-    } else {
+    }
+
+    if (this.fhirValidation) {
+      const identifiers: Array<Record<string, unknown>> = [];
+      if (normalizedEmiratesId || rawEmiratesId) {
+        identifiers.push({
+          system: idsys.EMIRATES_ID,
+          value: normalizedEmiratesId || rawEmiratesId,
+          use: 'official',
+        });
+      }
+      if (dto.mrn?.trim()) {
+        identifiers.push({ system: idsys.MRN, value: dto.mrn.trim(), use: 'usual' });
+      }
+      await this.fhirValidation.validateInboundOrThrow(
+        [{
+          resourceType: 'Patient',
+          resource: {
+            resourceType: 'Patient',
+            identifier: identifiers,
+            name: typeof fullName === 'string' ? [{ text: fullName }] : [],
+            birthDate: dto.birthDate ?? dto.date_of_birth,
+            gender: typeof dto.gender === 'string' ? dto.gender.toLowerCase() : dto.gender,
+          },
+        }],
+        {
+          tenantId,
+          actor,
+          source: dto.source ?? 'PATIENT_API',
+          rawPayload: dto,
+          quarantineResourceType: 'Patient',
+        },
+      );
+    }
+
+    if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
+      throw new BadRequestException('fullName or name.text is required');
+    }
+    if (!normalizedEmiratesId) {
       throw new BadRequestException('emiratesId or valid identifier is required');
     }
 

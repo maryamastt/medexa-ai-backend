@@ -16,13 +16,14 @@ import { VisitService } from './visit.service';
 import { VisitsController } from './visits.controller';
 import {
   FhirStructuralValidator,
-  StubFhirStructuralValidator,
 } from './ports/fhir-structural.validator';
 import {
-  StubTerminologyValidator,
   TerminologyValidator,
 } from './ports/terminology.validator';
 import { EncounterIdempotencyStore } from './services/idempotency.store';
+import { FhirModule } from '../../fhir/fhir.module';
+import { FhirR4StructuralValidator } from './adapters/fhir-r4-structural.validator';
+import { CanonicalTerminologyValidator } from './adapters/canonical-terminology.validator';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { EncounterIdempotencyStore } from './services/idempotency.store';
     CacheModule,
     TypeOrmModule.forFeature([Facility, Patient, Payer, Coverage, Visit]),
     EligibilityModule,
+    FhirModule,
   ],
   controllers: [EncountersController, VisitsController, CheckInReadController],
   providers: [
@@ -37,8 +39,8 @@ import { EncounterIdempotencyStore } from './services/idempotency.store';
     VisitService,
     CheckInReadService,
     EncounterIdempotencyStore,
-    { provide: FhirStructuralValidator, useClass: StubFhirStructuralValidator },
-    { provide: TerminologyValidator, useClass: StubTerminologyValidator },
+    { provide: FhirStructuralValidator, useClass: FhirR4StructuralValidator },
+    { provide: TerminologyValidator, useClass: CanonicalTerminologyValidator },
   ],
   exports: [EncountersService, VisitService, CheckInReadService],
 })

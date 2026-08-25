@@ -22,3 +22,6 @@ export {
 export { FhirModule } from './fhir.module';
 export { CanonicalFhirService } from './services/canonical-fhir.service';
 export { AuditEventWriter } from './services/audit-event.writer';
+export { FhirR4ValidationService } from './services/fhir-r4-validation.service';
+export { QuarantineService } from './services/quarantine.service';
+export { TerminologyMappingService } from './services/terminology-mapping.service';

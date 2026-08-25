@@ -66,7 +66,11 @@ export class EncountersService {
     idempotencyKey?: string,
   ) {
     const tid = this.requireTenant(tenantId);
-    this.fhir.validateEncounterCreate(dto as unknown as Record<string, unknown>);
+    await this.fhir.validateEncounterCreate(dto as unknown as Record<string, unknown>, {
+      tenantId: tid,
+      actor,
+      source: 'ENCOUNTER_API',
+    });
 
     if (idempotencyKey) {
       const hash = this.idempotency.bodyHash(dto);
@@ -81,9 +85,6 @@ export class EncountersService {
       }
     }
 
-    await this.assertPatient(tid, dto.patientId);
-    if (dto.coverageId) await this.assertCoverage(tid, dto.coverageId);
-
     const encounterType = API_CLASS_TO_DB[dto.class];
     if (!encounterType) {
       throw validationFailed(`Unknown encounter class: ${dto.class}`);
@@ -91,10 +92,10 @@ export class EncountersService {
 
     const diagnoses = dto.diagnoses ?? [];
     const serviceLines = dto.serviceLines ?? [];
-    this.fhir.validateDiagnoses(diagnoses as unknown as Record<string, unknown>[]);
-    this.fhir.validateServiceLines(serviceLines as unknown as Record<string, unknown>[]);
-    this.validateDiagnosisInputs(diagnoses);
-    this.validateServiceLineInputs(serviceLines);
+    await this.validateEncounterTerminology(dto, tid, diagnoses, serviceLines);
+
+    await this.assertPatient(tid, dto.patientId);
+    if (dto.coverageId) await this.assertCoverage(tid, dto.coverageId);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const encounter = await tx.encounter.create({
@@ -193,6 +194,13 @@ export class EncountersService {
     this.assertEditable(current);
     this.assertIfMatch(current.version, ifMatch);
 
+    if (dto.facilityId) {
+      await this.terminology.assertFacility(dto.facilityId, tid, 'facilityId');
+    }
+    if (dto.clinician) {
+      await this.terminology.assertClinician(dto.clinician, tid, 'clinician');
+    }
+
     if (dto.coverageId) await this.assertCoverage(tid, dto.coverageId);
     if (dto.class && !API_CLASS_TO_DB[dto.class]) {
       throw validationFailed(`Unknown encounter class: ${dto.class}`);
@@ -229,8 +237,11 @@ export class EncountersService {
     this.assertEditable(current);
     this.assertIfMatch(current.version, ifMatch);
 
-    this.fhir.validateDiagnoses(dto.diagnoses as unknown as Record<string, unknown>[]);
-    this.validateDiagnosisInputs(dto.diagnoses);
+    await this.fhir.validateDiagnoses(
+      dto.diagnoses as unknown as Record<string, unknown>[],
+      { tenantId: tid, actor, source: 'ENCOUNTER_DIAGNOSIS_API', encounterId },
+    );
+    await this.validateDiagnosisInputs(dto.diagnoses);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.diagnosis.deleteMany({ where: { encounterId, tenantId: tid } });
@@ -260,8 +271,11 @@ export class EncountersService {
     this.assertEditable(current);
     this.assertIfMatch(current.version, ifMatch);
 
-    this.fhir.validateServiceLines(dto.serviceLines as unknown as Record<string, unknown>[]);
-    this.validateServiceLineInputs(dto.serviceLines);
+    await this.fhir.validateServiceLines(
+      dto.serviceLines as unknown as Record<string, unknown>[],
+      { tenantId: tid, actor, source: 'ENCOUNTER_SERVICE_LINE_API', encounterId },
+    );
+    await this.validateServiceLineInputs(dto.serviceLines, tid);
 
     await this.prisma.$transaction(async (tx) => {
       const existing = await tx.serviceLine.findMany({
@@ -350,9 +364,10 @@ export class EncountersService {
     return n;
   }
 
-  private validateDiagnosisInputs(items: DiagnosisInputDto[]): void {
-    for (const d of items) {
-      this.terminology.assertDiagnosisCode(d.code);
+  private async validateDiagnosisInputs(items: DiagnosisInputDto[]): Promise<void> {
+    for (let index = 0; index < items.length; index += 1) {
+      const d = items[index];
+      await this.terminology.assertDiagnosisCode(d.code, `diagnoses[${index}].code`);
       if (!API_DX_TO_DB[d.type]) {
         throw validationFailed(`Unknown diagnosis type: ${d.type}`);
       }
@@ -363,14 +378,37 @@ export class EncountersService {
     }
   }
 
-  private validateServiceLineInputs(items: ServiceLineInputDto[]): void {
-    for (const line of items) {
+  private async validateServiceLineInputs(
+    items: ServiceLineInputDto[],
+    tenantId?: string,
+  ): Promise<void> {
+    for (let index = 0; index < items.length; index += 1) {
+      const line = items[index];
       const system = line.codeSystem ?? 'CPT';
-      this.terminology.assertActivityCode(line.code, system);
+      await this.terminology.assertActivityCode(line.code, system, `serviceLines[${index}].code`);
+      if (tenantId) {
+        await this.terminology.assertClinician(
+          line.clinicianLicenceId,
+          tenantId,
+          `serviceLines[${index}].clinicianLicenceId`,
+        );
+      }
       if (line.codeSystem && !API_CODE_SYSTEM_TO_DB[line.codeSystem]) {
         throw validationFailed(`Unknown codeSystem: ${line.codeSystem}`);
       }
     }
+  }
+
+  private async validateEncounterTerminology(
+    dto: CreateEncounterDto,
+    tenantId: string,
+    diagnoses: DiagnosisInputDto[],
+    serviceLines: ServiceLineInputDto[],
+  ): Promise<void> {
+    await this.terminology.assertFacility(dto.facilityId, tenantId, 'facilityId');
+    await this.terminology.assertClinician(dto.clinician, tenantId, 'clinician');
+    await this.validateDiagnosisInputs(diagnoses);
+    await this.validateServiceLineInputs(serviceLines, tenantId);
   }
 
   private diagnosisRows(
