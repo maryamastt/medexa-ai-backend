@@ -190,6 +190,7 @@ model Tenant {
   eligibilityReviews        EligibilityReview[]
   consultationNotes         ConsultationNote[]
   noteSections              NoteSection[]
+  scribeSessions            ScribeSession[]
   serviceOrders             ServiceOrder[]
   authorizationRequests     AuthorizationRequest[]
   ruleLayerResults          RuleLayerResult[]
@@ -401,6 +402,7 @@ model Patient {
   referrals         Referral[]
   stays             Stay[]
   visits            Visit[]
+  scribeSessions    ScribeSession[]
 
   @@unique([tenantId, emiratesIdHash], name: "uniq_patient_tenant_emirates_id_hash")
   @@index([tenantId, mrn])
@@ -446,6 +448,7 @@ model Encounter {
   fhirEncounterId        String?              @map("fhir_encounter_id")
   consultationNotes      ConsultationNote[]
   serviceOrders          ServiceOrder[]
+  scribeSessions         ScribeSession[]
 
   @@index([tenantId])
   @@index([tenantId, patientId])
@@ -1240,11 +1243,45 @@ model PayerStats {
   @@map("payer_stats")
 }
 
+model ScribeSession {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  encounterId          String    @map("encounter_id") @db.Uuid
+  patientId            String    @map("patient_id") @db.Uuid
+  clinicianId          String    @map("clinician_id") @db.Uuid
+  sessionType          String    @map("session_type") @db.VarChar(20)
+  status               String    @default("ACTIVE") @db.VarChar(20)
+  streamToken          String?   @map("stream_token") @db.VarChar(255)
+  streamExpiresAt      DateTime? @map("stream_expires_at")
+  audioBucketKey       String?   @map("audio_bucket_key") @db.VarChar(512)
+  audioDurationSeconds Int?      @map("audio_duration_seconds")
+  transcriptRaw        String?   @map("transcript_raw")
+  transcriptCleaned    String?   @map("transcript_cleaned")
+  startedAt            DateTime  @default(now()) @map("started_at")
+  completedAt          DateTime? @map("completed_at")
+  createdBy            String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy            String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+  deletedAt            DateTime? @map("deleted_at")
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  encounter         Encounter          @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  patient           Patient            @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  consultationNotes ConsultationNote[]
+
+  @@index([tenantId, encounterId])
+  @@index([tenantId, status])
+  @@index([patientId])
+  @@map("scribe_session")
+}
+
 model ConsultationNote {
   id              String    @id @default(uuid()) @db.Uuid
   tenantId        String    @map("tenant_id") @db.Uuid
   visitId         String    @map("visit_id") @db.Uuid
   encounterId     String    @map("encounter_id") @db.Uuid
+  scribeSessionId String?   @map("scribe_session_id") @db.Uuid
   caseId          String?   @map("case_id") @db.Uuid
   parentNoteId    String?   @map("parent_note_id") @db.Uuid
   noteKind        String    @default("CONSULTATION") @map("note_kind") @db.VarChar(32)
@@ -1262,6 +1299,7 @@ model ConsultationNote {
   tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   visit                Visit                @relation(fields: [visitId], references: [id], onDelete: Cascade)
   encounter            Encounter            @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  scribeSession        ScribeSession?       @relation(fields: [scribeSessionId], references: [id], onDelete: SetNull)
   case                 Case?                @relation("CaseConsultationNotes", fields: [caseId], references: [id], onDelete: SetNull)
   parentNote           ConsultationNote?    @relation("NoteAddenda", fields: [parentNoteId], references: [id], onDelete: SetNull)
   addenda              ConsultationNote[]   @relation("NoteAddenda")
@@ -1272,6 +1310,7 @@ model ConsultationNote {
   answeredQueries      DocumentationQuery[] @relation("AnsweredQueries")
   finalizedCases       Case[]               @relation("FinalizedCases")
 
+  @@index([scribeSessionId])
   @@map("consultation_note")
 }
 
