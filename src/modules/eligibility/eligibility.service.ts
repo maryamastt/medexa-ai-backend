@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
-import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, IsNull, In, Repository } from 'typeorm';
 import { SqsClient } from '../../infrastructure/queue/sqs.client';
 import { Coverage } from '../encounters/entities/coverage.entity';
 import { Visit } from '../encounters/entities/visit.entity';
@@ -160,6 +160,7 @@ export class EligibilityService {
       });
       await manager.getRepository(EligibilityCheck).save(check);
       visit.eligibilityState = EligibilityOutcome.ELIGIBLE;
+      visit.eligibilityReference = check.id;
       await manager.getRepository(Visit).save(visit);
       await manager.getRepository(EligibilityReview).update(
         { tenantId, eligibilityCheckId: check.id, status: 'OPEN' },
@@ -208,7 +209,8 @@ export class EligibilityService {
       await manager.getRepository(EligibilityBypass).save(bypass);
       visit.eligibilityState = EligibilityOutcome.BYPASSED;
       visit.bypassReason = justification.trim();
-      visit.eligibilityReference = String(check.fhirCoverageEligibilityResponseId);
+      // WP-168: Visit stores the EligibilityCheck id that authorized progression.
+      visit.eligibilityReference = check.id;
       await manager.getRepository(Visit).save(visit);
       await this.createRouting(manager, visit, check);
       return mapBypass(bypass);
@@ -236,7 +238,25 @@ export class EligibilityService {
 
   async reviewerInbox(tenantId: string): Promise<Array<Record<string, unknown>>> {
     const rows = await this.reviews.find({ where: { tenantId, status: 'OPEN' }, order: { priority: 'DESC', createdAt: 'ASC' } });
-    return rows.map(mapReview);
+    if (!rows.length) return [];
+    const visitIds = [...new Set(rows.map((row) => row.visitId))];
+    const checkIds = [...new Set(rows.map((row) => row.eligibilityCheckId))];
+    const [visitRows, checkRows] = await Promise.all([
+      this.visits.find({ where: { tenantId, id: In(visitIds) } }),
+      this.checks.find({ where: { tenantId, id: In(checkIds) } }),
+    ]);
+    const visitsById = new Map(visitRows.map((item) => [item.id, item]));
+    const checksById = new Map(checkRows.map((item) => [item.id, item]));
+    return rows.map((row) => {
+      const visit = visitsById.get(row.visitId);
+      const check = checksById.get(row.eligibilityCheckId);
+      return {
+        ...mapReview(row),
+        department: visit?.department ?? check?.department ?? null,
+        serviceDate: visit?.registeredOn ?? null,
+        coverageId: visit?.coverageId ?? check?.coverageId ?? null,
+      };
+    });
   }
 
   async resolveReview(tenantId: string, reviewId: string, actor: AuthenticatedUser, decision: string, explanation: string): Promise<Record<string, unknown>> {
@@ -329,7 +349,9 @@ export class EligibilityService {
     }
     await this.createRouting(manager, visit, check);
     visit.eligibilityState = outcome;
-    visit.eligibilityReference = payer.referenceId || String(responseFhir.id);
+    // WP-168: store the department-scoped EligibilityCheck id on the Visit for
+    // audit and later Case/Claim handoff (not a payer cache key).
+    visit.eligibilityReference = check.id;
     await manager.getRepository(Visit).save(visit);
     return { ...(await this.mapResult(check, manager)), idempotentReplay: false };
   }
