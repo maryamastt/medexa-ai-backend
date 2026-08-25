@@ -15,6 +15,46 @@ const REQUIRED_RESOURCE_TYPE: Record<string, string[]> = {
   Procedure: ['resourceType', 'status', 'code', 'subject', 'encounter'],
   AuditEvent: ['resourceType', 'type', 'recorded', 'agent', 'source'],
   Provenance: ['resourceType', 'target', 'recorded', 'agent'],
+  // WP-34 / WP-36 / WP-38 — schema cardinality only
+  CoverageEligibilityRequest: [
+    'resourceType',
+    'status',
+    'purpose',
+    'patient',
+    'created',
+    'insurance',
+  ],
+  CoverageEligibilityResponse: [
+    'resourceType',
+    'status',
+    'purpose',
+    'outcome',
+    'patient',
+    'created',
+    'insurance',
+  ],
+  ClaimResponse: [
+    'resourceType',
+    'status',
+    'type',
+    'use',
+    'patient',
+    'created',
+    'insurer',
+    'outcome',
+  ],
+  ExplanationOfBenefit: [
+    'resourceType',
+    'status',
+    'type',
+    'use',
+    'patient',
+    'created',
+    'insurer',
+    'outcome',
+    'insurance',
+    'item',
+  ],
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
