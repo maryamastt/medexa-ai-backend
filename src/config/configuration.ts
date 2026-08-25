@@ -1,3 +1,20 @@
+export function buildDatabaseUrl(
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  if (env.DATABASE_URL) return env.DATABASE_URL;
+  const {
+    DB_HOST,
+    DB_PORT = '5432',
+    DB_NAME,
+    DB_USER,
+    DB_PASSWORD,
+  } = env;
+  if (!DB_HOST || !DB_NAME || !DB_USER || !DB_PASSWORD) {
+    return undefined;
+  }
+  return `postgresql://${encodeURIComponent(DB_USER)}:${encodeURIComponent(DB_PASSWORD)}@${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=require`;
+}
+
 export default () => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: parseInt(process.env.PORT ?? '3000', 10),
@@ -15,7 +32,7 @@ export default () => ({
     guardrailVersion: process.env.BEDROCK_GUARDRAIL_VERSION,
   },
   database: {
-    url: process.env.DATABASE_URL,
+    url: buildDatabaseUrl(process.env),
   },
   redis: {
     /** Empty → RedisClient stays stub; health skips ping. */

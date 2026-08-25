@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
-import { CognitoAuthGuard } from './cognito.guard';
+import { CognitoJwtVerifier } from './cognito.guard';
 
 @Module({
-  providers: [CognitoAuthGuard],
-  exports: [CognitoAuthGuard],
+  providers: [CognitoJwtVerifier],
+  exports: [CognitoJwtVerifier],
 })
 export class IdentityModule {}

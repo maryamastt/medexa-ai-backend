@@ -1,10 +1,12 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
+import { Public } from '../../common/decorators/public.decorator';
 
 @ApiExcludeController()
 @Controller()
 export class RootController {
   @Get()
+  @Public()
   @Header('Content-Type', 'text/html; charset=utf-8')
   welcome(): string {
     const region = process.env.AWS_REGION ?? 'me-central-1';

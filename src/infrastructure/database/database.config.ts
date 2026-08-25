@@ -1,10 +1,11 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
+import { buildDatabaseUrl } from '../../config/configuration';
 
 export function databaseConfig(): TypeOrmModuleOptions {
   return {
     type: 'postgres',
 
-    url: process.env.DATABASE_URL,
+    url: buildDatabaseUrl(process.env),
 
     autoLoadEntities: true,
 

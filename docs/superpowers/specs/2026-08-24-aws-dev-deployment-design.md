@@ -2,7 +2,7 @@
 
 ## Goal
 
-Deploy the NestJS backend from the `live-be` branch to an isolated AWS development environment in `us-east-1`, using synthetic data only. The first release must expose an unauthenticated health endpoint, protect application routes with Cognito JWTs, connect to Aurora PostgreSQL, and support repeatable GitHub Actions deployments without long-lived AWS credentials.
+Deploy the NestJS backend from the `live-be` branch to an isolated AWS development environment in `us-east-1`, using synthetic data only. The first release exposes only root and health routes, connects to Aurora PostgreSQL, and supports repeatable GitHub Actions deployments without long-lived AWS credentials. Business routes remain unreachable at API Gateway until Cognito is enabled later.
 
 ## Scope
 
@@ -16,12 +16,11 @@ The first deployment includes:
 - API Gateway HTTP API using a VPC Link to the internal ALB.
 - Aurora PostgreSQL 16 Serverless v2 with a 0.5–2 ACU range.
 - Secrets Manager for separate migrator/application database credentials and synthetic-development cryptographic keys.
-- A Cognito user pool and public PKCE app client.
 - CloudWatch application logs with 90-day retention.
 - GitHub Actions OIDC restricted to `samsidd/medexa-ai-backend` and branch `live-be`.
 - A controlled one-off database initialization task.
 
-The first deployment defers Redis, SQS, EventBridge, Step Functions, Bedrock invocation, S3 document storage, FHIR infrastructure, WAF, custom domains, federation, and production multi-AZ scaling. The application already treats most of these integrations as optional when their environment variables are unset.
+The first deployment defers Cognito, Redis, SQS, EventBridge, Step Functions, Bedrock invocation, S3 document storage, FHIR infrastructure, WAF, custom domains, federation, and production multi-AZ scaling. The application already treats most of these integrations as optional when their environment variables are unset.
 
 ## Residency and Safety Boundary
 
@@ -47,10 +46,9 @@ Two CDK stacks keep the bootstrap boundary small:
 2. `MedexaDevAppStack`
    - VPC, subnets, NAT Gateway, and security groups.
 - Aurora cluster, generated administrator secret, and generated application-role secret.
-   - Cognito user pool and app client.
    - ECS cluster, task definition, service, and log group.
    - Internal ALB, target group, and listener.
-   - API Gateway HTTP API, VPC Link, routes, and JWT authorizer.
+   - API Gateway HTTP API, VPC Link, and explicit root/health routes only.
    - One-off database initialization task definition.
 
 The first local CDK deployment creates both stacks. Thereafter, GitHub Actions assumes the OIDC role, builds and pushes the Docker image, deploys the application stack, runs database initialization when explicitly requested, and checks the public health route.
@@ -65,14 +63,11 @@ Public health flow:
 4. The ALB forwards to the Fargate task on port 3000.
 5. Application guards recognize the route as public.
 
-Protected API flow:
+Business API flow:
 
-1. Client sends a Cognito access token.
-2. API Gateway JWT authorizer validates issuer and audience.
-3. The ALB forwards the `Authorization` header to Fargate.
-4. The NestJS authentication guard validates the JWT again against Cognito JWKS.
-5. The guard loads the user by Cognito subject and verifies that the token `tenant_id` matches the database tenant.
-6. Tenant middleware and the database layer set request-local tenant context.
+1. No business route is defined at API Gateway in phase one.
+2. Requests to business paths return an API Gateway 404 and never reach Fargate.
+3. A later Cognito phase adds the JWT authorizer and protected `$default` route.
 
 ## Application Prerequisites
 
@@ -88,7 +83,7 @@ The current repository cannot be safely exposed unchanged:
 The deployment branch will:
 
 - Add one public-route helper/decorator and make authentication and tenant guards bypass only root, health, Swagger, and OpenID discovery routes.
-- Replace `x-user-sub` trust with Cognito JWT verification when `COGNITO_ISSUER` is configured.
+- Keep Cognito JWT verification available in the application for the later identity phase.
 - Keep header simulation available only when `NODE_ENV=development` and Cognito is unset.
 - Build database connection settings from `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`, while preserving local `DATABASE_URL`.
 - Add `.dockerignore`.
@@ -184,8 +179,7 @@ After deployment:
 - Both CloudFormation stacks reach `CREATE_COMPLETE`.
 - One Fargate task is running and the target group is healthy.
 - Public readiness returns 200 without a token.
-- A protected route returns 401 without a token.
-- A Cognito token reaches the application guard.
+- A business route returns an API Gateway 404 because it is not configured.
 - Database health reports configured and available.
 - GitHub Actions can assume the OIDC role and deploy from `live-be`.
 

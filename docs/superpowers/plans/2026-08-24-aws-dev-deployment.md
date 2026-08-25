@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Deploy the `live-be` NestJS backend to a synthetic-only AWS development environment in `us-east-1` using ECS Fargate, Aurora PostgreSQL, API Gateway, Cognito, CDK, and GitHub Actions OIDC.
+**Goal:** Deploy the `live-be` NestJS backend to a synthetic-only AWS development environment in `us-east-1` using ECS Fargate, Aurora PostgreSQL, API Gateway, CDK, and GitHub Actions OIDC, with only root/health routes exposed until Cognito is added later.
 
-**Architecture:** A foundation CDK stack owns ECR and the branch-restricted GitHub OIDC deployment role. An application stack owns networking, Aurora, Cognito, private ECS tasks, internal ALB, API Gateway VPC Link, logs, secrets, and the database initialization task. The first deployment is local; subsequent image and stack deployments run from GitHub Actions.
+**Architecture:** A foundation CDK stack owns ECR and the branch-restricted GitHub OIDC deployment role. An application stack owns networking, Aurora, private ECS tasks, internal ALB, API Gateway VPC Link, logs, secrets, and the database initialization task. The first deployment is local; subsequent image and stack deployments run from GitHub Actions.
 
-**Tech Stack:** Node.js 22, NestJS 11, TypeScript 5, Docker, AWS CDK v2, ECS Fargate, ECR, API Gateway HTTP API, ALB, Aurora PostgreSQL 16 Serverless v2, Cognito, Secrets Manager, CloudWatch, GitHub Actions OIDC.
+**Tech Stack:** Node.js 22, NestJS 11, TypeScript 5, Docker, AWS CDK v2, ECS Fargate, ECR, API Gateway HTTP API, ALB, Aurora PostgreSQL 16 Serverless v2, Secrets Manager, CloudWatch, GitHub Actions OIDC.
 
 ## Global Constraints
 
@@ -15,7 +15,7 @@
 - Branch is `live-be`; the literal `*` is not valid in a Git branch name.
 - No OpenAI dependency or permissions.
 - ECS tasks, ALB, and Aurora remain private; only API Gateway is public.
-- Health and OpenID discovery routes are public; all other API routes require Cognito JWT authorization.
+- Only root and health routes are defined at API Gateway; all business routes remain unreachable until Cognito is implemented.
 - No long-lived AWS keys in the repository or GitHub.
 - Redis, SQS, EventBridge, Step Functions, Bedrock, S3 documents, FHIR infrastructure, WAF, ACM, and custom domains remain disabled in phase one.
 - Do not commit, push, or run `cdk deploy` without explicit user authorization.
@@ -369,17 +369,15 @@ Expected: synth succeeds and no secret plaintext appears in the template.
 
 ---
 
-### Task 5: Implement ECS, Internal ALB, Cognito, and HTTP API
+### Task 5: Implement ECS, Internal ALB, and Health-Only HTTP API
 
 **Files:**
-- Create: `infra/lib/constructs/identity.ts`
 - Create: `infra/lib/constructs/compute.ts`
 - Create: `infra/lib/constructs/edge.ts`
 - Modify: `infra/lib/stacks/app-stack.ts`
 - Create: `infra/test/compute-edge.spec.ts`
 
 **Interfaces:**
-- `IdentityResources`: user pool, public app client, issuer
 - `ComputeResources`: cluster, task definition, service, internal listener, log group
 - `EdgeResources`: HTTP API, VPC Link, API URL
 
@@ -397,19 +395,11 @@ template.hasResourceProperties('AWS::ECS::TaskDefinition', {
 template.hasResourceProperties('AWS::ElasticLoadBalancingV2::LoadBalancer', {
   Scheme: 'internal',
 });
-template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
-  GenerateSecret: false,
-});
-template.hasResourceProperties('AWS::ApiGatewayV2::Authorizer', {
-  AuthorizerType: 'JWT',
-});
+template.resourceCountIs('AWS::Cognito::UserPool', 0);
+template.resourceCountIs('AWS::ApiGatewayV2::Authorizer', 0);
 ```
 
-- [ ] **Step 2: Implement Cognito**
-
-Create a user pool with email sign-in, MFA optional for dev, deletion protection disabled, and a public app client with no secret. Configure authorization code flow and PKCE-compatible callback/logout placeholder URLs from CDK context.
-
-- [ ] **Step 3: Implement ECS and ALB**
+- [ ] **Step 2: Implement ECS and ALB**
 
 Use the ECR image tag supplied by CDK context:
 
@@ -443,17 +433,18 @@ TYPEORM_MIGRATIONS_RUN=false
 
 Do not inject `REDIS_URL`, Bedrock model IDs, or queue/event variables.
 
-- [ ] **Step 4: Implement API Gateway**
+- [ ] **Step 3: Implement API Gateway**
 
 Create an HTTP API, VPC Link, and ALB integration. Configure:
 
 - Public `GET /`
 - Public `GET /api/v1/health`
 - Public `GET /api/v1/health/ready`
-- JWT-authorized `$default` route
 - CORS from a context-provided development frontend origin
 
-- [ ] **Step 5: Verify compute/edge**
+Do not create `$default`, `{proxy+}`, Cognito, or JWT-authorized routes. Business paths must return an API Gateway 404 without reaching the ALB.
+
+- [ ] **Step 4: Verify compute/edge**
 
 Run:
 
@@ -462,7 +453,7 @@ npm test -- compute-edge.spec.ts
 npx cdk synth MedexaDevApp -c imageTag=live-be
 ```
 
-Expected: private compute and data resources, public API Gateway only, and JWT authorization on the default route.
+Expected: private compute and data resources, public API Gateway root/health routes only, no Cognito, and no default/proxy business route.
 
 ---
 
@@ -677,7 +668,7 @@ Do not run `cdk deploy`, push `live-be`, create GitHub variables, or run migrati
 - No source changes unless deployment reveals a defect.
 
 **Interfaces:**
-- Produces: live API URL, Cognito identifiers, ECR URI, OIDC role ARN
+- Produces: live API URL, ECR URI, OIDC role ARN
 
 - [ ] **Step 1: Deploy foundation**
 
@@ -715,4 +706,4 @@ Add repository variables for account, region, role ARN, and stack outputs. Push 
 
 - [ ] **Step 7: Return deployment handoff**
 
-Provide API URL, health URL, Cognito pool/client/issuer, CloudWatch log group, ECS service, ECR repository, rollback command, and synthetic-only warning.
+Provide API URL, health URL, CloudWatch log group, ECS service, ECR repository, rollback command, synthetic-only warning, and a reminder that business APIs remain unavailable until Cognito is added.

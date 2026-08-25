@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
+import { buildDatabaseUrl } from '../../config/configuration';
 import {
   isUuid,
   tenantAls,
@@ -25,9 +26,16 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 
   constructor(private readonly config: ConfigService) {}
 
+  private get databaseUrl(): string | undefined {
+    return (
+      this.config.get<string>('database.url') ??
+      buildDatabaseUrl(process.env)
+    );
+  }
+
   get enabled(): boolean {
     return (
-      Boolean(this.config.get<string>('database.url')) &&
+      Boolean(this.databaseUrl) &&
       !process.env.JEST_WORKER_ID
     );
   }
@@ -39,10 +47,10 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     if (!this.enabled) {
-      this.logger.warn('Prisma disabled (no DATABASE_URL or running under Jest)');
+      this.logger.warn('Prisma disabled (no database URL or running under Jest)');
       return;
     }
-    const url = this.config.get<string>('database.url')!;
+    const url = this.databaseUrl!;
     this.pool = new Pool({
       connectionString: url,
       connectionTimeoutMillis: 5000,
