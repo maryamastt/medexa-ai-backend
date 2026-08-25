@@ -7,7 +7,7 @@ export type FieldError = {
 export class FhirValidationError extends Error {
   constructor(readonly errors: FieldError[]) {
     super(
-      `WP-41 validation failed: ${errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`,
+      `FHIR R4 structural validation failed: ${errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`,
     );
     this.name = 'FhirValidationError';
   }

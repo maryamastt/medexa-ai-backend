@@ -4,8 +4,17 @@ import { ICD10_CM } from '../constants/code-systems';
 
 type Invariant = (resource: Record<string, unknown>) => FieldError[];
 
+function records(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (entry): entry is Record<string, unknown> =>
+          typeof entry === 'object' && entry !== null && !Array.isArray(entry),
+      )
+    : [];
+}
+
 export const patientHasIdentifyingIdentifier: Invariant = (resource) => {
-  const identifiers = (resource.identifier as Array<{ system?: string; value?: string }>) ?? [];
+  const identifiers = records(resource.identifier) as Array<{ system?: string; value?: string }>;
   const systems = new Set(identifiers.filter((i) => i.value).map((i) => i.system));
   if (!systems.has(EMIRATES_ID) && !systems.has(MRN)) {
     return [
@@ -20,7 +29,7 @@ export const patientHasIdentifyingIdentifier: Invariant = (resource) => {
 };
 
 export const patientIdentifiersUniqueBySystem: Invariant = (resource) => {
-  const identifiers = (resource.identifier as Array<{ system?: string }>) ?? [];
+  const identifiers = records(resource.identifier) as Array<{ system?: string }>;
   const seen = new Set<string>();
   const errors: FieldError[] = [];
   for (const ident of identifiers) {
@@ -38,7 +47,7 @@ export const patientIdentifiersUniqueBySystem: Invariant = (resource) => {
 };
 
 export const coverageHasMemberIdentifier: Invariant = (resource) => {
-  const identifiers = (resource.identifier as Array<{ system?: string; value?: string }>) ?? [];
+  const identifiers = records(resource.identifier) as Array<{ system?: string; value?: string }>;
   if (!identifiers.some((i) => i.system === MEMBER_ID && i.value)) {
     return [
       {
@@ -52,7 +61,7 @@ export const coverageHasMemberIdentifier: Invariant = (resource) => {
 };
 
 export const coverageHasPayor: Invariant = (resource) => {
-  const payors = resource.payor as unknown[] | undefined;
+  const payors = Array.isArray(resource.payor) ? resource.payor : [];
   if (!payors?.length) {
     return [{ path: 'payor', message: 'Coverage must reference at least one payor.', code: 'cov-2' }];
   }
@@ -60,8 +69,10 @@ export const coverageHasPayor: Invariant = (resource) => {
 };
 
 export const conditionCodeHasIcd10: Invariant = (resource) => {
-  const coding =
-    ((resource.code as { coding?: Array<{ system?: string; code?: string }> })?.coding) ?? [];
+  const code = resource.code && typeof resource.code === 'object' && !Array.isArray(resource.code)
+    ? (resource.code as { coding?: unknown })
+    : {};
+  const coding = records(code.coding) as Array<{ system?: string; code?: string }>;
   if (!coding.some((c) => c.system === ICD10_CM && c.code)) {
     return [
       {
@@ -75,8 +86,12 @@ export const conditionCodeHasIcd10: Invariant = (resource) => {
 };
 
 export const conditionCategoryEncounterDiagnosis: Invariant = (resource) => {
-  const categories = (resource.category as Array<{ coding?: Array<{ code?: string }> }>) ?? [];
-  const codes = new Set(categories.flatMap((c) => (c.coding ?? []).map((x) => x.code)));
+  const categories = records(resource.category);
+  const codes = new Set(
+    categories.flatMap((category) =>
+      records(category.coding).map((coding) => coding.code),
+    ),
+  );
   if (!codes.has('encounter-diagnosis')) {
     return [
       {
@@ -90,7 +105,10 @@ export const conditionCategoryEncounterDiagnosis: Invariant = (resource) => {
 };
 
 export const procedureCodeHasCoding: Invariant = (resource) => {
-  const coding = ((resource.code as { coding?: Array<{ code?: string }> })?.coding) ?? [];
+  const code = resource.code && typeof resource.code === 'object' && !Array.isArray(resource.code)
+    ? (resource.code as { coding?: unknown })
+    : {};
+  const coding = records(code.coding) as Array<{ code?: string }>;
   if (!coding.some((c) => c.code)) {
     return [
       { path: 'code', message: 'Procedure.code must carry at least one coding.', code: 'proc-1' },
@@ -100,7 +118,7 @@ export const procedureCodeHasCoding: Invariant = (resource) => {
 };
 
 export const claimHasFocalInsurance: Invariant = (resource) => {
-  const insurance = (resource.insurance as Array<Record<string, unknown>>) ?? [];
+  const insurance = records(resource.insurance);
   const focal = insurance.filter((i) => {
     if (!i.focal) return false;
     const cov = i.coverage as { reference?: string; identifier?: unknown } | undefined;
@@ -119,7 +137,7 @@ export const claimHasFocalInsurance: Invariant = (resource) => {
 };
 
 export const claimHasDiagnosis: Invariant = (resource) => {
-  if (!(resource.diagnosis as unknown[])?.length) {
+  if (!Array.isArray(resource.diagnosis) || !resource.diagnosis.length) {
     return [
       {
         path: 'diagnosis',
@@ -132,7 +150,7 @@ export const claimHasDiagnosis: Invariant = (resource) => {
 };
 
 export const claimHasItem: Invariant = (resource) => {
-  if (!(resource.item as unknown[])?.length) {
+  if (!Array.isArray(resource.item) || !resource.item.length) {
     return [
       { path: 'item', message: 'Claim must contain at least one line item.', code: 'claim-3' },
     ];
@@ -155,7 +173,7 @@ export const claimUseAllowed: Invariant = (resource) => {
 };
 
 export const auditEventHasAgent: Invariant = (resource) => {
-  if (!(resource.agent as unknown[])?.length) {
+  if (!Array.isArray(resource.agent) || !resource.agent.length) {
     return [
       { path: 'agent', message: 'AuditEvent must carry at least one agent.', code: 'audit-1' },
     ];
@@ -164,7 +182,7 @@ export const auditEventHasAgent: Invariant = (resource) => {
 };
 
 export const provenanceHasTarget: Invariant = (resource) => {
-  if (!(resource.target as unknown[])?.length) {
+  if (!Array.isArray(resource.target) || !resource.target.length) {
     return [
       { path: 'target', message: 'Provenance must have at least one target.', code: 'prov-1' },
     ];
@@ -173,7 +191,7 @@ export const provenanceHasTarget: Invariant = (resource) => {
 };
 
 export const provenanceHasAgent: Invariant = (resource) => {
-  if (!(resource.agent as unknown[])?.length) {
+  if (!Array.isArray(resource.agent) || !resource.agent.length) {
     return [
       { path: 'agent', message: 'Provenance must carry at least one agent.', code: 'prov-2' },
     ];
