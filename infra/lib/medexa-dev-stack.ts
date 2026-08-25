@@ -12,8 +12,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecrassets from 'aws-cdk-lib/aws-ecr-assets';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as rds from 'aws-cdk-lib/aws-rds';
 import { Construct } from 'constructs';
 
 export class MedexaDevStack extends Stack {
@@ -70,16 +70,6 @@ export class MedexaDevStack extends Stack {
         allowAllOutbound: true,
       },
     );
-    const databaseSecurityGroup = new ec2.SecurityGroup(
-      this,
-      'DatabaseSecurityGroup',
-      {
-        vpc,
-        description: 'Aurora accepts only Medexa API task traffic',
-        allowAllOutbound: false,
-      },
-    );
-
     albSecurityGroup.addIngressRule(
       vpcLinkSecurityGroup,
       ec2.Port.tcp(80),
@@ -90,33 +80,6 @@ export class MedexaDevStack extends Stack {
       ec2.Port.tcp(3000),
       'Internal ALB',
     );
-    databaseSecurityGroup.addIngressRule(
-      apiSecurityGroup,
-      ec2.Port.tcp(5432),
-      'Medexa API',
-    );
-
-    const database = new rds.DatabaseCluster(this, 'Database', {
-      engine: rds.DatabaseClusterEngine.auroraPostgres({
-        version: rds.AuroraPostgresEngineVersion.VER_16_4,
-      }),
-      writer: rds.ClusterInstance.serverlessV2('writer'),
-      serverlessV2MinCapacity: 0.5,
-      serverlessV2MaxCapacity: 2,
-      credentials: rds.Credentials.fromGeneratedSecret('medexa_admin'),
-      defaultDatabaseName: 'medexa_dev',
-      vpc,
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PRIVATE_ISOLATED,
-      },
-      securityGroups: [databaseSecurityGroup],
-      storageEncrypted: true,
-      backup: {
-        retention: Duration.days(1),
-      },
-      deletionProtection: false,
-      removalPolicy: RemovalPolicy.SNAPSHOT,
-    });
 
     const cluster = new ecs.Cluster(this, 'Cluster', {
       vpc,
@@ -145,10 +108,14 @@ export class MedexaDevStack extends Stack {
       },
     );
 
-    const databaseSecret = database.secret;
-    if (!databaseSecret) {
-      throw new Error('Aurora database secret was not created');
-    }
+    taskDefinition.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ['rds-db:connect'],
+        resources: [
+          `arn:aws:rds-db:${this.region}:${this.account}:dbuser:cluster-AVGFMJO6IPRKH4QQCXRQNHYQAM/postgres`,
+        ],
+      }),
+    );
 
     const container = taskDefinition.addContainer('ApiContainer', {
       image: ecs.ContainerImage.fromDockerImageAsset(imageAsset),
@@ -166,13 +133,12 @@ export class MedexaDevStack extends Stack {
         ELIGIBILITY_QA_MODE: 'true',
         TYPEORM_MIGRATIONS_RUN: 'false',
         CORS_ALLOWED_ORIGINS: '*',
-      },
-      secrets: {
-        DB_HOST: ecs.Secret.fromSecretsManager(databaseSecret, 'host'),
-        DB_PORT: ecs.Secret.fromSecretsManager(databaseSecret, 'port'),
-        DB_NAME: ecs.Secret.fromSecretsManager(databaseSecret, 'dbname'),
-        DB_USER: ecs.Secret.fromSecretsManager(databaseSecret, 'username'),
-        DB_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, 'password'),
+        DB_AUTH_MODE: 'iam',
+        DB_HOST:
+          'database-1.cluster-c89cm88wc3gv.us-east-1.rds.amazonaws.com',
+        DB_PORT: '5432',
+        DB_NAME: 'postgres',
+        DB_USER: 'postgres',
       },
       healthCheck: {
         command: [
@@ -182,7 +148,7 @@ export class MedexaDevStack extends Stack {
         interval: Duration.seconds(30),
         timeout: Duration.seconds(5),
         retries: 3,
-        startPeriod: Duration.seconds(60),
+        startPeriod: Duration.seconds(180),
       },
     });
     container.addPortMappings({
@@ -289,9 +255,6 @@ export class MedexaDevStack extends Stack {
     });
     new CfnOutput(this, 'EcsServiceName', {
       value: service.serviceName,
-    });
-    new CfnOutput(this, 'DatabaseSecretArn', {
-      value: databaseSecret.secretArn,
     });
   }
 }

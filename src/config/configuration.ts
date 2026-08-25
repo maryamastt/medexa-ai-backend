@@ -32,7 +32,16 @@ export default () => ({
     guardrailVersion: process.env.BEDROCK_GUARDRAIL_VERSION,
   },
   database: {
+    authMode:
+      process.env.DB_AUTH_MODE === 'iam'
+        ? ('iam' as const)
+        : ('password' as const),
     url: buildDatabaseUrl(process.env),
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT ?? '5432'),
+    name: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    region: process.env.AWS_REGION ?? 'me-central-1',
   },
   redis: {
     /** Empty → RedisClient stays stub; health skips ping. */

@@ -11,6 +11,11 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { buildDatabaseUrl } from '../../config/configuration';
 import {
+  createDatabasePoolConfig,
+  isDatabaseConfigured,
+  type DatabaseSettings,
+} from './database-pool-config';
+import {
   isUuid,
   tenantAls,
   type TenantStore,
@@ -26,18 +31,22 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 
   constructor(private readonly config: ConfigService) {}
 
-  private get databaseUrl(): string | undefined {
+  private get databaseSettings(): DatabaseSettings {
     return (
-      this.config.get<string>('database.url') ??
-      buildDatabaseUrl(process.env)
+      this.config.get<DatabaseSettings>('database') ?? {
+        authMode: process.env.DB_AUTH_MODE === 'iam' ? 'iam' : 'password',
+        url: buildDatabaseUrl(process.env),
+        host: process.env.DB_HOST,
+        port: Number(process.env.DB_PORT ?? '5432'),
+        name: process.env.DB_NAME,
+        user: process.env.DB_USER,
+        region: process.env.AWS_REGION ?? 'me-central-1',
+      }
     );
   }
 
   get enabled(): boolean {
-    return (
-      Boolean(this.databaseUrl) &&
-      !process.env.JEST_WORKER_ID
-    );
+    return isDatabaseConfigured(this.databaseSettings) && !process.env.JEST_WORKER_ID;
   }
 
   /** True when Prisma is connected and tenantId is a UUID (safe for @db.Uuid columns). */
@@ -50,12 +59,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn('Prisma disabled (no database URL or running under Jest)');
       return;
     }
-    const url = this.databaseUrl!;
-    this.pool = new Pool({
-      connectionString: url,
-      connectionTimeoutMillis: 5000,
-      max: 10,
-    });
+    this.pool = new Pool(createDatabasePoolConfig(this.databaseSettings));
     const adapter = new PrismaPg(this.pool);
     this.client = new PrismaClient({ adapter });
     await this.client.$connect();
