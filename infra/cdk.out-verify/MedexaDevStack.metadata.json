@@ -1,0 +1,1228 @@
+{
+  "/MedexaDevStack": [
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node, ts-node..."
+      ]
+    },
+    {
+      "type": "aws:cdk:stack-tags",
+      "data": [
+        {
+          "key": "data-classification",
+          "value": "synthetic-only"
+        },
+        {
+          "key": "environment",
+          "value": "dev"
+        },
+        {
+          "key": "project",
+          "value": "medexa"
+        }
+      ]
+    }
+  ],
+  "/MedexaDevStack/Custom::AWSCDKOpenIdConnectProviderCustomResourceProvider": [
+    {
+      "type": "aws:cdk:is-custom-resource-handler-customResourceProvider",
+      "data": true
+    }
+  ],
+  "/MedexaDevStack/CustomDomainDnsTarget": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CustomDomainDnsTarget"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:476:7)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiUrl": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiUrl"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:483:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HealthUrl": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HealthUrl"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:487:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/EcsClusterName": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "EcsClusterName"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:490:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/EcsServiceName": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "EcsServiceName"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:493:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/OpsUrl": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "OpsUrl"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:496:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/BackendEnvSecretName": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "BackendEnvSecretName"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:499:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/CloudWatchDashboardUrl": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CloudWatchDashboardUrl"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:502:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiRepositoryUri": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiRepositoryUri"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:505:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/GitHubDeployRoleArn": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "GitHubDeployRoleArn"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:508:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/BootstrapVersion": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "BootstrapVersion"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/MedexaDevStack/CheckBootstrapVersion": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CheckBootstrapVersion"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "Vpc8378EB38"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/IGW": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcIGWD7BA715C"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/VPCGW": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcVPCGWBF912B6E"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/VpcLinkSecurityGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcLinkSecurityGroupB3941EDC"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new SecurityGroup2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:88:34)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/AlbSecurityGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AlbSecurityGroup86A59E99"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new SecurityGroup2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:97:30)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/AlbSecurityGroup/from MedexaDevStackVpcLinkSecurityGroup1FB84105:80": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AlbSecurityGroupfromMedexaDevStackVpcLinkSecurityGroup1FB84105807F8DAF32"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:115:22)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiSecurityGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiSecurityGroup4E5BB726"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new SecurityGroup2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:106:30)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiSecurityGroup/from MedexaDevStackAlbSecurityGroupF4CD2030:3000": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiSecurityGroupfromMedexaDevStackAlbSecurityGroupF4CD2030300020D04BA8"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:120:22)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Cluster/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ClusterEB0386A7"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Cluster2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:126:21)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiLogGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiLogGroup1DEDFC07"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new LogGroup2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:132:22)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiAccessLogGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiAccessLogGroupCEA70788"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new LogGroup2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:137:28)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiRepository/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiRepositoryB8378B43"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Repository2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:150:27)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Custom::AWSCDKOpenIdConnectProviderCustomResourceProvider/Role": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CustomAWSCDKOpenIdConnectProviderCustomResourceProviderRole517FED65"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new OpenIdConnectProvider2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:166:28)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Custom::AWSCDKOpenIdConnectProviderCustomResourceProvider/Handler": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CustomAWSCDKOpenIdConnectProviderCustomResourceProviderHandlerF2C543E0"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new OpenIdConnectProvider2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:166:28)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/GitHubDeployRole/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "GitHubDeployRoleED73FD64"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Role2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:174:30)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiTaskDefinition/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiTaskDefinition51EA709E"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new FargateTaskDefinition2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:199:28)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiService/Service": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiServiceC9037CF0"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new FargateService2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:254:21)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/InternalLoadBalancer/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "InternalLoadBalancerB7976388"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new ApplicationLoadBalancer2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:270:26)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiVpcLink/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiVpcLinkBD942E2B"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new VpcLink2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:304:21)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiF5A9A8A7"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new HttpApi2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:311:21)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Api5xxAlarm/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "Api5xxAlarm31F257DC"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Alarm2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:400:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/UnhealthyTargetsAlarm/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "UnhealthyTargetsAlarm3F77BCD9"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Alarm2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:406:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiCpuAlarm/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiCpuAlarm8FA6A548"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Alarm2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:412:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiMemoryAlarm/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiMemoryAlarm149B8177"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Alarm2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:418:5)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/OperationsDashboard/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "OperationsDashboard06307C07"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Dashboard2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:426:23)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiDomainName/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiDomainNameEB571102"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new DomainName2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:467:26)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiDomainMapping/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiDomainMapping2FE5607C"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new ApiMapping2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:471:7)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/CDKMetadata/Default": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CDKMetadata"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib, node internals...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet1/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet1SubnetB3E134E2"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet1/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet1RouteTable7ADD8FA1"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet1/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet1RouteTableAssociation146F080E"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet1/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet1DefaultRoute89E0CD49"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:208 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet1/EIP": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet1EIP9ADE2BFB"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet1/NATGateway": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet1NATGateway7CB4D29C"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet2/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet2Subnet1FDD2412"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet2/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet2RouteTableFA3AB0AD"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet2/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet2RouteTableAssociationA381B88B"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/public-egressSubnet2/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcpublicegressSubnet2DefaultRoute8ED23AFA"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:208 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet1/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet1Subnet746EC82B"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet1/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet1RouteTableA5A4DD30"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet1/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet1RouteTableAssociationA2184C02"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet1/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet1DefaultRoute8E06B98F"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet2/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet2SubnetEF160A25"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet2/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet2RouteTableDDD62B1E"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet2/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet2RouteTableAssociation049EC997"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/private-appSubnet2/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcprivateappSubnet2DefaultRouteAE1388C4"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:65:17)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/isolated-dataSubnet1/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcisolateddataSubnet1Subnet2FBB63EE"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:272 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/isolated-dataSubnet1/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcisolateddataSubnet1RouteTable339829F9"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:272 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/isolated-dataSubnet1/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcisolateddataSubnet1RouteTableAssociationFDD2DCA1"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:272 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/isolated-dataSubnet2/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcisolateddataSubnet2SubnetDAF8AC36"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:272 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/isolated-dataSubnet2/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcisolateddataSubnet2RouteTableA1DEF893"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:272 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/Vpc/isolated-dataSubnet2/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcisolateddataSubnet2RouteTableAssociationC4169069"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-ec2\\lib\\vpc.js:1:272 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiAccessLogGroup/Policy/ResourcePolicy": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiAccessLogGroupPolicyResourcePolicyC697DB88"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.addToResourcePolicy in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:142:20)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/GitHubOidcProvider/Resource/Default": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "GitHubOidcProvider7EBF861F"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new OpenIdConnectProvider2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:166:28)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/GitHubDeployRole/DefaultPolicy/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "GitHubDeployRoleDefaultPolicy26C27B56"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.grantPullPush in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:189:19)"
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiTaskDefinition/TaskRole/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiTaskDefinitionTaskRole7EE87BD7"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new FargateTaskDefinition2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:199:28)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiTaskDefinition/ExecutionRole/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiTaskDefinitionExecutionRoleA3303016"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:223:47)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/InternalLoadBalancer/HttpListener/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "InternalLoadBalancerHttpListener650D88F1"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:282:35)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/DefaultStage/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiDefaultStage3EEB07D6"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new HttpApi2 in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:311:21)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/GET--/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiGETF1CE5704"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-apigatewayv2\\lib\\http\\api.js:1:96 in aws-cdk-lib...",
+        "Array.map (:)",
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:350:15)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/GET--api--v1--health/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiGETapiv1health237FB79B"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-apigatewayv2\\lib\\http\\api.js:1:96 in aws-cdk-lib...",
+        "Array.map (:)",
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:350:15)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/GET--api--v1--health--ready/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiGETapiv1healthready163C039D"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-apigatewayv2\\lib\\http\\api.js:1:96 in aws-cdk-lib...",
+        "Array.map (:)",
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:350:15)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/GET--ops/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiGETops61D74BD0"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-apigatewayv2\\lib\\http\\api.js:1:96 in aws-cdk-lib...",
+        "Array.map (:)",
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:350:15)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/GET--api--v1--ops--summary/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiGETapiv1opssummary9EC26C21"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-apigatewayv2\\lib\\http\\api.js:1:96 in aws-cdk-lib...",
+        "Array.map (:)",
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:350:15)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/GET--api--v1--ops--logs/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiGETapiv1opslogsEEB2EF88"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-apigatewayv2\\lib\\http\\api.js:1:96 in aws-cdk-lib...",
+        "Array.map (:)",
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:350:15)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiTaskDefinition/TaskRole/DefaultPolicy/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiTaskDefinitionTaskRoleDefaultPolicyA678CF9F"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:209:29)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/ApiTaskDefinition/ExecutionRole/DefaultPolicy/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ApiTaskDefinitionExecutionRoleDefaultPolicy5B03B3DE"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...SecretBase.grantRead in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:223:22)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)"
+      ]
+    }
+  ],
+  "/MedexaDevStack/InternalLoadBalancer/HttpListener/ApiTargetsGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:286:34)",
+        "<anonymous> (D:\\Medexa\\medexa-ai-backend\\infra\\bin\\app.ts:11:1)",
+        "...node internals, ts-node..."
+      ]
+    }
+  ],
+  "/MedexaDevStack/HttpApi/GET--/InternalAlbIntegration/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "HttpApiGETInternalAlbIntegration216EF4B6"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...D:\\Medexa\\medexa-ai-backend\\infra\\node_modules\\aws-cdk-lib\\aws-apigatewayv2\\lib\\http\\api.js:1:96 in aws-cdk-lib...",
+        "Array.map (:)",
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new MedexaDevStack (D:\\Medexa\\medexa-ai-backend\\infra\\lib\\medexa-dev-stack.ts:350:15)"
+      ]
+    }
+  ]
+}

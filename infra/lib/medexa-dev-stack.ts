@@ -11,6 +11,7 @@ import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as ecrassets from 'aws-cdk-lib/aws-ecr-assets';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
@@ -146,10 +147,54 @@ export class MedexaDevStack extends Stack {
       }),
     );
 
-    const imageAsset = new ecrassets.DockerImageAsset(this, 'ApiImage', {
-      directory: path.join(__dirname, '..', '..'),
-      platform: ecrassets.Platform.LINUX_AMD64,
+    const apiRepository = new ecr.Repository(this, 'ApiRepository', {
+      repositoryName: 'medexa-dev-api',
+      imageScanOnPush: true,
+      lifecycleRules: [{ maxImageCount: 30 }],
+      removalPolicy: RemovalPolicy.RETAIN,
     });
+    const imageTag = this.node.tryGetContext('imageTag') as string | undefined;
+    const apiImage = imageTag
+      ? ecs.ContainerImage.fromEcrRepository(apiRepository, imageTag)
+      : ecs.ContainerImage.fromDockerImageAsset(
+          new ecrassets.DockerImageAsset(this, 'ApiImage', {
+            directory: path.join(__dirname, '..', '..'),
+            platform: ecrassets.Platform.LINUX_AMD64,
+          }),
+        );
+
+    const githubProvider = new iam.OpenIdConnectProvider(
+      this,
+      'GitHubOidcProvider',
+      {
+        url: 'https://token.actions.githubusercontent.com',
+        clientIds: ['sts.amazonaws.com'],
+      },
+    );
+    const githubDeployRole = new iam.Role(this, 'GitHubDeployRole', {
+      roleName: 'medexa-live-be-github-deploy',
+      description:
+        'GitHub Actions OIDC deploy role restricted to samsidd/medexa-ai-backend live-be',
+      assumedBy: new iam.WebIdentityPrincipal(
+        githubProvider.openIdConnectProviderArn,
+        {
+          StringEquals: {
+            'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+            'token.actions.githubusercontent.com:sub':
+              'repo:samsidd/medexa-ai-backend:ref:refs/heads/live-be',
+          },
+        },
+      ),
+    });
+    apiRepository.grantPullPush(githubDeployRole);
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['sts:AssumeRole', 'sts:TagSession'],
+        resources: [
+          `arn:aws:iam::${this.account}:role/cdk-hnb659fds-*`,
+        ],
+      }),
+    );
 
     const taskDefinition = new ecs.FargateTaskDefinition(
       this,
@@ -184,7 +229,7 @@ export class MedexaDevStack extends Stack {
     );
 
     const container = taskDefinition.addContainer('ApiContainer', {
-      image: ecs.ContainerImage.fromDockerImageAsset(imageAsset),
+      image: apiImage,
       logging: ecs.LogDrivers.awsLogs({
         logGroup,
         streamPrefix: 'api',
@@ -311,7 +356,7 @@ export class MedexaDevStack extends Stack {
 
     container.addEnvironment('OPS_API_ID', httpApi.apiId);
     container.addEnvironment('OPS_ECS_CLUSTER', cluster.clusterName);
-    container.addEnvironment('OPS_ECS_SERVICE', service.serviceName);
+    container.addEnvironment('OPS_ECS_TASK_FAMILY', 'medexa-dev-api');
     container.addEnvironment(
       'OPS_ALB_FULL_NAME',
       loadBalancer.loadBalancerFullName,
@@ -456,6 +501,12 @@ export class MedexaDevStack extends Stack {
     });
     new CfnOutput(this, 'CloudWatchDashboardUrl', {
       value: `https://${this.region}.console.aws.amazon.com/cloudwatch/home?region=${this.region}#dashboards:name=${dashboardName}`,
+    });
+    new CfnOutput(this, 'ApiRepositoryUri', {
+      value: apiRepository.repositoryUri,
+    });
+    new CfnOutput(this, 'GitHubDeployRoleArn', {
+      value: githubDeployRole.roleArn,
     });
   }
 }

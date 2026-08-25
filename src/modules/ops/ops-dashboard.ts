@@ -28,8 +28,8 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
   </section>
   <section class="layout">
     <div class="panel"><div class="panel-head"><h2>Runtime signals</h2></div><div class="metrics">
-      <div class="metric"><span class="label">ECS CPU</span><strong id="cpu">—</strong></div>
-      <div class="metric"><span class="label">ECS memory</span><strong id="memory">—</strong></div>
+      <div class="metric"><span class="label">ECS CPU used</span><strong id="cpu">—</strong></div>
+      <div class="metric"><span class="label">ECS memory used</span><strong id="memory">—</strong></div>
       <div class="metric"><span class="label">Unhealthy targets</span><strong id="unhealthy">—</strong></div>
       <div class="metric"><span class="label">Aurora capacity</span><strong id="capacity">—</strong></div>
       <div class="metric"><span class="label">Client errors · 4xx</span><strong id="clientErrors">—</strong></div>
@@ -48,7 +48,7 @@ async function load(){
     ]);
     const m=summary.metrics;
     set('requests',fmt(m.apiRequests,0));set('errors',fmt(m.api5xx,0));set('latency',fmt(m.apiLatencyMs)+' ms');set('connections',fmt(m.auroraConnections));
-    set('cpu',fmt(m.ecsCpuPercent)+'%');set('memory',fmt(m.ecsMemoryPercent)+'%');set('unhealthy',fmt(m.unhealthyTargets,0));set('capacity',fmt(m.auroraCapacity)+' ACU');set('clientErrors',fmt(m.api4xx,0));
+    set('cpu',fmt(m.ecsCpuUnits)+' units');set('memory',fmt(m.ecsMemoryMb)+' MB');set('unhealthy',fmt(m.unhealthyTargets,0));set('capacity',fmt(m.auroraCapacity)+' ACU');set('clientErrors',fmt(m.api4xx,0));
     document.getElementById('updated').textContent='Live · updated '+new Date(summary.generatedAt).toLocaleTimeString();
     renderLogs(logs.events);
   }catch(error){document.getElementById('updated').innerHTML='<span class="error">'+escapeHtml(error.message)+'</span>'}

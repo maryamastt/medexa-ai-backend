@@ -97,7 +97,7 @@ export class OpsService {
 function metricDefinitions(): MetricDefinition[] {
   const apiId = process.env.OPS_API_ID;
   const cluster = process.env.OPS_ECS_CLUSTER;
-  const service = process.env.OPS_ECS_SERVICE;
+  const taskFamily = process.env.OPS_ECS_TASK_FAMILY;
   const loadBalancer = process.env.OPS_ALB_FULL_NAME;
   const targetGroup = process.env.OPS_TARGET_GROUP_FULL_NAME;
   return [
@@ -130,18 +130,18 @@ function metricDefinitions(): MetricDefinition[] {
       dimensions: { ApiId: apiId },
     },
     {
-      id: 'ecsCpuPercent',
-      namespace: 'AWS/ECS',
-      metricName: 'CPUUtilization',
+      id: 'ecsCpuUnits',
+      namespace: 'ECS/ContainerInsights',
+      metricName: 'CpuUtilized',
       stat: 'Average',
-      dimensions: { ClusterName: cluster, ServiceName: service },
+      dimensions: { ClusterName: cluster, TaskDefinitionFamily: taskFamily },
     },
     {
-      id: 'ecsMemoryPercent',
-      namespace: 'AWS/ECS',
-      metricName: 'MemoryUtilization',
+      id: 'ecsMemoryMb',
+      namespace: 'ECS/ContainerInsights',
+      metricName: 'MemoryUtilized',
       stat: 'Average',
-      dimensions: { ClusterName: cluster, ServiceName: service },
+      dimensions: { ClusterName: cluster, TaskDefinitionFamily: taskFamily },
     },
     {
       id: 'unhealthyTargets',

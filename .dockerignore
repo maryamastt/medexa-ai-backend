@@ -5,7 +5,7 @@ coverage
 .github
 .env
 .env.*
-infra/node_modules
-infra/cdk.out
+infra
 docs
+.superpowers
 *.log
