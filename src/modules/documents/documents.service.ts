@@ -100,6 +100,51 @@ export class DocumentsService {
   }
 
   /**
+   * Local/dev PUT target when S3 credentials/bucket are missing.
+   * Accepts bytes (size checked against slot), then runs mock scanner → CLEAN.
+   * No tenant header required (presigned-style, like S3).
+   */
+  async acceptLocalUpload(
+    encounterId: string,
+    documentId: string,
+    body: Buffer,
+    contentType?: string,
+  ) {
+    if (!this.s3.useLocalUpload()) {
+      throw validationFailed(
+        'Local document upload is disabled. Configure S3 or set S3_LOCAL_UPLOAD=true.',
+      );
+    }
+    const doc = await this.prisma.supportingDocument.findFirst({
+      where: { id: documentId, encounterId, deletedAt: null },
+    });
+    if (!doc) throw notFoundError(`Document ${documentId} not found.`);
+    if (doc.sizeBytes != null && body.length !== doc.sizeBytes) {
+      throw validationFailed(
+        `Uploaded size ${body.length} does not match declared sizeBytes ${doc.sizeBytes}.`,
+      );
+    }
+    if (
+      contentType &&
+      doc.mimeType &&
+      contentType.split(';')[0].trim().toLowerCase() !==
+        doc.mimeType.toLowerCase()
+    ) {
+      throw validationFailed(
+        `Content-Type ${contentType} does not match declared mimeType ${doc.mimeType}.`,
+      );
+    }
+    await this.prisma.supportingDocument.update({
+      where: { id: documentId },
+      data: {
+        uploadedAt: new Date(),
+        updatedBy: 'local-upload',
+      },
+    });
+    return this.processUploadedDocument(documentId, doc.tenantId);
+  }
+
+  /**
    * Post-upload scan transition: PENDING_SCAN → CLEAN | QUARANTINED.
    * Called by mock worker / tests; production wires S3 event → SQS → this method.
    */

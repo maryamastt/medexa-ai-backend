@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Req,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -44,6 +45,32 @@ export class DocumentsController {
       body,
       this.tenantId(req),
       actor ?? 'system',
+    );
+  }
+
+  @Put(':documentId/content')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Local/dev document byte upload (WP-25). Used when S3 is unavailable; runs mock scan → CLEAN.',
+  })
+  async uploadContent(
+    @Param('encounterId', ParseUUIDPipe) encounterId: string,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Req() req: Request,
+    @Headers('content-type') contentType?: string,
+  ) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    const body = Buffer.concat(chunks);
+    // Presigned-style PUT: no tenant header (mirrors S3). Resolve tenant from the document row.
+    return this.service.acceptLocalUpload(
+      encounterId,
+      documentId,
+      body,
+      contentType,
     );
   }
 

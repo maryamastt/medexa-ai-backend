@@ -181,6 +181,83 @@ export const provenanceHasAgent: Invariant = (resource) => {
   return [];
 };
 
+/** WP-34 — CoverageEligibilityRequest must reference focal Coverage. */
+export const eligibilityRequestHasFocalInsurance: Invariant = (resource) => {
+  const insurance = (resource.insurance as Array<Record<string, unknown>>) ?? [];
+  const focal = insurance.filter((i) => {
+    if (!i.focal) return false;
+    const cov = i.coverage as { reference?: string; identifier?: unknown } | undefined;
+    return Boolean(cov?.reference || cov?.identifier);
+  });
+  if (focal.length !== 1) {
+    return [
+      {
+        path: 'insurance',
+        message:
+          'CoverageEligibilityRequest.insurance must contain exactly one focal Coverage reference.',
+        code: 'cer-1',
+      },
+    ];
+  }
+  return [];
+};
+
+/** WP-34 — CoverageEligibilityResponse must carry at least one insurance entry. */
+export const eligibilityResponseHasInsurance: Invariant = (resource) => {
+  if (!(resource.insurance as unknown[])?.length) {
+    return [
+      {
+        path: 'insurance',
+        message: 'CoverageEligibilityResponse must carry at least one insurance entry.',
+        code: 'cers-1',
+      },
+    ];
+  }
+  return [];
+};
+
+/** WP-36 — ClaimResponse.outcome must be a FHIR financial-resource outcome. */
+export const claimResponseOutcomeAllowed: Invariant = (resource) => {
+  const allowed = new Set(['queued', 'complete', 'error', 'partial']);
+  if (!allowed.has(String(resource.outcome))) {
+    return [
+      {
+        path: 'outcome',
+        message: "ClaimResponse.outcome must be 'queued'|'complete'|'error'|'partial'.",
+        code: 'cr-1',
+      },
+    ];
+  }
+  return [];
+};
+
+/** WP-38 — ExplanationOfBenefit must include line-item reconciliation. */
+export const explanationOfBenefitHasItem: Invariant = (resource) => {
+  if (!(resource.item as unknown[])?.length) {
+    return [
+      {
+        path: 'item',
+        message: 'ExplanationOfBenefit must contain at least one line item.',
+        code: 'eob-1',
+      },
+    ];
+  }
+  return [];
+};
+
+export const explanationOfBenefitHasInsurance: Invariant = (resource) => {
+  if (!(resource.insurance as unknown[])?.length) {
+    return [
+      {
+        path: 'insurance',
+        message: 'ExplanationOfBenefit must carry at least one insurance entry.',
+        code: 'eob-2',
+      },
+    ];
+  }
+  return [];
+};
+
 export const INVARIANTS: Record<string, Invariant[]> = {
   Patient: [patientHasIdentifyingIdentifier, patientIdentifiersUniqueBySystem],
   Coverage: [coverageHasMemberIdentifier, coverageHasPayor],
@@ -190,4 +267,8 @@ export const INVARIANTS: Record<string, Invariant[]> = {
   AuditEvent: [auditEventHasAgent],
   Provenance: [provenanceHasTarget, provenanceHasAgent],
   Encounter: [],
+  CoverageEligibilityRequest: [eligibilityRequestHasFocalInsurance],
+  CoverageEligibilityResponse: [eligibilityResponseHasInsurance],
+  ClaimResponse: [claimResponseOutcomeAllowed],
+  ExplanationOfBenefit: [explanationOfBenefitHasItem, explanationOfBenefitHasInsurance],
 };
