@@ -29,6 +29,19 @@ export function validationFailed(message: string, details?: Array<Record<string,
   return apiError('VALIDATION_FAILED', message, HttpStatus.UNPROCESSABLE_ENTITY, details);
 }
 
+export function terminologyUnmapped(
+  type: string,
+  code: string,
+  field: string,
+): HttpException {
+  return apiError(
+    'TERMINOLOGY_UNMAPPED',
+    `${type} identifier '${code}' is not mapped to an active canonical reference.`,
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    [{ field, path: field, issue: 'UNMAPPED', terminologyType: type, originalCode: code }],
+  );
+}
+
 export function invalidState(message: string): HttpException {
   return apiError('INVALID_STATE_TRANSITION', message, HttpStatus.UNPROCESSABLE_ENTITY);
 }

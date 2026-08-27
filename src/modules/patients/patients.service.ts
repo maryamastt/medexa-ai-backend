@@ -13,6 +13,10 @@ import { PatientIngestDto } from './dto/patient-ingest.dto';
 import { PatientLookupDto, PatientReidentifyDto } from './dto/patient-lookup.dto';
 import { PatientApiResponse, PatientEntity } from './entities/patient.entity';
 import {
+  AllClaimsRow,
+  NO_CLAIM_STATUS,
+} from './entities/all-claims-row.entity';
+import {
   decryptField,
   encryptField,
   generateCoherentEmiratesId,
@@ -21,6 +25,8 @@ import {
   normalizeEmiratesId,
   validateEmiratesId,
 } from './utils/emirates-id.util';
+import { FhirR4ValidationService } from '../../fhir/services/fhir-r4-validation.service';
+import * as idsys from '../../fhir/constants/identifier-systems';
 
 const PATIENT_PERSISTED_SELECT = {
   id: true,
@@ -54,7 +60,10 @@ const PATIENT_PERSISTED_SELECT = {
 export class PatientsService {
   private readonly patients = new Map<string, PatientEntity>();
 
-  constructor(@Optional() private readonly prisma?: PrismaService) {}
+  constructor(
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly fhirValidation?: FhirR4ValidationService,
+  ) {}
 
   private persistEnabled(tenantId: string): boolean {
     return Boolean(this.prisma?.canPersist(tenantId));
@@ -151,17 +160,51 @@ export class PatientsService {
     const fullName =
       dto.name?.text ?? dto.fullName ?? dto.full_name ?? (dto as any).name;
 
-    if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
-      throw new BadRequestException('fullName or name.text is required');
-    }
-
     // Deterministic coherent generator for scribe-originated encounters without raw Emirates ID
     let normalizedEmiratesId = '';
-    if (!rawEmiratesId && dto.source === 'SCRIBE') {
+    if (!rawEmiratesId && dto.source === 'SCRIBE' && typeof fullName === 'string') {
       normalizedEmiratesId = generateCoherentEmiratesId(dto.mrn || fullName);
     } else if (rawEmiratesId) {
       normalizedEmiratesId = normalizeEmiratesId(rawEmiratesId);
-    } else {
+    }
+
+    if (this.fhirValidation) {
+      const identifiers: Array<Record<string, unknown>> = [];
+      if (normalizedEmiratesId || rawEmiratesId) {
+        identifiers.push({
+          system: idsys.EMIRATES_ID,
+          value: normalizedEmiratesId || rawEmiratesId,
+          use: 'official',
+        });
+      }
+      if (dto.mrn?.trim()) {
+        identifiers.push({ system: idsys.MRN, value: dto.mrn.trim(), use: 'usual' });
+      }
+      await this.fhirValidation.validateInboundOrThrow(
+        [{
+          resourceType: 'Patient',
+          resource: {
+            resourceType: 'Patient',
+            identifier: identifiers,
+            name: typeof fullName === 'string' ? [{ text: fullName }] : [],
+            birthDate: dto.birthDate ?? dto.date_of_birth,
+            gender: typeof dto.gender === 'string' ? dto.gender.toLowerCase() : dto.gender,
+          },
+        }],
+        {
+          tenantId,
+          actor,
+          source: dto.source ?? 'PATIENT_API',
+          rawPayload: dto,
+          quarantineResourceType: 'Patient',
+        },
+      );
+    }
+
+    if (!fullName || typeof fullName !== 'string' || !fullName.trim()) {
+      throw new BadRequestException('fullName or name.text is required');
+    }
+    if (!normalizedEmiratesId) {
       throw new BadRequestException('emiratesId or valid identifier is required');
     }
 
@@ -424,6 +467,135 @@ export class PatientsService {
       .filter((p) => p.tenantId === tenantId && !p.deletedAt)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .map((p) => this.toApiResponse(p, tenantId));
+  }
+
+  /**
+   * Claim-level register projection with one placeholder only when a patient
+   * has no real ClaimSubmission. Nothing is written by this read path.
+   */
+  async listAllClaims(tenantId = 'tenant-default'): Promise<AllClaimsRow[]> {
+    if (this.persistEnabled(tenantId) && this.prisma) {
+      const patients = await this.prisma.db.patient.findMany({
+        where: { tenantId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          mrn: true,
+          fullNameEnc: true,
+          createdAt: true,
+          cases: {
+            where: { tenantId, deletedAt: null },
+            select: {
+              id: true,
+              caseRef: true,
+              status: true,
+              serviceSummary: true,
+              workflowStep: true,
+              riskLevel: true,
+              readinessScore: true,
+              claimSubmissions: {
+                where: { tenantId, deletedAt: null },
+                orderBy: { createdAt: 'desc' },
+                select: {
+                  id: true,
+                  claimId: true,
+                  status: true,
+                  grossAed: true,
+                  patientShareAed: true,
+                  netAed: true,
+                  createdAt: true,
+                  payer: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      return patients
+        .flatMap((patient): AllClaimsRow[] => {
+          const patientName = decryptField(Buffer.from(patient.fullNameEnc));
+          const claims = patient.cases.flatMap((caseRow) =>
+            caseRow.claimSubmissions.map((claim): AllClaimsRow => ({
+              patientId: patient.id,
+              patientMrn: patient.mrn || null,
+              patientName,
+              patientCreatedAt: patient.createdAt.toISOString(),
+              claimId: claim.claimId,
+              claimNumber: claim.claimId,
+              claimRowId: claim.id,
+              claimStatus: String(claim.status),
+              caseId: caseRow.id,
+              caseRef: caseRow.caseRef,
+              caseStatus: String(caseRow.status),
+              serviceSummary: caseRow.serviceSummary,
+              workflowStep: caseRow.workflowStep,
+              riskLevel: caseRow.riskLevel,
+              readinessScore: caseRow.readinessScore,
+              payerName: claim.payer.name,
+              grossAed: Number(claim.grossAed),
+              patientShareAed: Number(claim.patientShareAed),
+              netAed: Number(claim.netAed),
+              createdAt: claim.createdAt.toISOString(),
+            })),
+          );
+
+          if (claims.length > 0) return claims;
+          const createdAt = patient.createdAt.toISOString();
+          return [{
+            patientId: patient.id,
+            patientMrn: patient.mrn || null,
+            patientName,
+            patientCreatedAt: createdAt,
+            claimId: null,
+            claimNumber: null,
+            claimRowId: null,
+            claimStatus: NO_CLAIM_STATUS,
+            caseId: null,
+            caseRef: null,
+            caseStatus: null,
+            serviceSummary: null,
+            workflowStep: null,
+            riskLevel: null,
+            readinessScore: null,
+            payerName: null,
+            grossAed: 0,
+            patientShareAed: 0,
+            netAed: 0,
+            createdAt,
+          }];
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+
+    return Array.from(this.patients.values())
+      .filter((patient) => patient.tenantId === tenantId && !patient.deletedAt)
+      .map((patient): AllClaimsRow => {
+        const createdAt = patient.createdAt.toISOString();
+        return {
+          patientId: patient.id,
+          patientMrn: patient.mrn || null,
+          patientName: decryptField(patient.fullNameEnc),
+          patientCreatedAt: createdAt,
+          claimId: null,
+          claimNumber: null,
+          claimRowId: null,
+          claimStatus: NO_CLAIM_STATUS,
+          caseId: null,
+          caseRef: null,
+          caseStatus: null,
+          serviceSummary: null,
+          workflowStep: null,
+          riskLevel: null,
+          readinessScore: null,
+          payerName: null,
+          grossAed: 0,
+          patientShareAed: 0,
+          netAed: 0,
+          createdAt,
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   /**

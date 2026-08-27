@@ -62,5 +62,9 @@ export function isPublicApiPath(url: string): boolean {
     return true;
   }
   if (path.includes('/api/docs')) return true;
+  // Local/dev document byte upload mimics S3 presigned PUT (no auth headers).
+  if (/\/encounters\/[^/]+\/documents\/[^/]+\/content$/i.test(path)) {
+    return true;
+  }
   return false;
 }
