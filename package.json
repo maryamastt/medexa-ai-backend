@@ -22,6 +22,8 @@
     "migration:run": "typeorm-ts-node-commonjs migration:run -d src/infrastructure/database/data-source.ts",
     "migration:show": "typeorm-ts-node-commonjs migration:show -d src/infrastructure/database/data-source.ts",
     "seed:eligibility-qa": "ts-node src/modules/eligibility/qa/seed-eligibility-qa.ts",
+    "seed:eligibility-qa-canonical": "ts-node --transpile-only src/modules/eligibility/qa/seed-eligibility-qa-canonical.ts",
+    "seed:rcm-eligibility-mock": "ts-node --transpile-only src/modules/eligibility/qa/seed-rcm-eligibility-mock.ts",
     "seed:wp26-wp27-local": "ts-node --transpile-only scripts/seed-wp26-wp27-local-qa.ts",
     "verify:wp26-wp27-local": "ts-node --transpile-only scripts/verify-wp26-wp27-db-regression.ts",
     "seed": "ts-node prisma/seed.ts"

@@ -174,7 +174,8 @@ databaseTest('WP-168 PostgreSQL department-scoped Eligibility', () => {
     // Orthopaedics PENDING must not satisfy Physiotherapy
     await eligibility.run(owned.tenantId, owned.visitOrthoId, actor, 'timeout');
     const orthoPending = await visitRepo.findOneOrFail({ where: { id: owned.visitOrthoId } });
-    expect(orthoPending.eligibilityState).toBe(EligibilityOutcome.PENDING);
+    // Canonical Prisma sync writes PascalCase; TypeORM may still expose either form.
+    expect(['PENDING', 'Pending']).toContain(orthoPending.eligibilityState);
     expect(canProceed(orthoPending.eligibilityState)).toBe(false);
     const physioStill = await eligibility.current(owned.tenantId, owned.visitPhysioId);
     expect(physioStill.id).toBe(owned.checkPhysioId);
@@ -195,7 +196,7 @@ databaseTest('WP-168 PostgreSQL department-scoped Eligibility', () => {
     await eligibility.run(owned.tenantId, owned.visitOrthoId, actor, 'timeout');
     await eligibility.bypass(owned.tenantId, owned.visitOrthoId, 'Trauma activation required now.', actor);
     const orthoBypassed = await visitRepo.findOneOrFail({ where: { id: owned.visitOrthoId } });
-    expect(orthoBypassed.eligibilityState).toBe(EligibilityOutcome.BYPASSED);
+    expect(['BYPASSED', 'Bypassed']).toContain(orthoBypassed.eligibilityState);
     expect(canProceed(orthoBypassed.eligibilityState)).toBe(true);
     const physioBlocked = await eligibility.run(owned.tenantId, owned.visitPhysioId, actor, 'inactive_member');
     expect(physioBlocked.outcome).toBe(EligibilityOutcome.NOT_ELIGIBLE);

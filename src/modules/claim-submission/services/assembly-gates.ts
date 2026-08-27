@@ -24,6 +24,7 @@ export type CaseAssemblyContext = Pick<
   | 'encounterId'
   | 'status'
   | 'submissionStatus'
+  | 'eligibilityReference'
   | 'createdAt'
   | 'updatedAt'
   | 'deletedAt'
@@ -70,6 +71,7 @@ export type CaseAssemblyContext = Pick<
     | 'id'
     | 'tenantId'
     | 'eligibilityState'
+    | 'eligibilityReference'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -130,17 +132,46 @@ export type CaseAssemblyContext = Pick<
   >;
 };
 
-const ELIGIBLE_STATES: EligibilityOutcome[] = [
+const ELIGIBLE_STATES = new Set<string>([
   EligibilityOutcome.Eligible,
   EligibilityOutcome.Bypassed,
-];
+  // TypeORM / API SCREAMING_SNAKE variants (same Visit column before sync)
+  'ELIGIBLE',
+  'BYPASSED',
+]);
+
+const ELIGIBILITY_CHECK_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isCanonicalEligibilityReference(value: string | null | undefined): boolean {
+  return Boolean(value && ELIGIBILITY_CHECK_ID_PATTERN.test(value.trim()));
+}
 
 export function assertCaseEligibilityVerified(caseRow: CaseAssemblyContext): void {
   if (!caseRow.visit) {
     throw new EligibilityGateError(EligibilityOutcome.Pending);
   }
-  if (!ELIGIBLE_STATES.includes(caseRow.visit.eligibilityState)) {
-    throw new EligibilityGateError(caseRow.visit.eligibilityState);
+  const state = String(caseRow.visit.eligibilityState ?? '');
+  if (!ELIGIBLE_STATES.has(state)) {
+    throw new EligibilityGateError(
+      (caseRow.visit.eligibilityState as EligibilityOutcome) ??
+        EligibilityOutcome.Pending,
+    );
+  }
+
+  const visitRef = caseRow.visit.eligibilityReference?.trim() ?? '';
+  const caseRef = caseRow.eligibilityReference?.trim() ?? '';
+
+  // Visit that passed Eligibility must carry a canonical EligibilityCheck id.
+  if (!isCanonicalEligibilityReference(visitRef)) {
+    throw new EligibilityGateError(EligibilityOutcome.Pending);
+  }
+  // Case used for claim assembly must carry the same non-blank reference.
+  if (!isCanonicalEligibilityReference(caseRef)) {
+    throw new EligibilityGateError(EligibilityOutcome.Pending);
+  }
+  if (caseRef !== visitRef) {
+    throw new EligibilityGateError(EligibilityOutcome.Pending);
   }
 }
 
