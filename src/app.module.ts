@@ -67,6 +67,8 @@ import { OpsModule } from './modules/ops/ops.module';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
+    // EligibilityQaIngressMiddleware must run before TenantContextMiddleware so
+    // AWS QA can force x-user-sub + x-tenant-id prior to tenancy resolution.
     consumer
       .apply(EligibilityQaIngressMiddleware, TenantContextMiddleware)
       .forRoutes('*');
