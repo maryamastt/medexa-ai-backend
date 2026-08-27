@@ -17,6 +17,7 @@ import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
 import { SqsClient } from '../../infrastructure/queue/sqs.client';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
+import { GraduationService } from './services/graduation.service';
 import { InvestigationStatus, ReconStatus, SubmissionStatus } from './enums';
 
 const denialsStub = {
@@ -88,9 +89,36 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
             bumpGraduationAccuracy: async () => undefined,
             createDivergenceRecord: async () => undefined,
             findReconciliation: async () => null,
+            getGraduationCellMode: async () => null,
+            listGraduationCells: async () => [],
+            getOrCreateGraduationCell: async () => ({
+              id: 'cell-1',
+              tenantId: 't',
+              agentId: 'reconciliation',
+              payer: 'p',
+              mode: 'SHADOW',
+              accuracy: 0,
+              cases: 0,
+            }),
+            upsertGraduationCell: async (_t: string, input: Record<string, unknown>) => ({
+              id: 'cell-1',
+              tenantId: 't',
+              agentId: 'reconciliation',
+              payer: String(input.payer ?? 'p'),
+              mode: String(input.mode ?? 'SHADOW'),
+              accuracy: Number(input.accuracy ?? 0),
+              cases: Number(input.cases ?? 0),
+            }),
+            writeShadowComparison: async () => ({ id: 'shadow-1' }),
+            listDivergences: async () => [],
+            getDivergence: async () => null,
+            resolveDivergence: async () => null,
+            listLearningEvents: async () => [],
+            createLearningEvent: async () => undefined,
           },
         },
         { provide: PrismaService, useValue: prismaStub },
+        GraduationService,
       ],
     }).compile();
     agent = moduleRef.get(ReconciliationAgent);
@@ -268,11 +296,103 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
     );
     const rejected = await service.reviewAgentDecision(
       'CLM-GL2',
-      { decision: 'reject', overrideReason: 'Wrong reason code' },
+      {
+        decision: 'reject',
+        reasonCategory: 'human-reviewer-correction',
+        overrideReason: 'Wrong reason code',
+      },
       'tenant-gl',
       'reviewer-1',
     );
     expect(rejected.human_review_status).toBe('rejected');
+  });
+
+  it('ASSIST ingest does not open variance; Accept applies side effects', async () => {
+    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
+    process.env.RECON_DEFAULT_AGENT_MODE = 'ASSIST';
+    try {
+      await service.ingestRemittance(
+        {
+          paymentReference: 'BT-ASSIST',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-ASSIST',
+          lines: [
+            {
+              activityId: 'A1',
+              code: '99213',
+              netAed: 150,
+              paymentAmountAed: 0,
+              denialCode: 'AUTH-001',
+            },
+          ],
+        },
+        'tenant-assist',
+      );
+      const before = await service.getCaseReconciliation('CLM-ASSIST', 'tenant-assist');
+      expect(before.decision).toBeTruthy();
+      expect(before.variance_case).toBeFalsy();
+      expect(before.human_review_status).toBe('pending');
+
+      const accepted = await service.reviewAgentDecision(
+        'CLM-ASSIST',
+        { decision: 'accept' },
+        'tenant-assist',
+        'reviewer-assist',
+      );
+      expect(accepted.human_review_status).toBe('accepted');
+      const after = await service.getCaseReconciliation('CLM-ASSIST', 'tenant-assist');
+      expect(after.variance_case).toBeTruthy();
+    } finally {
+      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
+      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
+    }
+  });
+
+  it('ASSIST Reject without category fails; with category does not apply', async () => {
+    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
+    process.env.RECON_DEFAULT_AGENT_MODE = 'ASSIST';
+    try {
+      await service.ingestRemittance(
+        {
+          paymentReference: 'BT-ASSIST2',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-ASSIST2',
+          lines: [
+            {
+              activityId: 'A1',
+              code: '99213',
+              netAed: 100,
+              paymentAmountAed: 0,
+              denialCode: 'PRCE-002',
+            },
+          ],
+        },
+        'tenant-assist2',
+      );
+      await expect(
+        service.reviewAgentDecision(
+          'CLM-ASSIST2',
+          { decision: 'reject', overrideReason: 'notes only' },
+          'tenant-assist2',
+        ),
+      ).rejects.toThrow(/reasonCategory/);
+
+      const rejected = await service.reviewAgentDecision(
+        'CLM-ASSIST2',
+        {
+          decision: 'override',
+          reasonCategory: 'agent-gap',
+          overrideReason: 'Agent missed contractual write-off',
+        },
+        'tenant-assist2',
+      );
+      expect(rejected.human_review_status).toBe('rejected');
+      const after = await service.getCaseReconciliation('CLM-ASSIST2', 'tenant-assist2');
+      expect(after.variance_case).toBeFalsy();
+    } finally {
+      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
+      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
+    }
   });
 
   it('run() is not a stub', async () => {

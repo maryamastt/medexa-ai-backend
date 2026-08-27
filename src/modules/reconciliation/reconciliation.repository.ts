@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import {
   decryptField,
   encryptField,
@@ -108,6 +108,49 @@ export interface SpineResult {
   serviceLines: ServiceLineReference[];
 }
 
+export interface GraduationCellRow {
+  id: string;
+  tenantId: string;
+  agentId: string;
+  payer: string;
+  mode: string;
+  accuracy: number;
+  cases: number;
+}
+
+export interface DivergenceListRow {
+  id: string;
+  tenantId: string;
+  caseId: string;
+  claimId?: string;
+  agent: string;
+  payer: string;
+  status: string;
+  agentDecision: string;
+  humanDecision: string;
+  reasonCategory?: string | null;
+  notes?: string | null;
+  detectedAt: string;
+  shadowComparisonId?: string;
+  resolution?: {
+    category: string;
+    notes: string;
+    resolvedAt: string;
+    resolvedBy: string;
+  } | null;
+}
+
+export interface LearningEventRow {
+  id: string;
+  tenantId: string;
+  date: string;
+  kind: string;
+  title: string;
+  detail: string;
+  impact?: string | null;
+  href?: string | null;
+}
+
 /**
  * Prisma persistence for remittance / reconciliation graphs.
  * Ensures the Case FK spine, then upserts remittance lines + recon rows.
@@ -115,6 +158,21 @@ export interface SpineResult {
 @Injectable()
 export class ReconciliationRepository {
   private readonly logger = new Logger(ReconciliationRepository.name);
+
+  /** In-memory Group L fallbacks when !canPersist (Jest / local Maps). */
+  private readonly memCells = new Map<string, GraduationCellRow>();
+  private readonly memShadows: Array<{
+    id: string;
+    tenantId: string;
+    caseId: string;
+    agentDecision: string;
+    humanDecision: string;
+    isDivergence: boolean;
+    resolved: boolean;
+    detectedAt: string;
+  }> = [];
+  private readonly memDivergences = new Map<string, DivergenceListRow>();
+  private readonly memLearning: LearningEventRow[] = [];
 
   constructor(@Optional() private readonly prisma?: PrismaService) {}
 
@@ -665,7 +723,8 @@ export class ReconciliationRepository {
               rollup: agentOutput.rollup,
               // Full actions for Assist Accept replay (HLD Assist)
               actions: agentOutput.actions,
-            },
+              humanReviewStatus: 'pending',
+            } as Prisma.InputJsonValue,
           },
           update: {
             decision: agentOutput.decision,
@@ -678,7 +737,8 @@ export class ReconciliationRepository {
               confidence: agentOutput.confidence,
               rollup: agentOutput.rollup,
               actions: agentOutput.actions,
-            },
+              humanReviewStatus: 'pending',
+            } as Prisma.InputJsonValue,
           },
         });
       }
@@ -1119,6 +1179,10 @@ export class ReconciliationRepository {
     const inputs = (r.agentDecision?.inputsRef ?? {}) as {
       recommendedAction?: string;
       citedRuleIds?: string[];
+      actions?: ReconciliationEntity['pendingActions'];
+      humanReviewStatus?: ReconciliationEntity['humanReviewStatus'];
+      humanDecision?: string | null;
+      overrideReason?: string | null;
     };
     return {
       id: r.id,
@@ -1149,6 +1213,10 @@ export class ReconciliationRepository {
         (r.agentDecision?.ruleCited
           ? r.agentDecision.ruleCited.split(',').filter(Boolean)
           : []),
+      pendingActions: inputs.actions ?? null,
+      humanReviewStatus: inputs.humanReviewStatus ?? 'pending',
+      humanDecision: inputs.humanDecision ?? null,
+      overrideReason: inputs.overrideReason ?? null,
     };
   }
 
@@ -1313,29 +1381,59 @@ export class ReconciliationRepository {
       humanDecision: string;
       overrideReason: string;
       accepted: boolean;
+      reasonCategory?: string;
+      humanReviewStatus?: string;
+      pendingActions?: unknown;
+      agentDecisionId?: string | null;
     },
   ): Promise<void> {
     if (!this.canPersist(tenantId)) return;
     await this.withTenantDb(tenantId, async (db) => {
       try {
-        await db.agentDecision.create({
-          data: {
-            tenantId,
-            caseId: input.caseId ?? undefined,
-            agent: 'reconciliation',
-            decision: input.decision,
-            explanation:
-              input.explanation +
-              (input.overrideReason
-                ? ` | human: ${input.humanDecision} ${input.overrideReason}`
-                : ''),
-            inputsRef: {
-              claimId: input.claimId,
-              humanDecision: input.humanDecision,
-              accepted: input.accepted,
+        const patchInputs = {
+          claimId: input.claimId,
+          humanDecision: input.humanDecision,
+          accepted: input.accepted,
+          overrideReason: input.overrideReason,
+          reasonCategory: input.reasonCategory ?? null,
+          humanReviewStatus: input.humanReviewStatus ?? null,
+          actions: input.pendingActions ?? undefined,
+        };
+        if (input.agentDecisionId && isUuid(input.agentDecisionId)) {
+          const existing = await db.agentDecision.findUnique({
+            where: { id: input.agentDecisionId },
+          });
+          const prev =
+            existing?.inputsRef && typeof existing.inputsRef === 'object'
+              ? (existing.inputsRef as Record<string, unknown>)
+              : {};
+          await db.agentDecision.update({
+            where: { id: input.agentDecisionId },
+            data: {
+              explanation:
+                input.explanation +
+                (input.overrideReason
+                  ? ` | human: ${input.humanDecision} ${input.overrideReason}`
+                  : ''),
+              inputsRef: { ...prev, ...patchInputs },
             },
-          },
-        });
+          });
+        } else {
+          await db.agentDecision.create({
+            data: {
+              tenantId,
+              caseId: input.caseId ?? undefined,
+              agent: 'reconciliation',
+              decision: input.decision,
+              explanation:
+                input.explanation +
+                (input.overrideReason
+                  ? ` | human: ${input.humanDecision} ${input.overrideReason}`
+                  : ''),
+              inputsRef: patchInputs,
+            },
+          });
+        }
       } catch {
         /* schema / FK may block in partial envs */
       }
@@ -1348,7 +1446,7 @@ export class ReconciliationRepository {
             title: input.accepted
               ? 'Reconciliation agent decision accepted'
               : 'Reconciliation agent decision rejected',
-            detail: `claim=${input.claimId}; decision=${input.decision}; human=${input.humanDecision}`,
+            detail: `claim=${input.claimId}; decision=${input.decision}; human=${input.humanDecision}; cat=${input.reasonCategory ?? ''}`,
             impact: input.accepted ? 'accuracy+' : 'divergence_open',
           },
         });
@@ -1364,32 +1462,13 @@ export class ReconciliationRepository {
     accuracy: number,
     cases: number,
   ): Promise<void> {
-    if (!this.canPersist(tenantId)) return;
-    await this.withTenantDb(tenantId, async (db) => {
-      try {
-        const existing = await db.graduationCell.findFirst({
-          where: { tenantId, agentId: 'reconciliation', payer: payerId },
-        });
-        if (existing) {
-          await db.graduationCell.update({
-            where: { id: existing.id },
-            data: { accuracy, cases },
-          });
-        } else {
-          await db.graduationCell.create({
-            data: {
-              tenantId,
-              agentId: 'reconciliation',
-              payer: payerId,
-              mode: 'AUTONOMOUS',
-              accuracy,
-              cases,
-            },
-          });
-        }
-      } catch {
-        /* optional */
-      }
+    await this.upsertGraduationCell(tenantId, {
+      agentId: 'reconciliation',
+      payer: payerId,
+      mode: 'SHADOW',
+      accuracy,
+      cases,
+      preserveMode: true,
     });
   }
 
@@ -1401,28 +1480,54 @@ export class ReconciliationRepository {
       agentDecision: string;
       humanDecision: string;
       notes: string;
+      reasonCategory?: string;
       createdBy: string;
     },
   ): Promise<void> {
-    if (!this.canPersist(tenantId)) return;
+    const shadow = await this.writeShadowComparison(tenantId, {
+      caseId: input.caseId,
+      agentDecision: input.agentDecision,
+      humanDecision: input.humanDecision,
+      isDivergence: true,
+      resolved: false,
+    });
+    const id = randomUuidLike();
+    const row: DivergenceListRow = {
+      id,
+      tenantId,
+      caseId: input.caseId,
+      agent: 'reconciliation',
+      payer: input.payer,
+      status: 'OPEN',
+      agentDecision: input.agentDecision,
+      humanDecision: input.humanDecision,
+      reasonCategory: input.reasonCategory ?? null,
+      notes: input.notes,
+      detectedAt: new Date().toISOString(),
+      shadowComparisonId: shadow?.id,
+      resolution: null,
+    };
+    this.memDivergences.set(id, row);
+
+    if (!this.canPersist(tenantId) || !shadow?.id || !isUuid(shadow.id)) {
+      if (input.reasonCategory) {
+        await this.createLearningEvent(tenantId, {
+          kind: 'divergence',
+          title: `Recon divergence: ${input.reasonCategory}`,
+          detail: input.notes,
+          impact: 'divergence_open',
+        });
+      }
+      return;
+    }
+
     await this.withTenantDb(tenantId, async (db) => {
       try {
-        const comparison = await db.shadowComparison.create({
+        const created = await db.divergence.create({
           data: {
             tenantId,
             caseId: input.caseId,
-            humanDecision: input.humanDecision,
-            agentDecision: input.agentDecision,
-            isDivergence: true,
-            resolved: false,
-            detectedAt: new Date(),
-          },
-        });
-        await db.divergence.create({
-          data: {
-            tenantId,
-            caseId: input.caseId,
-            shadowComparisonId: comparison.id,
+            shadowComparisonId: shadow.id,
             agent: 'reconciliation',
             payer: input.payer,
             status: 'OPEN',
@@ -1431,9 +1536,435 @@ export class ReconciliationRepository {
             updatedBy: input.createdBy,
           },
         });
+        row.id = created.id;
+        this.memDivergences.set(created.id, row);
+        this.memDivergences.delete(id);
+        if (input.reasonCategory) {
+          await this.createLearningEvent(tenantId, {
+            kind: 'divergence',
+            title: `Recon divergence: ${input.reasonCategory}`,
+            detail: input.notes,
+            impact: 'divergence_open',
+          });
+        }
+      } catch {
+        /* optional when case FK missing */
+      }
+    });
+  }
+
+  // --- Group L: graduation / shadow / divergence / learning ---
+
+  async getGraduationCellMode(
+    tenantId: string,
+    agentId: string,
+    payer: string,
+  ): Promise<string | null> {
+    const cell = await this.findGraduationCell(tenantId, agentId, payer);
+    return cell?.mode ?? null;
+  }
+
+  async listGraduationCells(
+    tenantId: string,
+    agentId?: string,
+  ): Promise<GraduationCellRow[]> {
+    if (!this.canPersist(tenantId)) {
+      return Array.from(this.memCells.values()).filter(
+        (c) => c.tenantId === tenantId && (!agentId || c.agentId === agentId),
+      );
+    }
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const rows = await db.graduationCell.findMany({
+          where: { tenantId, ...(agentId ? { agentId } : {}) },
+        });
+        return rows.map((r) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          agentId: r.agentId,
+          payer: r.payer,
+          mode: r.mode,
+          accuracy: num(r.accuracy),
+          cases: r.cases,
+        }));
+      } catch {
+        return Array.from(this.memCells.values()).filter(
+          (c) => c.tenantId === tenantId && (!agentId || c.agentId === agentId),
+        );
+      }
+    });
+  }
+
+  async findGraduationCell(
+    tenantId: string,
+    agentId: string,
+    payer: string,
+  ): Promise<GraduationCellRow | null> {
+    const key = `${tenantId}:${agentId}:${payer}`;
+    if (!this.canPersist(tenantId)) return this.memCells.get(key) ?? null;
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const existing = await db.graduationCell.findFirst({
+          where: { tenantId, agentId, payer },
+        });
+        if (!existing) return this.memCells.get(key) ?? null;
+        const row: GraduationCellRow = {
+          id: existing.id,
+          tenantId: existing.tenantId,
+          agentId: existing.agentId,
+          payer: existing.payer,
+          mode: existing.mode,
+          accuracy: num(existing.accuracy),
+          cases: existing.cases,
+        };
+        this.memCells.set(key, row);
+        return row;
+      } catch {
+        return this.memCells.get(key) ?? null;
+      }
+    });
+  }
+
+  async getOrCreateGraduationCell(
+    tenantId: string,
+    agentId: string,
+    payer: string,
+  ): Promise<GraduationCellRow> {
+    const existing = await this.findGraduationCell(tenantId, agentId, payer);
+    if (existing) return existing;
+    return this.upsertGraduationCell(tenantId, {
+      agentId,
+      payer,
+      mode: 'SHADOW',
+      accuracy: 0,
+      cases: 0,
+    });
+  }
+
+  async upsertGraduationCell(
+    tenantId: string,
+    input: {
+      agentId: string;
+      payer: string;
+      mode: string;
+      accuracy: number;
+      cases: number;
+      /** When true, keep existing mode if cell already present. */
+      preserveMode?: boolean;
+    },
+  ): Promise<GraduationCellRow> {
+    const key = `${tenantId}:${input.agentId}:${input.payer}`;
+    const prev = this.memCells.get(key);
+    const mode =
+      input.preserveMode && prev ? prev.mode : input.mode;
+    const row: GraduationCellRow = {
+      id: prev?.id ?? randomUuidLike(),
+      tenantId,
+      agentId: input.agentId,
+      payer: input.payer,
+      mode,
+      accuracy: input.accuracy,
+      cases: input.cases,
+    };
+    this.memCells.set(key, row);
+
+    if (!this.canPersist(tenantId)) return row;
+
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const existing = await db.graduationCell.findFirst({
+          where: {
+            tenantId,
+            agentId: input.agentId,
+            payer: input.payer,
+          },
+        });
+        if (existing) {
+          const updated = await db.graduationCell.update({
+            where: { id: existing.id },
+            data: {
+              accuracy: input.accuracy,
+              cases: input.cases,
+              ...(input.preserveMode ? {} : { mode: input.mode }),
+            },
+          });
+          row.id = updated.id;
+          row.mode = updated.mode;
+        } else {
+          const created = await db.graduationCell.create({
+            data: {
+              tenantId,
+              agentId: input.agentId,
+              payer: input.payer,
+              mode: input.mode,
+              accuracy: input.accuracy,
+              cases: input.cases,
+            },
+          });
+          row.id = created.id;
+        }
+        this.memCells.set(key, row);
       } catch {
         /* optional */
       }
     });
+    return row;
+  }
+
+  async writeShadowComparison(
+    tenantId: string,
+    input: {
+      caseId: string;
+      agentDecision: string;
+      humanDecision: string;
+      isDivergence: boolean;
+      resolved: boolean;
+    },
+  ): Promise<{ id: string } | null> {
+    if (!isUuid(input.caseId)) return null;
+    const memId = randomUuidLike();
+    this.memShadows.push({
+      id: memId,
+      tenantId,
+      caseId: input.caseId,
+      agentDecision: input.agentDecision,
+      humanDecision: input.humanDecision,
+      isDivergence: input.isDivergence,
+      resolved: input.resolved,
+      detectedAt: new Date().toISOString(),
+    });
+
+    if (!this.canPersist(tenantId)) return { id: memId };
+
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const created = await db.shadowComparison.create({
+          data: {
+            tenantId,
+            caseId: input.caseId,
+            humanDecision: input.humanDecision,
+            agentDecision: input.agentDecision,
+            isDivergence: input.isDivergence,
+            resolved: input.resolved,
+            detectedAt: new Date(),
+          },
+        });
+        return { id: created.id };
+      } catch {
+        return { id: memId };
+      }
+    });
+  }
+
+  async listDivergences(
+    tenantId: string,
+    filter?: { agent?: string; status?: string },
+  ): Promise<DivergenceListRow[]> {
+    const mem = Array.from(this.memDivergences.values()).filter((d) => {
+      if (d.tenantId !== tenantId) return false;
+      if (filter?.agent && d.agent !== filter.agent) return false;
+      if (filter?.status && d.status !== filter.status) return false;
+      return true;
+    });
+
+    if (!this.canPersist(tenantId)) return mem;
+
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const rows = await db.divergence.findMany({
+          where: {
+            tenantId,
+            ...(filter?.agent ? { agent: filter.agent } : {}),
+            ...(filter?.status ? { status: filter.status } : {}),
+          },
+          include: {
+            shadowComparison: true,
+            resolution: true,
+            case: true,
+          },
+          orderBy: { detectedAt: 'desc' },
+        });
+        return rows.map((r) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          caseId: r.caseId,
+          claimId: r.case?.caseRef,
+          agent: r.agent,
+          payer: r.payer,
+          status: r.status,
+          agentDecision: r.shadowComparison?.agentDecision ?? '',
+          humanDecision: r.shadowComparison?.humanDecision ?? '',
+          reasonCategory: r.resolution?.category ?? null,
+          notes: r.resolution?.notes ?? null,
+          detectedAt: r.detectedAt.toISOString(),
+          shadowComparisonId: r.shadowComparisonId,
+          resolution: r.resolution
+            ? {
+                category: r.resolution.category,
+                notes: r.resolution.notes,
+                resolvedAt: r.resolution.resolvedAt.toISOString(),
+                resolvedBy: r.resolution.resolvedById,
+              }
+            : null,
+        }));
+      } catch {
+        return mem;
+      }
+    });
+  }
+
+  async getDivergence(
+    tenantId: string,
+    id: string,
+  ): Promise<DivergenceListRow | null> {
+    const mem = this.memDivergences.get(id);
+    if (mem && mem.tenantId === tenantId) return mem;
+    if (!this.canPersist(tenantId)) return null;
+    const list = await this.listDivergences(tenantId);
+    return list.find((d) => d.id === id) ?? null;
+  }
+
+  async resolveDivergence(
+    tenantId: string,
+    id: string,
+    input: { category: string; notes: string; resolvedBy: string },
+  ): Promise<DivergenceListRow | null> {
+    const existing = await this.getDivergence(tenantId, id);
+    if (!existing) return null;
+
+    const resolved: DivergenceListRow = {
+      ...existing,
+      status: 'RESOLVED',
+      reasonCategory: input.category,
+      notes: input.notes,
+      resolution: {
+        category: input.category,
+        notes: input.notes,
+        resolvedAt: new Date().toISOString(),
+        resolvedBy: input.resolvedBy,
+      },
+    };
+    this.memDivergences.set(id, resolved);
+
+    if (!this.canPersist(tenantId)) return resolved;
+
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        await db.divergence.update({
+          where: { id },
+          data: { status: 'RESOLVED', updatedBy: input.resolvedBy },
+        });
+        if (existing.shadowComparisonId) {
+          await db.shadowComparison.update({
+            where: { id: existing.shadowComparisonId },
+            data: { resolved: true },
+          });
+        }
+        // DivergenceResolution.resolvedById requires AppUser UUID — skip when not UUID
+        if (isUuid(input.resolvedBy)) {
+          await db.divergenceResolution.create({
+            data: {
+              tenantId,
+              divergenceId: id,
+              category: input.category,
+              notes: input.notes,
+              rulesEngineChange:
+                input.category === 'agent-gap' || input.category === 'new-payer-rule',
+              resolvedById: input.resolvedBy,
+            },
+          });
+        }
+      } catch {
+        /* FK / category seed may be missing — mem row still returned */
+      }
+    });
+    return resolved;
+  }
+
+  async listLearningEvents(
+    tenantId: string,
+    limit = 50,
+  ): Promise<LearningEventRow[]> {
+    const mem = this.memLearning
+      .filter((e) => e.tenantId === tenantId)
+      .slice(-limit)
+      .reverse();
+
+    if (!this.canPersist(tenantId)) return mem;
+
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const rows = await db.learningEvent.findMany({
+          where: { tenantId },
+          orderBy: { date: 'desc' },
+          take: limit,
+        });
+        return rows.map((r) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          date: r.date.toISOString(),
+          kind: r.kind,
+          title: r.title,
+          detail: r.detail,
+          impact: r.impact,
+          href: r.href,
+        }));
+      } catch {
+        return mem;
+      }
+    });
+  }
+
+  async createLearningEvent(
+    tenantId: string,
+    input: {
+      kind: string;
+      title: string;
+      detail: string;
+      impact?: string;
+      href?: string;
+    },
+  ): Promise<LearningEventRow> {
+    const row: LearningEventRow = {
+      id: randomUuidLike(),
+      tenantId,
+      date: new Date().toISOString(),
+      kind: input.kind,
+      title: input.title,
+      detail: input.detail,
+      impact: input.impact ?? null,
+      href: input.href ?? null,
+    };
+    this.memLearning.push(row);
+
+    if (!this.canPersist(tenantId)) return row;
+
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const created = await db.learningEvent.create({
+          data: {
+            tenantId,
+            date: new Date(),
+            kind: input.kind,
+            title: input.title,
+            detail: input.detail,
+            impact: input.impact,
+            href: input.href,
+          },
+        });
+        row.id = created.id;
+      } catch {
+        /* optional */
+      }
+    });
+    return row;
+  }
+}
+
+function randomUuidLike(): string {
+  try {
+    return randomUUID();
+  } catch {
+    return uuidFromSeed(`recon-mem-${Date.now()}-${Math.random()}`);
   }
 }

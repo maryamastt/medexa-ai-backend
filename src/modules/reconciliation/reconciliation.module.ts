@@ -7,6 +7,7 @@ import { ReconciliationRepository } from './reconciliation.repository';
 import { ReconciliationService } from './reconciliation.service';
 import { AppealScoringService } from './services/appeal-scoring.service';
 import { ExceptionGateService } from './services/exception-gate.service';
+import { GraduationService } from './services/graduation.service';
 import { LineClassificationService } from './services/line-classification.service';
 import { LineMatchingService } from './services/line-matching.service';
 import { PaymentPostingService } from './services/payment-posting.service';
@@ -24,6 +25,7 @@ import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
     ReconciliationService,
     ReconciliationRepository,
     ReconciliationAgent,
+    GraduationService,
     RemittanceIngestService,
     LineMatchingService,
     LineClassificationService,
@@ -34,6 +36,6 @@ import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
     AppealScoringService,
     RemittanceQueueConsumer,
   ],
-  exports: [ReconciliationService, ReconciliationAgent],
+  exports: [ReconciliationService, ReconciliationAgent, GraduationService],
 })
 export class ReconciliationModule {}

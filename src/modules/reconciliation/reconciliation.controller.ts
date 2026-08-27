@@ -22,6 +22,7 @@ import { ReconciliationService } from './reconciliation.service';
 /**
  * Reconciliation HTTP surface — worklist + remittance ingest + claim-scoped
  * routes expected by the FE (`/claim/:id/reconciliation/...`).
+ * Spec aliases: remittances, cases/:id/reconciliation, variances, trust, divergences, learning.
  */
 @ApiTags('reconciliation')
 @ApiBearerAuth()
@@ -43,7 +44,13 @@ export class ReconciliationController {
     return this.service.status();
   }
 
-  @Get(['reconciliation', 'reconciliation/remittances', 'api/reconciliation'])
+  @Get([
+    'reconciliation',
+    'reconciliation/remittances',
+    'remittances',
+    'api/reconciliation',
+    'api/reconciliation/remittances',
+  ])
   worklist(
     @Query() query: RemittanceWorklistQueryDto,
     @Headers('x-tenant-id') tenantHeader?: string,
@@ -51,12 +58,95 @@ export class ReconciliationController {
     return this.service.getRemittanceWorklist(this.tenant(tenantHeader), query);
   }
 
-  @Post(['reconciliation/remittances', 'api/reconciliation/remittances'])
+  @Post([
+    'reconciliation/remittances',
+    'remittances',
+    'api/reconciliation/remittances',
+  ])
   ingest(
     @Body() dto: RemittanceIngestDto,
     @Headers('x-tenant-id') tenantHeader?: string,
   ) {
     return this.service.ingestRemittance(dto, this.tenant(tenantHeader));
+  }
+
+  @Get([
+    'reconciliation/variances',
+    'variances',
+    'api/reconciliation/variances',
+  ])
+  listVariances(@Headers('x-tenant-id') tenantHeader?: string) {
+    return this.service.listVariances(this.tenant(tenantHeader));
+  }
+
+  @Get([
+    'reconciliation/trust/cells',
+    'reconciliation/trust',
+    'api/reconciliation/trust/cells',
+    'api/reconciliation/trust',
+  ])
+  trustCells(@Headers('x-tenant-id') tenantHeader?: string) {
+    return this.service.listTrustCells(this.tenant(tenantHeader));
+  }
+
+  @Get([
+    'reconciliation/divergences',
+    'api/reconciliation/divergences',
+  ])
+  listDivergences(
+    @Query('status') status?: string,
+    @Headers('x-tenant-id') tenantHeader?: string,
+  ) {
+    return this.service.listDivergences(this.tenant(tenantHeader), status);
+  }
+
+  @Get([
+    'reconciliation/divergences/:id',
+    'api/reconciliation/divergences/:id',
+  ])
+  getDivergence(
+    @Param('id') id: string,
+    @Headers('x-tenant-id') tenantHeader?: string,
+  ) {
+    return this.service.getDivergence(this.tenant(tenantHeader), id);
+  }
+
+  @Post([
+    'reconciliation/divergences/:id/resolve',
+    'api/reconciliation/divergences/:id/resolve',
+  ])
+  resolveDivergence(
+    @Param('id') id: string,
+    @Body() body: { category?: string; notes?: string; reasonCategory?: string },
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-user-sub') userSub?: string,
+  ) {
+    return this.service.resolveDivergence(
+      this.tenant(tenantHeader),
+      id,
+      {
+        category: String(body.category ?? body.reasonCategory ?? ''),
+        notes: String(body.notes ?? ''),
+      },
+      userSub ?? 'user-reviewer',
+    );
+  }
+
+  @Get([
+    'reconciliation/learning',
+    'reconciliation/learning-feed',
+    'api/reconciliation/learning',
+    'api/reconciliation/learning-feed',
+  ])
+  learningFeed(
+    @Query('limit') limit?: string,
+    @Headers('x-tenant-id') tenantHeader?: string,
+  ) {
+    const n = limit ? Number(limit) : 50;
+    return this.service.listLearningEvents(
+      this.tenant(tenantHeader),
+      Number.isFinite(n) ? n : 50,
+    );
   }
 
   @Get([

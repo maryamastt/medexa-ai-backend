@@ -90,11 +90,31 @@ export interface ReconciliationEntity {
   explanation?: string | null;
   riskFlags?: string[];
   citedRuleIds?: string[];
-  humanReviewStatus?: 'pending' | 'accepted' | 'rejected' | null;
+  humanReviewStatus?: 'pending' | 'accepted' | 'rejected' | 'escalated' | null;
   humanDecision?: string | null;
   overrideReason?: string | null;
   reviewedById?: string | null;
   reviewedAt?: Date | null;
+  /** Stored agent actions for Assist Accept replay (also in AgentDecision.inputsRef.actions). */
+  pendingActions?: {
+    shouldPost: boolean;
+    varianceCase: {
+      amountAed: number;
+      reasonCode: string;
+      denialCodeId: string | null;
+      reason: string;
+    } | null;
+    denialHandoff: {
+      claimId: string;
+      caseId: string;
+      payerId: string;
+      amountAed: number;
+      denialCode: string;
+      denialReason: string;
+      reasonCode: string;
+      remittanceId: string;
+    } | null;
+  } | null;
   remittance?: RemittanceEntity | null;
   variances?: VarianceEntity[];
   exceptions?: ReconExceptionEntity[];

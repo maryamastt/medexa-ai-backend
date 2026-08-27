@@ -96,7 +96,7 @@ const fakeOutput = {
   recommendedAction: 'Post payment',
   explanation: 'matched',
   confidence: 0.94,
-  citedRuleIds: ['WP-79'],
+  citedRuleIds: ['RECON-VR-79'],
   rollup: {
     billedAed: 100,
     paidAed: 100,

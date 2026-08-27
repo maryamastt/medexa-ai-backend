@@ -232,14 +232,22 @@ export class ReconciliationAgent extends BaseAgent {
       recommendedAction,
       explanation,
       confidence: investigationStatus === InvestigationStatus.OPEN ? 0.72 : 0.94,
-      citedRuleIds: ['WP-79', 'WP-80', 'WP-81', 'WP-82', 'WP-83', 'WP-84', 'WP-85', 'WP-86'].filter(
-        (wp) => {
+      citedRuleIds: [
+        'RECON-VR-79',
+        'RECON-VR-80',
+        'RECON-VR-81',
+        'RECON-VR-82',
+        'RECON-VR-83',
+        'RECON-VR-84',
+        'RECON-VR-85',
+        'RECON-VR-86',
+      ].filter((id) => {
+          const wp = id.replace('RECON-VR-', 'WP-');
           if (wp === 'WP-86') return investigationStatus === InvestigationStatus.OPEN;
           if (wp === 'WP-84' || wp === 'WP-85') return Boolean(varianceCase);
           if (wp === 'WP-83') return shouldPost;
           return true;
-        },
-      ),
+        }),
       rollup: {
         billedAed: rollup.billedAed,
         paidAed: rollup.paidAed,
@@ -323,7 +331,7 @@ export class ReconciliationAgent extends BaseAgent {
       recommendedAction: 'Hold — await Acknowledged claim submission',
       explanation,
       confidence: 1,
-      citedRuleIds: ['WP-79'],
+      citedRuleIds: ['RECON-VR-79'],
       rollup: {
         billedAed: 0,
         paidAed: 0,

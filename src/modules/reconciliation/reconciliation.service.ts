@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import {
   FlagVarianceDto,
   FlagVarianceResponseDto,
@@ -24,6 +25,7 @@ import {
   ResolveVarianceResponseDto,
 } from './dto/resolve-variance.dto';
 import { ReviewAgentDecisionDto } from './dto/review-agent-decision.dto';
+import { isDivergenceCategory } from './divergence-categories';
 import {
   CaseReference,
   ClaimSubmissionReference,
@@ -50,6 +52,10 @@ import { PaymentPostingService } from './services/payment-posting.service';
 import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
 import { VarianceService } from './services/variance.service';
+import { GraduationService } from './services/graduation.service';
+import { toAgentRecommendation } from './services/agent-recommendation.serializer';
+import { maybeBedrockExplain } from './services/recon-bedrock-explain';
+import { publishPaymentReconciliationFhir } from './services/recon-fhir-payment-publish';
 import { ReconciliationRepository } from './reconciliation.repository';
 import { isUuid } from '../../common/tenancy/tenant-context';
 import { SqsClient } from '../../infrastructure/queue/sqs.client';
@@ -85,7 +91,26 @@ export class ReconciliationService {
     private readonly denialsService: DenialsService,
     private readonly repo: ReconciliationRepository,
     private readonly sqs: SqsClient,
+    private readonly graduation: GraduationService,
   ) {}
+
+  /**
+   * Prisma-only fail-closed in production (or RECON_REQUIRE_PRISMA=true).
+   * Jest/test keeps Map-only writes when !canPersist.
+   */
+  private assertPersistAllowed(tenantId: string): boolean {
+    const ok = this.repo.canPersist(tenantId);
+    if (
+      !ok &&
+      (process.env.NODE_ENV === 'production' ||
+        process.env.RECON_REQUIRE_PRISMA === 'true')
+    ) {
+      throw new ServiceUnavailableException(
+        'Reconciliation persistence unavailable (Prisma required).',
+      );
+    }
+    return ok;
+  }
 
   status() {
     return {
@@ -115,7 +140,7 @@ export class ReconciliationService {
       dto.transactionReference ?? dto.transaction_reference;
     const lines = dto.lines ?? [];
     const submittedActivities = dto.submittedActivities ?? dto.submitted_activities ?? [];
-    const persist = this.repo.canPersist(tenantId);
+    const persist = this.assertPersistAllowed(tenantId);
     const allowSynthetic =
       dto.allowSyntheticClaim === true ||
       dto.allow_synthetic_claim === true ||
@@ -253,7 +278,7 @@ export class ReconciliationService {
     this.remittances.set(remittanceForAgent.id, remittanceForAgent);
 
     // 4. Agent: build input from saved ERA + ACK claim → evaluate → parse output
-    const mode = this.resolveAgentMode();
+    const mode = await this.resolveAgentMode(tenantId, submission.payerId);
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForClaim(tenantId, claimRef);
     const existingOpenVarianceFlag = Boolean(existingOpenVariance);
@@ -325,6 +350,18 @@ export class ReconciliationService {
       variance,
       caseRef: caseRef!,
       reconciliation: agentResult.reconciliation,
+    });
+
+    await this.graduation.writeShadowAfterDecide({
+      tenantId,
+      caseId: caseRef!.id,
+      agentDecision: String(agentResult.agentOutput.decision ?? ''),
+      mode,
+    });
+    await maybeBedrockExplain({
+      decision: String(agentResult.agentOutput.decision ?? ''),
+      explanation: String(agentResult.agentOutput.explanation ?? ''),
+      claimId: claimRef,
     });
 
     return {
@@ -475,11 +512,11 @@ export class ReconciliationService {
     return denialRecord;
   }
 
-  private resolveAgentMode(): AgentMode {
-    const raw = (process.env.RECON_DEFAULT_AGENT_MODE ?? 'SHADOW').toUpperCase();
-    if (raw === AgentMode.AUTONOMOUS) return AgentMode.AUTONOMOUS;
-    if (raw === AgentMode.ASSIST) return AgentMode.ASSIST;
-    return AgentMode.SHADOW;
+  private async resolveAgentMode(
+    tenantId: string,
+    payerId: string,
+  ): Promise<AgentMode> {
+    return this.graduation.resolveAgentMode(tenantId, payerId);
   }
 
   private async applyDenialHandoff(
@@ -667,6 +704,16 @@ export class ReconciliationService {
       status: l.status,
     }));
 
+    const agentRecommendation = toAgentRecommendation({
+      decision: recon.decision,
+      confidence: recon.confidence,
+      explanation: recon.explanation,
+      recommendedAction: recon.recommendedAction,
+      citedRuleIds: recon.citedRuleIds,
+      riskFlags: recon.riskFlags,
+      mode: undefined,
+    });
+
     return {
       ...recon,
       id: recon.id,
@@ -692,6 +739,8 @@ export class ReconciliationService {
       citedRuleIds: recon.citedRuleIds ?? [],
       human_review_status: recon.humanReviewStatus ?? null,
       agent_decision_id: recon.agentDecisionId ?? null,
+      agentRecommendation,
+      agent_recommendation: agentRecommendation,
       variance_case: varianceCase
         ? {
             id: varianceCase.id,
@@ -747,7 +796,7 @@ export class ReconciliationService {
       submissionStatus: submission.submissionStatus,
     };
 
-    const mode = this.resolveAgentMode();
+    const mode = await this.resolveAgentMode(tenantId, recon.payerId);
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForRecon(recon.id);
 
@@ -888,7 +937,7 @@ export class ReconciliationService {
     this.cases.set(caseRef.id, result.updatedCase);
     this.audits.push(result.auditPayload);
 
-    if (this.repo.canPersist(tenantId)) {
+    if (this.assertPersistAllowed(tenantId)) {
       await this.repo.updateReconciliation(tenantId, result.updatedReconciliation);
       if (isUuid(caseRef.id)) {
         await this.repo.updateCasePayment(
@@ -900,6 +949,14 @@ export class ReconciliationService {
       }
     }
 
+    const fhir = publishPaymentReconciliationFhir({
+      tenantId,
+      claimId: recon.claimId,
+      reconciliationId: recon.id,
+      postedAt: result.postedAt,
+      paidAed: result.updatedReconciliation.paidAed,
+    });
+
     return {
       claim_status: 'Paid',
       payment_status: 'Paid',
@@ -909,6 +966,7 @@ export class ReconciliationService {
       postedAt: result.postedAt.toISOString(),
       reconciliationId: recon.id,
       claimId: recon.claimId,
+      fhirPaymentReconciliation: fhir as unknown as Record<string, unknown>,
     };
   }
 
@@ -1280,8 +1338,10 @@ export class ReconciliationService {
   }
 
   /**
-   * Human Review & Override of Agent Rollup Decision (Group L feedback).
-   * Accept → accuracy bump; Reject → divergence. Does not undo auto status/variance.
+   * Human review of agent recommendation (HLD Assist / Group L).
+   * Accept → apply stored actions + accuracy bump.
+   * Reject/Override → no apply + divergence (eight categories required).
+   * Escalate → status only; no money/denial mutation.
    */
   async reviewAgentDecision(
     caseId: string,
@@ -1296,33 +1356,98 @@ export class ReconciliationService {
       raw === 'accepted' ||
       raw === 'agree' ||
       raw === 'approve';
+    const escalated = raw === 'escalate' || raw === 'escalated';
     const rejected =
       raw === 'reject' ||
       raw === 'rejected' ||
       raw === 'override' ||
       raw === 'disagree';
-    if (!accepted && !rejected) {
+    if (!accepted && !rejected && !escalated) {
       throw new BadRequestException(
-        `Invalid review decision "${dto.decision}". Use accept or reject.`,
+        `Invalid review decision "${dto.decision}". Use accept, reject, override, or escalate.`,
       );
     }
-    const decision = accepted ? 'accept' : 'reject';
 
+    const { isDivergenceCategory } = await import('./divergence-categories');
+    if (rejected) {
+      const cat = String(dto.reasonCategory ?? '').trim();
+      if (!isDivergenceCategory(cat)) {
+        throw new BadRequestException(
+          'reject/override requires reasonCategory (one of eight WP-111 categories). Free-text alone is not enough.',
+        );
+      }
+      if (!String(dto.overrideReason ?? '').trim()) {
+        throw new BadRequestException(
+          'reject/override requires overrideReason notes with the category.',
+        );
+      }
+    }
+
+    const decision = accepted ? 'accept' : escalated ? 'escalate' : 'reject';
     recon.humanDecision = decision;
     recon.overrideReason = dto.overrideReason ?? '';
-    recon.humanReviewStatus = accepted ? 'accepted' : 'rejected';
+    recon.humanReviewStatus = accepted
+      ? 'accepted'
+      : escalated
+        ? 'escalated'
+        : 'rejected';
     recon.reviewedById = reviewerId;
     recon.reviewedAt = new Date();
     recon.updatedAt = recon.reviewedAt;
+
+    let denialRouted = false;
+    if (accepted) {
+      const actions = recon.pendingActions ?? {
+        shouldPost: false,
+        varianceCase: null,
+        denialHandoff: null,
+      };
+      let caseRef = this.cases.get(recon.caseId);
+      if (!caseRef && this.repo.canPersist(tenantId)) {
+        const found = await this.repo.findReconciliation(tenantId, caseId);
+        caseRef = found?.caseRef ?? undefined;
+        if (caseRef) this.cases.set(caseRef.id, caseRef);
+      }
+      if (!caseRef) {
+        throw new BadRequestException(
+          'Cannot Accept: claim case spine missing for side-effect apply.',
+        );
+      }
+      const existingVariance = this.findOpenVarianceForRecon(recon.id);
+      const denialRecord = await this.applyAgentSideEffects({
+        autonomous: false,
+        forceApply: true,
+        tenantId,
+        agentOutput: { actions },
+        variance: existingVariance,
+        caseRef,
+        reconciliation: recon,
+      });
+      denialRouted = Boolean(denialRecord);
+      await this.graduation.recordReviewOutcome({
+        tenantId,
+        payerId: recon.payerId,
+        agreed: true,
+      });
+    } else if (rejected) {
+      await this.recordDivergence(
+        tenantId,
+        recon,
+        reviewerId,
+        dto.overrideReason ?? '',
+        dto.reasonCategory!,
+      );
+      await this.graduation.recordReviewOutcome({
+        tenantId,
+        payerId: recon.payerId,
+        agreed: false,
+      });
+    }
+    // escalate: status only — SLA clock continues; no apply / no divergence mint
+
     this.reconciliations.set(recon.id, recon);
 
-    if (accepted) {
-      await this.recordGraduationAccept(tenantId, recon.payerId);
-    } else {
-      await this.recordDivergence(tenantId, recon, reviewerId, dto.overrideReason ?? '');
-    }
-
-    if (this.repo.canPersist(tenantId)) {
+    if (this.assertPersistAllowed(tenantId)) {
       await this.repo.updateReconciliation(tenantId, recon);
       await this.repo.saveAgentDecisionFeedback(tenantId, {
         caseId: isUuid(recon.caseId) ? recon.caseId : null,
@@ -1332,7 +1457,11 @@ export class ReconciliationService {
         explanation: recon.explanation ?? '',
         humanDecision: decision,
         overrideReason: dto.overrideReason ?? '',
+        reasonCategory: dto.reasonCategory,
+        humanReviewStatus: recon.humanReviewStatus ?? undefined,
         accepted,
+        pendingActions: recon.pendingActions ?? undefined,
+        agentDecisionId: recon.agentDecisionId,
       });
     }
 
@@ -1340,8 +1469,12 @@ export class ReconciliationService {
       tenantId,
       claimId: recon.claimId,
       actor: reviewerId,
-      action: accepted ? 'agent_decision_accepted' : 'agent_decision_rejected',
-      detail: dto.overrideReason ?? '',
+      action: accepted
+        ? 'agent_decision_accepted'
+        : escalated
+          ? 'agent_decision_escalated'
+          : 'agent_decision_rejected',
+      detail: [dto.reasonCategory, dto.overrideReason].filter(Boolean).join(': '),
       timestamp: recon.reviewedAt.toISOString(),
     });
 
@@ -1351,25 +1484,48 @@ export class ReconciliationService {
       humanDecision: decision,
       human_review_status: recon.humanReviewStatus,
       overrideReason: dto.overrideReason ?? '',
+      reasonCategory: dto.reasonCategory ?? null,
       reviewedBy: reviewerId,
       reviewedAt: recon.reviewedAt.toISOString(),
       status: 'Reviewed',
       action: decision,
+      denialRouted,
     };
   }
 
-  private readonly graduationScores = new Map<string, { accuracy: number; cases: number }>();
   private readonly divergences: Record<string, unknown>[] = [];
 
-  private async recordGraduationAccept(tenantId: string, payerId: string) {
-    const key = `${tenantId}:${payerId}`;
-    const prev = this.graduationScores.get(key) ?? { accuracy: 90, cases: 0 };
-    const cases = prev.cases + 1;
-    const accuracy = Math.min(99.99, prev.accuracy + (100 - prev.accuracy) * 0.05);
-    this.graduationScores.set(key, { accuracy, cases });
-    if (this.repo.canPersist(tenantId)) {
-      await this.repo.bumpGraduationAccuracy(tenantId, payerId, accuracy, cases);
-    }
+  listTrustCells(tenantId: string) {
+    return this.graduation.listCells(tenantId);
+  }
+
+  listDivergences(tenantId: string, status?: string) {
+    return this.graduation.listDivergences(tenantId, status);
+  }
+
+  getDivergence(tenantId: string, id: string) {
+    return this.graduation.getDivergence(tenantId, id);
+  }
+
+  resolveDivergence(
+    tenantId: string,
+    id: string,
+    body: { category: string; notes: string },
+    resolvedBy: string,
+  ) {
+    return this.graduation.resolveDivergence(tenantId, id, {
+      category: body.category,
+      notes: body.notes,
+      resolvedBy,
+    });
+  }
+
+  listLearningEvents(tenantId: string, limit?: number) {
+    return this.graduation.listLearningEvents(tenantId, limit);
+  }
+
+  listVariances(tenantId: string) {
+    return Array.from(this.variances.values()).filter((v) => v.tenantId === tenantId);
   }
 
   private async recordDivergence(
@@ -1377,6 +1533,7 @@ export class ReconciliationService {
     recon: ReconciliationEntity,
     reviewerId: string,
     notes: string,
+    reasonCategory: string,
   ) {
     const row = {
       id: `div-${recon.id}-${Date.now()}`,
@@ -1387,22 +1544,23 @@ export class ReconciliationService {
       payer: recon.payerId,
       agentDecision: recon.decision ?? '',
       humanDecision: 'reject',
+      reasonCategory,
       notes,
       status: 'OPEN',
       detectedAt: new Date().toISOString(),
       createdBy: reviewerId,
     };
     this.divergences.push(row);
-    if (this.repo.canPersist(tenantId) && isUuid(recon.caseId)) {
-      await this.repo.createDivergenceRecord(tenantId, {
+    this.assertPersistAllowed(tenantId);
+    await this.repo.createDivergenceRecord(tenantId, {
         caseId: recon.caseId,
         payer: recon.payerId,
         agentDecision: String(recon.decision ?? ''),
         humanDecision: 'reject',
-        notes,
+        notes: `[${reasonCategory}] ${notes}`,
+        reasonCategory,
         createdBy: reviewerId,
       });
-    }
   }
 
   /**
@@ -1441,7 +1599,7 @@ export class ReconciliationService {
       submissionStatus: SubmissionStatus.ACKNOWLEDGED,
     };
 
-    const mode = this.resolveAgentMode();
+    const mode = await this.resolveAgentMode(tenantId, recon.payerId);
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForRecon(recon.id);
 
@@ -1585,6 +1743,15 @@ export class ReconciliationService {
           ? `APL-${recon?.claimId?.replace(/^(CLM|clm)[-_]?/, '')}`
           : null;
 
+      const agentRecommendation = toAgentRecommendation({
+        decision: recon?.decision,
+        confidence: recon?.confidence,
+        explanation: recon?.explanation,
+        recommendedAction: recon?.recommendedAction,
+        citedRuleIds: recon?.citedRuleIds,
+        riskFlags: recon?.riskFlags,
+      });
+
       results.push({
         id: rem.id,
         remittance_number: rem.paymentReference,
@@ -1614,6 +1781,8 @@ export class ReconciliationService {
         explanation: recon?.explanation ?? null,
         risk_flags: recon?.riskFlags ?? [],
         cited_rule_ids: recon?.citedRuleIds ?? [],
+        agentRecommendation,
+        agent_recommendation: agentRecommendation,
         human_review_status:
           recon?.humanReviewStatus ??
           (recon?.humanDecision === 'accept' || recon?.humanDecision === 'accepted'

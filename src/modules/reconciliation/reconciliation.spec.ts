@@ -23,6 +23,7 @@ import { RemittanceIngestService } from './services/remittance-ingest.service';
 import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
+import { GraduationService } from './services/graduation.service';
 import { SqsClient } from '../../infrastructure/queue/sqs.client';
 
 describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
@@ -99,8 +100,35 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
             bumpGraduationAccuracy: async () => undefined,
             createDivergenceRecord: async () => undefined,
             findReconciliation: async () => null,
+            getGraduationCellMode: async () => null,
+            listGraduationCells: async () => [],
+            getOrCreateGraduationCell: async () => ({
+              id: 'cell-1',
+              tenantId: 't',
+              agentId: 'reconciliation',
+              payer: 'p',
+              mode: 'SHADOW',
+              accuracy: 0,
+              cases: 0,
+            }),
+            upsertGraduationCell: async (_t: string, input: Record<string, unknown>) => ({
+              id: 'cell-1',
+              tenantId: 't',
+              agentId: 'reconciliation',
+              payer: String(input.payer ?? 'p'),
+              mode: String(input.mode ?? 'SHADOW'),
+              accuracy: Number(input.accuracy ?? 0),
+              cases: Number(input.cases ?? 0),
+            }),
+            writeShadowComparison: async () => ({ id: 'shadow-1' }),
+            listDivergences: async () => [],
+            getDivergence: async () => null,
+            resolveDivergence: async () => null,
+            listLearningEvents: async () => [],
+            createLearningEvent: async () => undefined,
           },
         },
+        GraduationService,
       ],
     }).compile();
 

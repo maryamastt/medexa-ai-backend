@@ -4,6 +4,7 @@ import {
   type EligibilityDownstreamHandoffInput,
   type EligibilityDownstreamHandoffResult,
 } from '../eligibility/services/eligibility-downstream-handoff.service';
+import { PreauthAgent } from './services/preauth-agent';
 
 /**
  * Pre-Auth module façade.
@@ -15,6 +16,7 @@ import {
 @Injectable()
 export class PreauthService {
   constructor(
+    private readonly agent: PreauthAgent,
     @Optional()
     private readonly eligibilityHandoff?: EligibilityDownstreamHandoffService,
   ) {}
@@ -26,6 +28,23 @@ export class PreauthService {
       message:
         'PreAuth records are owned by clinical workflows. Eligibility discovers existing AuthorizationRequests only; it never manufactures ServiceOrders.',
     };
+  }
+
+  /** Layer-1 rules evaluate (deterministic). Claude never decides. */
+  evaluate(input: {
+    tenantId?: string | null;
+    payer?: string;
+    facts: Record<string, unknown>;
+    serviceDate: string;
+    includeAdmission?: boolean;
+  }) {
+    return this.agent.run({
+      ...input.facts,
+      tenantId: input.tenantId ?? undefined,
+      payer: input.payer,
+      serviceDate: input.serviceDate,
+      includeAdmission: input.includeAdmission === true,
+    });
   }
 
   /**
