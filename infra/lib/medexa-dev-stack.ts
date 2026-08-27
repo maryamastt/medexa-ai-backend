@@ -416,6 +416,10 @@ export class MedexaDevStack extends Stack {
       minHealthyPercent: 0,
       maxHealthyPercent: 200,
     });
+    container.addEnvironment(
+      'OPS_RELEASE_ID',
+      imageTag || 'local-asset',
+    );
 
     const loadBalancer = new elbv2.ApplicationLoadBalancer(
       this,
@@ -484,12 +488,20 @@ export class MedexaDevStack extends Stack {
     defaultStage.accessLogSettings = {
       destinationArn: accessLogGroup.logGroupArn,
       format: JSON.stringify({
-        requestId: '$context.requestId',
         requestTime: '$context.requestTime',
         routeKey: '$context.routeKey',
+        method: '$context.httpMethod',
+        path: '$context.path',
+        sourceIp: '$context.identity.sourceIp',
+        protocol: '$context.protocol',
+        userAgent: '$context.identity.userAgent',
+        requestId: '$context.requestId',
         status: '$context.status',
-        responseLatency: '$context.responseLatency',
+        responseLength: '$context.responseLength',
+        integrationStatus: '$context.integrationStatus',
         integrationError: '$context.integrationErrorMessage',
+        responseLatency: '$context.responseLatency',
+        integrationLatency: '$context.integrationLatency',
       }),
     };
     const albIntegration = new integrations.HttpAlbIntegration(
@@ -507,6 +519,12 @@ export class MedexaDevStack extends Stack {
       '/ops',
       '/api/v1/ops/summary',
       '/api/v1/ops/logs',
+      '/api/v1/ops/live',
+      '/api/v1/ops/api-logs',
+      '/api/v1/ops/agents',
+      '/api/v1/ops/user-activity',
+      '/api/v1/ops/login-activity',
+      '/api/v1/ops/environment',
     ]) {
       httpApi.addRoutes({
         path: routePath,
@@ -587,6 +605,10 @@ export class MedexaDevStack extends Stack {
     container.addEnvironment('OPS_ECS_CLUSTER', cluster.clusterName);
     container.addEnvironment('OPS_ECS_TASK_FAMILY', 'medexa-dev-api');
     container.addEnvironment(
+      'OPS_API_ACCESS_LOG_GROUP',
+      accessLogGroup.logGroupName,
+    );
+    container.addEnvironment(
       'OPS_ALB_FULL_NAME',
       loadBalancer.loadBalancerFullName,
     );
@@ -597,6 +619,7 @@ export class MedexaDevStack extends Stack {
     container.addEnvironment('OPS_LOG_GROUP', logGroup.logGroupName);
 
     logGroup.grantRead(taskDefinition.taskRole);
+    accessLogGroup.grantRead(taskDefinition.taskRole);
     taskDefinition.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
         actions: ['cloudwatch:GetMetricData', 'cloudwatch:GetMetricStatistics'],
