@@ -24,6 +24,7 @@ export type CaseAssemblyContext = Pick<
   | 'encounterId'
   | 'status'
   | 'submissionStatus'
+  | 'eligibilityReference'
   | 'createdAt'
   | 'updatedAt'
   | 'deletedAt'
@@ -70,6 +71,7 @@ export type CaseAssemblyContext = Pick<
     | 'id'
     | 'tenantId'
     | 'eligibilityState'
+    | 'eligibilityReference'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -130,17 +132,30 @@ export type CaseAssemblyContext = Pick<
   >;
 };
 
-const ELIGIBLE_STATES: EligibilityOutcome[] = [
+const ELIGIBLE_STATES = new Set<string>([
   EligibilityOutcome.Eligible,
   EligibilityOutcome.Bypassed,
-];
+  // TypeORM / API SCREAMING_SNAKE variants (same Visit column before sync)
+  'ELIGIBLE',
+  'BYPASSED',
+]);
 
 export function assertCaseEligibilityVerified(caseRow: CaseAssemblyContext): void {
   if (!caseRow.visit) {
     throw new EligibilityGateError(EligibilityOutcome.Pending);
   }
-  if (!ELIGIBLE_STATES.includes(caseRow.visit.eligibilityState)) {
-    throw new EligibilityGateError(caseRow.visit.eligibilityState);
+  const state = String(caseRow.visit.eligibilityState ?? '');
+  if (!ELIGIBLE_STATES.has(state)) {
+    throw new EligibilityGateError(
+      (caseRow.visit.eligibilityState as EligibilityOutcome) ??
+        EligibilityOutcome.Pending,
+    );
+  }
+  // WP-168: Case must carry the Visit's department-scoped EligibilityCheck id.
+  const visitRef = caseRow.visit.eligibilityReference?.trim() ?? '';
+  const caseRef = caseRow.eligibilityReference?.trim() ?? '';
+  if (caseRef && visitRef && caseRef !== visitRef) {
+    throw new EligibilityGateError(EligibilityOutcome.Pending);
   }
 }
 

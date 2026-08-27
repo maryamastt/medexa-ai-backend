@@ -581,6 +581,21 @@ async function main(): Promise<void> {
   }
   await verify();
   console.log('Seed complete, all test data seeded');
+
+  if (process.env.RCM_PRODUCTION_MOCK_SEED === 'true') {
+    const { seedRcmEligibilityProductionMock } = await import(
+      '../src/modules/eligibility/qa/rcm-eligibility-production-mock.seed'
+    );
+    const rcm = await seedRcmEligibilityProductionMock(prisma);
+    console.log(
+      'RCM Eligibility production-mock subset loaded:',
+      rcm.scenarios.map((s) => `${s.rcmReference}=${s.outcome}`).join(', '),
+    );
+  } else {
+    console.log(
+      'RCM Eligibility production-mock skipped (set RCM_PRODUCTION_MOCK_SEED=true to load 001/002/025/026)',
+    );
+  }
 }
 
 main()

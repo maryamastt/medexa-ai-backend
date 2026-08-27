@@ -20,6 +20,8 @@ function baseCase(overrides: Partial<CaseAssemblyContext> = {}): CaseAssemblyCon
     payerId: 'payer-1',
     coverageId: null,
     visitId: 'visit-1',
+    patientId: 'patient-1',
+    encounterId: null,
     status: CaseStatus.Approved,
     submissionStatus: 'NotReady' as CaseAssemblyContext['submissionStatus'],
     createdAt: new Date(),
@@ -42,10 +44,12 @@ function baseCase(overrides: Partial<CaseAssemblyContext> = {}): CaseAssemblyCon
       id: 'visit-1',
       tenantId: 'tenant-1',
       eligibilityState: EligibilityOutcome.Eligible,
+      eligibilityReference: 'check-1',
       createdAt: new Date(),
       updatedAt: new Date(),
       deletedAt: null,
     },
+    eligibilityReference: 'check-1',
     diagnoses: [
       {
         id: 'dx-1',

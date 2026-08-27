@@ -43,8 +43,14 @@ export enum NetworkStatus {
 
 export const ELIGIBILITY_CHECK_TYPES = Object.values(EligibilityCheckType);
 
-export function canProceed(outcome: EligibilityOutcome): boolean {
-  return outcome === EligibilityOutcome.ELIGIBLE || outcome === EligibilityOutcome.BYPASSED;
+export function canProceed(outcome: EligibilityOutcome | string): boolean {
+  const value = String(outcome);
+  return (
+    value === EligibilityOutcome.ELIGIBLE ||
+    value === EligibilityOutcome.BYPASSED ||
+    value === 'Eligible' ||
+    value === 'Bypassed'
+  );
 }
 
 export interface EligibilityCheckDecision {

@@ -37,6 +37,7 @@ function baseCase(overrides: Partial<XmlCaseContext> = {}): XmlCaseContext {
     encounterId,
     status: CaseStatus.Approved,
     submissionStatus: 'NotReady' as never,
+    eligibilityReference: 'elig-check-xml-1',
     createdAt: FIXED_NOW,
     updatedAt: FIXED_NOW,
     deletedAt: null,
