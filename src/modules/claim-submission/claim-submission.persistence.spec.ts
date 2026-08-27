@@ -9,19 +9,35 @@ import {
   EligibilityOutcome,
 } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
 
 /**
  * Persistence smoke tests for Group H Step 0.
  * Auto-skips when DATABASE_URL is unreachable (no Docker/postgres locally).
  * Force off with RUN_DB_TESTS=0.
+ *
+ * Prisma 7 requires a driver adapter (Pool + PrismaPg) — never bare PrismaClient().
  */
+const connectionString =
+  process.env.DATABASE_URL ??
+  'postgresql://medexa:medexa@127.0.0.1:5432/medexa';
+const pool = new Pool({ connectionString });
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({
-    connectionString:
-      process.env.DATABASE_URL ??
-      'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
-  }),
+  adapter: new PrismaPg(pool),
 });
+
+async function nestPrismaSchemaReady(): Promise<boolean> {
+  // Skip shared TypeORM/Django DBs that lack Nest claim-submission enums/tables.
+  const rows = await prisma.$queryRaw<Array<{ ok: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1
+      FROM pg_type t
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE n.nspname = 'public' AND t.typname = 'EligibilityOutcome'
+    ) AS ok
+  `;
+  return Boolean(rows[0]?.ok);
+}
 
 async function databaseReachable(): Promise<boolean> {
   if (!process.env.DATABASE_URL) return false;
@@ -31,6 +47,9 @@ async function databaseReachable(): Promise<boolean> {
       (async () => {
         await prisma.$connect();
         await prisma.$queryRaw`SELECT 1`;
+        if (!(await nestPrismaSchemaReady())) {
+          throw new Error('nest-prisma-schema-missing');
+        }
       })(),
       new Promise((_, reject) =>
         setTimeout(() => reject(new Error('db-reachability-timeout')), 3000),
@@ -140,7 +159,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
     ready = await databaseReachable();
     if (!ready) {
       console.warn(
-        '[persistence] DATABASE_URL unreachable — skipping DB tests (start postgres; prisma migrate deploy)',
+        '[persistence] DATABASE_URL unreachable or Nest Prisma schema missing — skipping DB tests',
       );
       return;
     }
@@ -157,125 +176,130 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
       });
       tenantId = tenant.id;
       otherTenantId = other.id;
+
+      const payer = await prisma.payer.create({
+        data: {
+          payerCode: `PAY-${suffix}`,
+          name: 'Test Payer',
+        },
+      });
+      payerId = payer.id;
+
+      await prisma.brvrRule.create({
+        data: {
+          eclVrId: `ECL-VR-TEST-${suffix}`,
+          object: 'Claim',
+          element: 'Net',
+          rule: 'Test rule',
+          local: true,
+        },
+      });
+
+      const kase = await createCaseSpine(
+        tenantId,
+        payerId,
+        `CASE-${suffix}`,
+      );
+      caseId = kase.id;
+
+      await prisma.diagnosis.create({
+        data: {
+          tenantId,
+          caseId,
+          code: 'J06.9',
+          description: 'URI',
+          type: DiagnosisType.Principal,
+          isPrimary: true,
+          ordinal: 1,
+        },
+      });
+
+      await prisma.dictCpt.upsert({
+        where: { code: '99213' },
+        create: { code: '99213', description: 'Office visit' },
+        update: {},
+      });
+      await prisma.serviceLine.create({
+        data: {
+          tenantId,
+          caseId,
+          code: '99213',
+          description: 'Office visit',
+          netAed: 100,
+          requestedAmountAed: 100,
+          clinicianId: 'DOC-1',
+          docReady: true,
+        },
+      });
     } catch (err) {
       console.warn(
-        '[persistence] DATABASE_URL is a shared Django schema (tenant.slug required) — skipping DB tests',
+        '[persistence] Nest Prisma fixture setup failed — skipping DB tests',
         (err as Error).message,
       );
       ready = false;
-      return;
     }
-
-    const payer = await prisma.payer.create({
-      data: {
-        payerCode: `PAY-${suffix}`,
-        name: 'Test Payer',
-      },
-    });
-    payerId = payer.id;
-
-    await prisma.brvrRule.create({
-      data: {
-        eclVrId: `ECL-VR-TEST-${suffix}`,
-        object: 'Claim',
-        element: 'Net',
-        rule: 'Test rule',
-        local: true,
-      },
-    });
-
-    const kase = await createCaseSpine(
-      tenantId,
-      payerId,
-      `CASE-${suffix}`,
-    );
-    caseId = kase.id;
-
-    await prisma.diagnosis.create({
-      data: {
-        tenantId,
-        caseId,
-        code: 'J06.9',
-        description: 'URI',
-        type: DiagnosisType.Principal,
-        isPrimary: true,
-        ordinal: 1,
-      },
-    });
-
-    await prisma.dictCpt.upsert({
-      where: { code: '99213' },
-      create: { code: '99213', description: 'Office visit' },
-      update: {},
-    });
-    await prisma.serviceLine.create({
-      data: {
-        tenantId,
-        caseId,
-        code: '99213',
-        description: 'Office visit',
-        netAed: 100,
-        requestedAmountAed: 100,
-        clinicianId: 'DOC-1',
-        docReady: true,
-      },
-    });
   }, 20000);
 
   afterAll(async () => {
-    if (!ready) return;
-    await prisma.scrubFinding.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.eclaimPayload.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.resubmission.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.claimSubmission.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.serviceLine.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.diagnosis.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.auditEvent.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.case.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.consultationNote.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.encounter.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.visit.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.coverage.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.patient.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.appUser.deleteMany({
-      where: { tenantId: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.brvrRule.deleteMany({
-      where: { eclVrId: { startsWith: `ECL-VR-TEST-${suffix}` } },
-    });
-    await prisma.payer.deleteMany({
-      where: { payerCode: { startsWith: `PAY-${suffix}` } },
-    });
-    await prisma.tenant.deleteMany({
-      where: { id: { in: [tenantId, otherTenantId] } },
-    });
-    await prisma.$disconnect();
+    try {
+      if (ready && tenantId && otherTenantId) {
+        await prisma.scrubFinding.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.eclaimPayload.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.resubmission.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.claimSubmission.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.serviceLine.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.diagnosis.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.auditEvent.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.case.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.consultationNote.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.encounter.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.visit.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.coverage.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.patient.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.appUser.deleteMany({
+          where: { tenantId: { in: [tenantId, otherTenantId] } },
+        });
+        await prisma.brvrRule.deleteMany({
+          where: { eclVrId: { startsWith: `ECL-VR-TEST-${suffix}` } },
+        });
+        await prisma.payer.deleteMany({
+          where: { payerCode: { startsWith: `PAY-${suffix}` } },
+        });
+        await prisma.tenant.deleteMany({
+          where: { id: { in: [tenantId, otherTenantId] } },
+        });
+      }
+    } catch {
+      // best-effort cleanup
+    }
+    await prisma.$disconnect().catch(() => undefined);
+    await pool.end().catch(() => undefined);
   });
 
   it('creates ClaimSubmission linked to Case, Payer, Diagnosis, ServiceLine', async () => {

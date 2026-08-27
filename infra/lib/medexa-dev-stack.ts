@@ -40,6 +40,9 @@ const BACKEND_ENV_SECRET_KEYS = [
   'PAYER_PROVIDER',
   'DEPLOYMENT_ENVIRONMENT',
   'ELIGIBILITY_QA_MODE',
+  'ELIGIBILITY_QA_INGRESS_REQUIRED',
+  'ELIGIBILITY_QA_INGRESS_KEY',
+  'ELIGIBILITY_QA_USER_SUB',
   'REDIS_URL',
   'COGNITO_USER_POOL_ID',
   'COGNITO_CLIENT_ID',
@@ -311,11 +314,22 @@ export class MedexaDevStack extends Stack {
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
       apiName: 'medexa-dev-health',
       description:
-        'Synthetic-only health endpoint; business routes intentionally disabled',
+        'Health/ops plus narrow Eligibility QA Check-In routes; other business APIs stay unpublished',
       corsPreflight: {
         allowOrigins: ['*'],
-        allowMethods: [apigwv2.CorsHttpMethod.GET],
-        allowHeaders: ['authorization', 'content-type', 'x-correlation-id'],
+        allowMethods: [
+          apigwv2.CorsHttpMethod.GET,
+          apigwv2.CorsHttpMethod.POST,
+          apigwv2.CorsHttpMethod.OPTIONS,
+        ],
+        allowHeaders: [
+          'authorization',
+          'content-type',
+          'x-correlation-id',
+          'idempotency-key',
+          'x-eligibility-scenario',
+          'x-medexa-eligibility-qa-key',
+        ],
       },
     });
     const defaultStage = httpApi.defaultStage?.node
@@ -353,6 +367,74 @@ export class MedexaDevStack extends Stack {
         integration: albIntegration,
       });
     }
+
+    // Narrow Eligibility QA surface only. Nest EligibilityQaIngressMiddleware
+    // requires x-medexa-eligibility-qa-key and forces the QA user sub when
+    // ELIGIBILITY_QA_INGRESS_REQUIRED=true (set in Secrets Manager).
+    const eligibilityQaRoutes: Array<{
+      path: string;
+      methods: apigwv2.HttpMethod[];
+    }> = [
+      {
+        path: '/api/v1/patients/lookup',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      { path: '/api/v1/facilities', methods: [apigwv2.HttpMethod.GET] },
+      { path: '/api/v1/coverages', methods: [apigwv2.HttpMethod.GET] },
+      {
+        path: '/api/v1/visits',
+        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      },
+      { path: '/api/v1/visits/{visitId}', methods: [apigwv2.HttpMethod.GET] },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility',
+        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/history',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/benefits',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/resolve',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/bypass',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/reconcile',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/reviewer-inbox/eligibility',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+      {
+        path: '/api/v1/reviewer-inbox/eligibility/{reviewId}/resolve',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/eligibility/status',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+    ];
+    for (const route of eligibilityQaRoutes) {
+      httpApi.addRoutes({
+        path: route.path,
+        methods: route.methods,
+        integration: albIntegration,
+      });
+    }
+
+    new CfnOutput(this, 'EligibilityQaApiNote', {
+      value:
+        'Eligibility QA routes require Secrets Manager ELIGIBILITY_QA_INGRESS_REQUIRED=true and ELIGIBILITY_QA_INGRESS_KEY; FE proxy injects the key server-side.',
+    });
 
     container.addEnvironment('OPS_API_ID', httpApi.apiId);
     container.addEnvironment('OPS_ECS_CLUSTER', cluster.clusterName);
