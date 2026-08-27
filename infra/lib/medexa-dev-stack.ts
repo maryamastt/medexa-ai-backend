@@ -206,6 +206,45 @@ export class MedexaDevStack extends Stack {
       },
     );
 
+    const bedrockActions = [
+      'bedrock:InvokeModel',
+      'bedrock:InvokeModelWithResponseStream',
+    ];
+    const bedrockDestinationRegions = ['us-east-1', 'us-east-2', 'us-west-2'];
+    const bedrockModels = [
+      {
+        profileId: 'us.anthropic.claude-sonnet-4-6',
+        foundationModelId: 'anthropic.claude-sonnet-4-6',
+      },
+      {
+        profileId: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+        foundationModelId: 'anthropic.claude-haiku-4-5-20251001-v1:0',
+      },
+    ];
+
+    for (const { profileId, foundationModelId } of bedrockModels) {
+      const profileArn = `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${profileId}`;
+      taskDefinition.taskRole.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: bedrockActions,
+          resources: [profileArn],
+        }),
+      );
+
+      taskDefinition.taskRole.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: bedrockActions,
+          resources: bedrockDestinationRegions.map(
+            (region) =>
+              `arn:aws:bedrock:${region}::foundation-model/${foundationModelId}`,
+          ),
+          conditions: {
+            StringEquals: { 'bedrock:InferenceProfileArn': profileArn },
+          },
+        }),
+      );
+    }
+
     taskDefinition.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
         actions: ['rds-db:connect'],

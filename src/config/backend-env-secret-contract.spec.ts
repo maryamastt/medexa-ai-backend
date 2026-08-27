@@ -5,6 +5,17 @@ import {
 } from './backend-env-secret-contract';
 
 describe('backend environment secret contract', () => {
+  it('uses the configured Bedrock model identifiers', () => {
+    const secret = createInitialBackendEnvSecret();
+
+    expect(secret.BEDROCK_SONNET_MODEL_ID).toBe(
+      'us.anthropic.claude-sonnet-4-6',
+    );
+    expect(secret.BEDROCK_HAIKU_MODEL_ID).toBe(
+      'us.anthropic.claude-haiku-4-5-20251001-v1:0',
+    );
+  });
+
   it('creates every required key with independent generated credentials', () => {
     const secret = createInitialBackendEnvSecret();
 
