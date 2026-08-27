@@ -7,7 +7,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { AccountsService } from '../../modules/accounts/accounts.service';
 import { PUBLIC_ROUTE_KEY } from '../decorators/public.decorator';
-import { isPublicApiPath } from '../tenancy/tenant-context';
+import { isPublicApiPath, isUuid } from '../tenancy/tenant-context';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -37,8 +37,22 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Missing user identity');
     }
 
-    const user = await this.accountsService.findByCognitoSub(String(cognitoSub).trim());
+    const user = await this.accountsService.findByCognitoSub(
+      String(cognitoSub).trim(),
+    );
     if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const headerTenantRaw = request.headers['x-tenant-id'];
+    const headerTenant = Array.isArray(headerTenantRaw)
+      ? headerTenantRaw[0]
+      : headerTenantRaw;
+    if (
+      headerTenant &&
+      isUuid(headerTenant) &&
+      user.tenant.id !== headerTenant.trim()
+    ) {
       throw new UnauthorizedException('User not found');
     }
 
