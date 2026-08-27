@@ -1,8 +1,11 @@
 import {
   ELIGIBILITY_QA_INGRESS_HEADER,
   isEligibilityQaIngressPath,
-  safeEqualText,
 } from './eligibility-qa-ingress';
+import {
+  TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY,
+  TEMPORARY_ELIGIBILITY_QA_USER_SUB,
+} from './eligibility-qa-ingress-credentials';
 import { EligibilityQaIngressMiddleware } from './eligibility-qa-ingress.middleware';
 
 describe('Eligibility QA ingress path allowlist', () => {
@@ -39,6 +42,30 @@ describe('Eligibility QA ingress path allowlist', () => {
 });
 
 describe('EligibilityQaIngressMiddleware', () => {
+  const ecsEnvKeys = [
+    'AWS_EXECUTION_ENV',
+    'ECS_CONTAINER_METADATA_URI',
+    'ECS_CONTAINER_METADATA_URI_V4',
+  ] as const;
+  const originalEcsEnv: Record<string, string | undefined> = {};
+
+  beforeAll(() => {
+    for (const key of ecsEnvKeys) {
+      originalEcsEnv[key] = process.env[key];
+      delete process.env[key];
+    }
+  });
+
+  afterAll(() => {
+    for (const key of ecsEnvKeys) {
+      if (originalEcsEnv[key] === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = originalEcsEnv[key];
+      }
+    }
+  });
+
   function run(
     env: Record<string, string | undefined>,
     req: {
@@ -61,7 +88,7 @@ describe('EligibilityQaIngressMiddleware', () => {
     return { next, error, req };
   }
 
-  it('development + flag unset => local QA x-user-sub remains compatible', () => {
+  it('local development works without the AWS QA key', () => {
     const { next, error, req } = run(
       { NODE_ENV: 'development' },
       {
@@ -75,7 +102,7 @@ describe('EligibilityQaIngressMiddleware', () => {
     expect(req.headers['x-user-sub']).toBe('local-user');
   });
 
-  it('production + flag unset + no key => rejected', () => {
+  it('production/AWS missing header -> 401', () => {
     const { next, error } = run(
       { NODE_ENV: 'production' },
       {
@@ -85,16 +112,13 @@ describe('EligibilityQaIngressMiddleware', () => {
       },
     );
     expect(next).not.toHaveBeenCalled();
-    expect(String(error)).toContain('Eligibility QA ingress is not configured');
+    expect(String(error)).toContain('Eligibility QA ingress credentials required');
+    expect(String(error)).not.toContain(TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY);
   });
 
-  it('production + invalid key => rejected', () => {
+  it('production wrong key -> 401', () => {
     const { next, error, req } = run(
-      {
-        NODE_ENV: 'production',
-        ELIGIBILITY_QA_INGRESS_KEY: 'qa-secret',
-        ELIGIBILITY_QA_USER_SUB: 'eligibility-qa-reviewer',
-      },
+      { NODE_ENV: 'production' },
       {
         method: 'POST',
         originalUrl: '/api/v1/visits',
@@ -106,44 +130,35 @@ describe('EligibilityQaIngressMiddleware', () => {
     );
     expect(next).not.toHaveBeenCalled();
     expect(String(error)).toContain('Eligibility QA ingress credentials required');
+    expect(String(error)).not.toContain(TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY);
     expect(req.headers['x-user-sub']).toBe('attacker-sub');
   });
 
-  it('production + valid key => forced QA identity', () => {
+  it('production correct key -> request continues with forced QA identity', () => {
     const { next, error, req } = run(
-      {
-        NODE_ENV: 'production',
-        ELIGIBILITY_QA_INGRESS_KEY: 'qa-secret',
-        ELIGIBILITY_QA_USER_SUB: 'eligibility-qa-reviewer',
-      },
+      { NODE_ENV: 'production' },
       {
         method: 'POST',
         originalUrl: '/api/v1/visits',
         headers: {
-          [ELIGIBILITY_QA_INGRESS_HEADER]: 'qa-secret',
+          [ELIGIBILITY_QA_INGRESS_HEADER]: TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY,
           'x-user-sub': 'attacker-sub',
         },
       },
     );
     expect(error).toBeUndefined();
     expect(next).toHaveBeenCalled();
-    expect(req.headers['x-user-sub']).toBe('eligibility-qa-reviewer');
-    expect(safeEqualText('qa-secret', 'qa-secret')).toBe(true);
+    expect(req.headers['x-user-sub']).toBe(TEMPORARY_ELIGIBILITY_QA_USER_SUB);
   });
 
-  it('spoofed x-user-sub cannot override QA identity', () => {
+  it('spoofed x-user-sub is replaced by eligibility-qa-reviewer', () => {
     const { next, error, req } = run(
-      {
-        NODE_ENV: 'production',
-        ELIGIBILITY_QA_INGRESS_REQUIRED: 'true',
-        ELIGIBILITY_QA_INGRESS_KEY: 'qa-secret',
-        ELIGIBILITY_QA_USER_SUB: 'eligibility-qa-reviewer',
-      },
+      { NODE_ENV: 'production' },
       {
         method: 'POST',
         originalUrl: '/api/v1/patients/lookup',
         headers: {
-          [ELIGIBILITY_QA_INGRESS_HEADER]: 'qa-secret',
+          [ELIGIBILITY_QA_INGRESS_HEADER]: TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY,
           'x-user-sub': 'spoofed-browser-sub',
         },
       },
@@ -154,50 +169,25 @@ describe('EligibilityQaIngressMiddleware', () => {
     expect(req.headers['x-user-sub']).not.toBe('spoofed-browser-sub');
   });
 
-  it('rejects Eligibility routes without the QA ingress key when required', () => {
-    const { next, error } = run(
+  it('key is never reflected in unauthorized errors', () => {
+    const { error } = run(
+      { NODE_ENV: 'production' },
       {
-        NODE_ENV: 'production',
-        ELIGIBILITY_QA_INGRESS_REQUIRED: 'true',
-        ELIGIBILITY_QA_INGRESS_KEY: 'qa-secret',
-        ELIGIBILITY_QA_USER_SUB: 'eligibility-qa-reviewer',
-      },
-      {
-        method: 'POST',
-        originalUrl: '/api/v1/visits',
-        headers: { 'x-user-sub': 'attacker' },
-      },
-    );
-    expect(next).not.toHaveBeenCalled();
-    expect(String(error)).toContain('Eligibility QA ingress credentials required');
-  });
-
-  it('fails closed when ingress key is valid but QA user sub is empty', () => {
-    const { next, error } = run(
-      {
-        NODE_ENV: 'production',
-        ELIGIBILITY_QA_INGRESS_KEY: 'qa-secret',
-        ELIGIBILITY_QA_USER_SUB: '   ',
-      },
-      {
-        method: 'POST',
-        originalUrl: '/api/v1/patients/lookup',
+        method: 'GET',
+        originalUrl: '/api/v1/facilities',
         headers: {
-          [ELIGIBILITY_QA_INGRESS_HEADER]: 'qa-secret',
-          'x-user-sub': 'attacker-sub',
+          [ELIGIBILITY_QA_INGRESS_HEADER]: 'not-the-key',
         },
       },
     );
-    expect(next).not.toHaveBeenCalled();
-    expect(String(error)).toContain('Eligibility QA identity is not configured');
+    const message = String(error);
+    expect(message).not.toContain(TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY);
+    expect(message).not.toMatch(/TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY/);
   });
 
   it('does not gate non-Eligibility routes even when protection applies', () => {
     const { next, error, req } = run(
-      {
-        NODE_ENV: 'production',
-        ELIGIBILITY_QA_INGRESS_KEY: 'qa-secret',
-      },
+      { NODE_ENV: 'production' },
       {
         method: 'GET',
         originalUrl: '/api/v1/denials',
@@ -209,20 +199,24 @@ describe('EligibilityQaIngressMiddleware', () => {
     expect(req.headers['x-user-sub']).toBe('someone');
   });
 
-  it('development + explicit REQUIRED=true still enforces the gate', () => {
-    const { next, error } = run(
-      {
-        NODE_ENV: 'development',
-        ELIGIBILITY_QA_INGRESS_REQUIRED: 'true',
-        ELIGIBILITY_QA_INGRESS_KEY: 'qa-secret',
-      },
-      {
-        method: 'POST',
-        originalUrl: '/api/v1/visits',
-        headers: { 'x-user-sub': 'local-user' },
-      },
-    );
-    expect(next).not.toHaveBeenCalled();
-    expect(String(error)).toContain('Eligibility QA ingress credentials required');
+  it('ECS with NODE_ENV=development still enforces the gate', () => {
+    process.env.AWS_EXECUTION_ENV = 'AWS_ECS_FARGATE';
+    try {
+      const { next, error } = run(
+        { NODE_ENV: 'development' },
+        {
+          method: 'POST',
+          originalUrl: '/api/v1/visits',
+          headers: { 'x-user-sub': 'local-user' },
+        },
+      );
+      expect(next).not.toHaveBeenCalled();
+      expect(String(error)).toContain(
+        'Eligibility QA ingress credentials required',
+      );
+      expect(String(error)).not.toContain(TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY);
+    } finally {
+      delete process.env.AWS_EXECUTION_ENV;
+    }
   });
 });
