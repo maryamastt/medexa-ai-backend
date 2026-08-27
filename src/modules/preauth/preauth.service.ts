@@ -1,32 +1,52 @@
-import { Injectable } from '@nestjs/common';
-import { RulesEvaluator } from '../../infrastructure/rules-engine/rules.evaluator';
+import { Injectable, Optional } from '@nestjs/common';
+import {
+  EligibilityDownstreamHandoffService,
+  type EligibilityDownstreamHandoffInput,
+  type EligibilityDownstreamHandoffResult,
+} from '../eligibility/services/eligibility-downstream-handoff.service';
 
+/**
+ * Pre-Auth module façade.
+ *
+ * Eligibility does not create clinical ServiceOrders / AuthorizationRequests.
+ * This method only discovers whether a genuine PreAuth already exists for the
+ * current EligibilityCheck context (via handoff discovery).
+ */
 @Injectable()
 export class PreauthService {
-  constructor(private readonly evaluator: RulesEvaluator) {}
+  constructor(
+    @Optional()
+    private readonly eligibilityHandoff?: EligibilityDownstreamHandoffService,
+  ) {}
 
   status() {
     return {
       module: 'preauth',
-      status: 'ready',
-      message: 'Layer 1 Group K evaluate; asOf = service date. Claude does not decide.',
+      status: 'active',
+      message:
+        'PreAuth records are owned by clinical workflows. Eligibility discovers existing AuthorizationRequests only; it never manufactures ServiceOrders.',
     };
   }
 
-  evaluate(input: {
-    tenantId?: string | null;
-    payer?: string | null;
-    facts: Record<string, unknown>;
-    serviceDate: string;
-    includeAdmission?: boolean;
-  }) {
-    return this.evaluator.evaluate({
-      workflowStep: 'Pre-Authorization',
-      tenantId: input.tenantId ?? null,
-      payer: input.payer ?? null,
-      facts: input.facts,
-      asOf: input.serviceDate,
-      includeAdmission: input.includeAdmission,
-    });
+  /**
+   * Discover/validate existing PreAuth for an Eligibility context.
+   * Returns PREAUTH + DEFERRED when ServiceOrder/AuthorizationRequest
+   * prerequisites are missing or unprovable for the current check.
+   */
+  async ensureFromEligibility(
+    input: EligibilityDownstreamHandoffInput,
+  ): Promise<EligibilityDownstreamHandoffResult> {
+    if (!this.eligibilityHandoff) {
+      return {
+        visitId: input.visitId,
+        eligibilityCheckId: input.eligibilityCheckId,
+        eligibilityState: input.outcome,
+        route: 'PREAUTH',
+        status: 'DEFERRED',
+        reused: false,
+        reason: 'MISSING_SERVICE_ORDER',
+      };
+    }
+    return this.eligibilityHandoff.execute({ ...input, authRequired: true });
   }
 }

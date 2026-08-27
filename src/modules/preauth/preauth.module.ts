@@ -1,11 +1,11 @@
-import { Module } from '@nestjs/common';
-import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
+import { Module, forwardRef } from '@nestjs/common';
 import { PreauthController } from './preauth.controller';
 import { PreauthService } from './preauth.service';
 import { PreauthAgent } from './services/preauth-agent';
+import { EligibilityModule } from '../eligibility/eligibility.module';
 
 @Module({
-  imports: [RulesEngineModule],
+  imports: [forwardRef(() => EligibilityModule)],
   controllers: [PreauthController],
   providers: [PreauthService, PreauthAgent],
   exports: [PreauthService, PreauthAgent],

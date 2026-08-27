@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { EligibilityController } from './eligibility.controller';
 import { EligibilityService } from './eligibility.service';
 import { EligibilityRules } from './services/eligibility-rules';
+import { EligibilityDownstreamHandoffService } from './services/eligibility-downstream-handoff.service';
 import { Facility } from '../encounters/entities/facility.entity';
 import { Patient } from '../encounters/entities/patient.entity';
 import { Payer } from '../encounters/entities/payer.entity';
@@ -20,13 +21,12 @@ import { EdchPayerAdapter } from './adapters/edch-payer.adapter';
 import { PayerAdapterFactory } from './adapters/payer-adapter.factory';
 import { EligibilityQaSeeder } from './qa/eligibility-qa-seeder.service';
 import { QueueModule } from '../../infrastructure/queue/queue.module';
-import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
-import { EligibilityAgent } from './services/eligibility-agent';
+import { PrismaModule } from '../../infrastructure/database/prisma.module';
 
 @Module({
   imports: [
     QueueModule,
-    RulesEngineModule,
+    PrismaModule,
     TypeOrmModule.forFeature([
       Facility, Patient, Payer, Coverage, Visit, EligibilityCheck, EligibilityCheckItem,
       EligibilityBenefit, EligibilityCandidate, EligibilityRoutingIntent, EligibilityBypass,
@@ -37,12 +37,12 @@ import { EligibilityAgent } from './services/eligibility-agent';
   providers: [
     EligibilityService,
     EligibilityRules,
+    EligibilityDownstreamHandoffService,
     MockPayerAdapter,
     EdchPayerAdapter,
     PayerAdapterFactory,
     EligibilityQaSeeder,
-    EligibilityAgent,
   ],
-  exports: [EligibilityService, EligibilityQaSeeder, EligibilityAgent],
+  exports: [EligibilityService, EligibilityQaSeeder, EligibilityDownstreamHandoffService],
 })
 export class EligibilityModule {}

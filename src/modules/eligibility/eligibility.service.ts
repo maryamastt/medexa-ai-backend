@@ -27,12 +27,16 @@ import {
   validateEligibilityFhir,
 } from './fhir/eligibility-fhir';
 import { EligibilityRules } from './services/eligibility-rules';
-import { RulesEvaluator } from '../../infrastructure/rules-engine/rules.evaluator';
+import {
+  EligibilityDownstreamHandoffResult,
+  EligibilityDownstreamHandoffService,
+} from './services/eligibility-downstream-handoff.service';
 
 const QA_ENVIRONMENTS = new Set(['qa', 'demo', 'development', 'test']);
 
 export interface EligibilityOperationResult extends EligibilityResultDto {
   idempotentReplay: boolean;
+  downstreamHandoff?: EligibilityDownstreamHandoffResult | null;
 }
 
 export interface EligibilityResultDto {
@@ -40,6 +44,7 @@ export interface EligibilityResultDto {
   visitId: string;
   department: string;
   caseId: string | null;
+  downstreamHandoff?: EligibilityDownstreamHandoffResult | null;
   outcome: EligibilityOutcome;
   processingStatus: EligibilityProcessingStatus;
   readinessScore: number;
@@ -79,7 +84,7 @@ export class EligibilityService {
     @InjectRepository(EligibilityCandidate) private readonly candidates: Repository<EligibilityCandidate>,
     @InjectRepository(EligibilityBypass) private readonly bypasses: Repository<EligibilityBypass>,
     @InjectRepository(EligibilityReview) private readonly reviews: Repository<EligibilityReview>,
-    @Optional() private readonly groupK?: RulesEvaluator,
+    @Optional() private readonly downstreamHandoff?: EligibilityDownstreamHandoffService,
   ) {}
 
   status() {
@@ -121,7 +126,7 @@ export class EligibilityService {
       return this.executeRun(manager, visit, actor, scenario, idempotencyKey ?? null);
     });
     await this.enqueueEdch(operation, tenantId, visitId);
-    return operation;
+    return this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
   }
 
   async current(tenantId: string, visitId: string): Promise<EligibilityResultDto> {
@@ -146,7 +151,7 @@ export class EligibilityService {
   }
 
   async resolve(tenantId: string, visitId: string, candidateId: string, actor: AuthenticatedUser, note: string): Promise<EligibilityResultDto> {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const visit = await this.getVisit(tenantId, visitId, manager);
       const check = await manager.getRepository(EligibilityCheck).findOne({ where: { tenantId, visitId, isCurrent: true }, order: { createdAt: 'DESC' } });
       if (!check || check.outcome !== EligibilityOutcome.AMBIGUOUS) throw new EligibilityError('NOT_AMBIGUOUS', 'The current result is not ambiguous.', 409);
@@ -171,10 +176,11 @@ export class EligibilityService {
       await this.refreshFhir(check, visit, manager);
       return this.mapResult(check, manager);
     });
+    return this.attachDownstreamHandoff(tenantId, visitId, actor, result);
   }
 
   async bypass(tenantId: string, visitId: string, justification: string, actor: AuthenticatedUser): Promise<Record<string, unknown>> {
-    return this.dataSource.transaction(async (manager) => {
+    const bypassResult = await this.dataSource.transaction(async (manager) => {
       const visit = await this.getVisit(tenantId, visitId, manager);
       if (visit.visitType !== VisitType.EMERGENCY) throw new EligibilityError('EMERGENCY_ONLY', 'Eligibility bypass is limited to emergency Visits.', 409);
       if (justification.trim().length < 5) throw new EligibilityError('JUSTIFICATION_REQUIRED', 'A meaningful bypass justification is required.');
@@ -215,8 +221,15 @@ export class EligibilityService {
       visit.eligibilityReference = check.id;
       await manager.getRepository(Visit).save(visit);
       await this.createRouting(manager, visit, check);
-      return mapBypass(bypass);
+      return { bypass: mapBypass(bypass), checkId: check.id };
     });
+    const handoff = await this.runDownstreamHandoff(tenantId, visitId, actor, {
+      id: bypassResult.checkId,
+      outcome: EligibilityOutcome.BYPASSED,
+      authRequired: null,
+      department: undefined,
+    });
+    return { ...bypassResult.bypass, downstreamHandoff: handoff };
   }
 
   async reconcile(tenantId: string, visitId: string, actor: AuthenticatedUser, scenario?: string): Promise<EligibilityOperationResult> {
@@ -235,7 +248,7 @@ export class EligibilityService {
       return operation;
     });
     await this.enqueueEdch(operation, tenantId, visitId);
-    return operation;
+    return this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
   }
 
   async reviewerInbox(tenantId: string): Promise<Array<Record<string, unknown>>> {
@@ -323,7 +336,7 @@ export class EligibilityService {
       source: this.adapters.provider === 'mock' ? 'MOCK' : 'PAYER_REALTIME', readinessScore: score,
       scoreFactors: factors, recommendation: recommendation(outcome), retryMetadata: retry,
       requestedCptCode: visit.requestedCptCode, serviceDescription: visit.serviceDescription,
-      benefitCategory: visit.benefitCategory, advisoryContext: this.groupKContext(visit, visit.coverage?.payer?.name ?? visit.coverage?.payer?.payerCode ?? coverage.payerId),
+      benefitCategory: visit.benefitCategory, advisoryContext: { abstained: true, reason: 'deterministic_fallback' },
       fhirRequestProjection: requestFhir, fhirProjection: responseFhir,
       fhirCoverageEligibilityResponseId: String(responseFhir.id), operationId, idempotencyKey,
       isCurrent: true, resolvedBy: null, resolutionNote: '', requestedAt: now,
@@ -408,32 +421,6 @@ export class EligibilityService {
     };
   }
 
-  private groupKContext(visit: Visit, payer: string | null): Record<string, unknown> {
-    if (!this.groupK) return { groupK: null, reason: 'evaluator_unavailable' };
-    const evaluation = this.groupK.evaluate({
-      workflowStep: 'Eligibility',
-      tenantId: visit.tenantId,
-      payer,
-      facts: {
-        payer,
-        registeredOn: visit.registeredOn,
-        dateOfService: visit.registeredOn,
-        requestedCptCode: visit.requestedCptCode,
-        department: visit.department,
-        visitType: visit.visitType,
-      },
-      asOf: visit.registeredOn,
-    });
-    return {
-      asOf: evaluation.asOf,
-      layerOutcome: evaluation.layerOutcome,
-      decision: evaluation.outcome,
-      citations: evaluation.evaluation.layers.flatMap((l) => l.citations),
-      needsEscalation: evaluation.evaluation.layers.some((l) => l.escalate),
-      deterministic: true,
-    };
-  }
-
   private async refreshFhir(check: EligibilityCheck, visit: Visit, manager: EntityManager): Promise<void> {
     const items = await manager.getRepository(EligibilityCheckItem).find({ where: { tenantId: check.tenantId, eligibilityCheckId: check.id } });
     const benefits = await manager.getRepository(EligibilityBenefit).find({ where: { tenantId: check.tenantId, eligibilityCheckId: check.id } });
@@ -461,6 +448,58 @@ export class EligibilityService {
     check.fhirProjection = response;
     check.fhirCoverageEligibilityResponseId = String(response.id);
     await manager.getRepository(EligibilityCheck).save(check);
+  }
+
+  private async attachDownstreamHandoff<T extends EligibilityResultDto>(
+    tenantId: string,
+    visitId: string,
+    actor: AuthenticatedUser,
+    result: T,
+  ): Promise<T & { downstreamHandoff: EligibilityDownstreamHandoffResult | null }> {
+    const handoff = await this.runDownstreamHandoff(tenantId, visitId, actor, {
+      id: result.id,
+      outcome: result.outcome,
+      authRequired: result.authRequired,
+      department: result.department,
+    });
+    return {
+      ...result,
+      caseId: handoff?.caseId ?? result.caseId,
+      downstreamHandoff: handoff,
+    };
+  }
+
+  private async runDownstreamHandoff(
+    tenantId: string,
+    visitId: string,
+    actor: AuthenticatedUser,
+    check: {
+      id: string;
+      outcome: string;
+      authRequired: boolean | null | undefined;
+      department?: string;
+    },
+  ): Promise<EligibilityDownstreamHandoffResult | null> {
+    if (!this.downstreamHandoff) return null;
+    const visit = await this.getVisit(tenantId, visitId);
+    const coverage = visit.coverage as Coverage | null;
+    // Canonical Prisma Visit sync is mandatory; EligibilityError
+    // CANONICAL_ELIGIBILITY_SYNC_FAILED must propagate (not swallowed as BLOCKED).
+    return this.downstreamHandoff.execute({
+      tenantId,
+      visitId,
+      eligibilityCheckId: check.id,
+      outcome: check.outcome,
+      department: check.department ?? visit.department,
+      authRequired: check.authRequired ?? null,
+      coverageId: visit.coverageId,
+      payerId: coverage?.payerId ?? null,
+      patientId: visit.patientId,
+      facilityId: visit.facilityId,
+      requestedCptCode: visit.requestedCptCode,
+      serviceDescription: visit.serviceDescription,
+      actorUserId: actor.id,
+    });
   }
 
   private assertFhir(resource: Record<string, unknown>): void {

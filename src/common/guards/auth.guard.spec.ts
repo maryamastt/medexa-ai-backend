@@ -99,6 +99,44 @@ describe('AuthGuard', () => {
     expect((request.user as { id: string }).id).toBe('user-id');
   });
 
+  it('rejects when x-tenant-id does not match the resolved account tenant', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.headers = {
+      'x-user-sub': 'eligibility-qa-reviewer',
+      'x-tenant-id': '11111111-1111-4111-8111-111111111111',
+    };
+    accounts.findByCognitoSub.mockResolvedValue({
+      id: 'user-id',
+      tenant: { id: '0ba0e864-a355-4ee1-8542-1c7f2f3ca492' },
+    });
+
+    await expect(guard.canActivate(context)).rejects.toThrow('User not found');
+    expect(request.user).toBeUndefined();
+  });
+
+  it('accepts Eligibility QA forced identity when tenant header matches', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    const qaTenant = '0ba0e864-a355-4ee1-8542-1c7f2f3ca492';
+    request.headers = {
+      'x-user-sub': 'eligibility-qa-reviewer',
+      'x-tenant-id': qaTenant,
+    };
+    accounts.findByCognitoSub.mockResolvedValue({
+      id: 'user-id',
+      tenant: { id: qaTenant },
+      permissions: ['eligibility:read'],
+      role: { name: 'ELIGIBILITY_QA_ADMIN' },
+    });
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).toHaveBeenCalledWith(
+      'eligibility-qa-reviewer',
+    );
+    expect((request.user as { tenant: { id: string } }).tenant.id).toBe(
+      qaTenant,
+    );
+  });
+
   it('handles array x-user-sub headers', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
     request.headers = { 'x-user-sub': ['array-user', 'other'] };

@@ -20,6 +20,8 @@ function baseCase(overrides: Partial<CaseAssemblyContext> = {}): CaseAssemblyCon
     payerId: 'payer-1',
     coverageId: null,
     visitId: 'visit-1',
+    patientId: 'patient-1',
+    encounterId: null,
     status: CaseStatus.Approved,
     submissionStatus: 'NotReady' as CaseAssemblyContext['submissionStatus'],
     createdAt: new Date(),
@@ -43,10 +45,12 @@ function baseCase(overrides: Partial<CaseAssemblyContext> = {}): CaseAssemblyCon
       id: 'visit-1',
       tenantId: 'tenant-1',
       eligibilityState: EligibilityOutcome.Eligible,
+      eligibilityReference: '22222222-2222-4222-8222-222222222222',
       createdAt: new Date(),
       updatedAt: new Date(),
       deletedAt: null,
     },
+    eligibilityReference: '22222222-2222-4222-8222-222222222222',
     diagnoses: [
       {
         id: 'dx-1',
@@ -150,10 +154,20 @@ describe('assembly-gates (WP-71)', () => {
     );
   });
 
-  it('eligibility gate requires Eligible or Bypassed', () => {
+  it('eligibility gate requires Eligible/Bypassed and matching non-blank check refs', () => {
     expect(() =>
       assertCaseEligibilityVerified(
         baseCase({ visit: { ...baseCase().visit!, eligibilityState: EligibilityOutcome.Pending } }),
+      ),
+    ).toThrow();
+    expect(() =>
+      assertCaseEligibilityVerified(baseCase({ eligibilityReference: '' })),
+    ).toThrow();
+    expect(() =>
+      assertCaseEligibilityVerified(
+        baseCase({
+          eligibilityReference: '33333333-3333-4333-8333-333333333333',
+        }),
       ),
     ).toThrow();
     expect(() => assertCaseEligibilityVerified(baseCase())).not.toThrow();

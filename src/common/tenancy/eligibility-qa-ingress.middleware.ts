@@ -8,6 +8,7 @@ import type { NextFunction, Request, Response } from 'express';
 import {
   TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY,
   TEMPORARY_ELIGIBILITY_QA_INGRESS_REQUIRED,
+  TEMPORARY_ELIGIBILITY_QA_TENANT_ID,
   TEMPORARY_ELIGIBILITY_QA_USER_SUB,
 } from './eligibility-qa-ingress-credentials';
 import {
@@ -15,6 +16,7 @@ import {
   isEligibilityQaIngressPath,
   safeEqualText,
 } from './eligibility-qa-ingress';
+import { isUuid } from './tenant-context';
 
 /**
  * Eligibility QA ingress gate.
@@ -26,7 +28,8 @@ import {
  * - Eligibility Check-In paths require x-medexa-eligibility-qa-key
  * - Uses temporary backend constants (not ECS Secrets Manager JSON keys)
  * - Missing/invalid key => UnauthorizedException (fail closed)
- * - Client x-user-sub is ignored; identity is forced to the QA user sub
+ * - Client x-user-sub / x-tenant-id are ignored; forced to QA constants
+ * - Must run before TenantContextMiddleware (see AppModule.configure)
  * - Routes remain AuthGuard-protected (not @Public)
  */
 @Injectable()
@@ -74,9 +77,17 @@ export class EligibilityQaIngressMiddleware implements NestMiddleware {
       );
     }
 
-    const qaSub = TEMPORARY_ELIGIBILITY_QA_USER_SUB;
-    // Force controlled identity — browser/client x-user-sub cannot choose the actor.
+    const qaSub = TEMPORARY_ELIGIBILITY_QA_USER_SUB?.trim() ?? '';
+    const qaTenant = TEMPORARY_ELIGIBILITY_QA_TENANT_ID?.trim() ?? '';
+    if (!qaSub || !isUuid(qaTenant)) {
+      throw new UnauthorizedException(
+        'Eligibility QA identity is not configured',
+      );
+    }
+
+    // Force controlled identity + tenant — browser/client headers cannot choose them.
     req.headers['x-user-sub'] = qaSub;
+    req.headers['x-tenant-id'] = qaTenant;
     next();
   }
 }
