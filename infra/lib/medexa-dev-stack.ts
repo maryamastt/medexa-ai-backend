@@ -15,8 +15,11 @@ import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as ecrassets from 'aws-cdk-lib/aws-ecr-assets';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kms from 'aws-cdk-lib/aws-kms';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 
@@ -84,6 +87,37 @@ export class MedexaDevStack extends Stack {
         },
       ],
     });
+    vpc.addGatewayEndpoint('S3GatewayEndpoint', {
+      service: ec2.GatewayVpcEndpointAwsService.S3,
+    });
+
+    const clinicalStorageKey = new kms.Key(this, 'ClinicalStorageKey', {
+      alias: 'alias/medexa-dev-clinical-storage',
+      description: 'Encrypts Medexa development clinical documents and audio',
+      enableKeyRotation: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    const clinicalStorageBucket = new s3.Bucket(this, 'ClinicalStorageBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.KMS,
+      encryptionKey: clinicalStorageKey,
+      enforceSSL: true,
+      versioned: true,
+      lifecycleRules: [
+        {
+          abortIncompleteMultipartUploadAfter: Duration.days(1),
+          noncurrentVersionExpiration: Duration.days(30),
+        },
+      ],
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+    const applicationEventBus = new events.EventBus(
+      this,
+      'ApplicationEventBus',
+      {
+        eventBusName: 'medexa-dev-events',
+      },
+    );
 
     const vpcLinkSecurityGroup = new ec2.SecurityGroup(
       this,
@@ -206,6 +240,59 @@ export class MedexaDevStack extends Stack {
       },
     );
 
+    const transcribeDataAccessRole = new iam.Role(
+      this,
+      'TranscribeDataAccessRole',
+      {
+        assumedBy: new iam.ServicePrincipal('transcribe.amazonaws.com'),
+        description:
+          'Allows Amazon Transcribe jobs to read and write encrypted Medexa clinical storage',
+      },
+    );
+    clinicalStorageBucket.grantReadWrite(transcribeDataAccessRole);
+    clinicalStorageKey.grantEncryptDecrypt(transcribeDataAccessRole);
+
+    clinicalStorageBucket.grantReadWrite(taskDefinition.taskRole);
+    clinicalStorageKey.grantEncryptDecrypt(taskDefinition.taskRole);
+    applicationEventBus.grantPutEventsTo(taskDefinition.taskRole);
+    taskDefinition.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ['states:StartExecution'],
+        resources: [
+          `arn:aws:states:${this.region}:${this.account}:stateMachine:medexa-dev-*`,
+        ],
+      }),
+    );
+    taskDefinition.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ['states:SendTaskSuccess'],
+        resources: ['*'],
+      }),
+    );
+    taskDefinition.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          'transcribe:StartTranscriptionJob',
+          'transcribe:GetTranscriptionJob',
+          'transcribe:DeleteTranscriptionJob',
+        ],
+        resources: ['*'],
+      }),
+    );
+    taskDefinition.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ['iam:PassRole'],
+        resources: [transcribeDataAccessRole.roleArn],
+        conditions: {
+          StringEquals: {
+            'iam:PassedToService': 'transcribe.amazonaws.com',
+          },
+        },
+      }),
+    );
+
+    const enableBedrock =
+      this.node.tryGetContext('enableBedrock') === 'true';
     const bedrockActions = [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -222,27 +309,29 @@ export class MedexaDevStack extends Stack {
       },
     ];
 
-    for (const { profileId, foundationModelId } of bedrockModels) {
-      const profileArn = `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${profileId}`;
-      taskDefinition.taskRole.addToPrincipalPolicy(
-        new iam.PolicyStatement({
-          actions: bedrockActions,
-          resources: [profileArn],
-        }),
-      );
+    if (enableBedrock) {
+      for (const { profileId, foundationModelId } of bedrockModels) {
+        const profileArn = `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${profileId}`;
+        taskDefinition.taskRole.addToPrincipalPolicy(
+          new iam.PolicyStatement({
+            actions: bedrockActions,
+            resources: [profileArn],
+          }),
+        );
 
-      taskDefinition.taskRole.addToPrincipalPolicy(
-        new iam.PolicyStatement({
-          actions: bedrockActions,
-          resources: bedrockDestinationRegions.map(
-            (region) =>
-              `arn:aws:bedrock:${region}::foundation-model/${foundationModelId}`,
-          ),
-          conditions: {
-            StringEquals: { 'bedrock:InferenceProfileArn': profileArn },
-          },
-        }),
-      );
+        taskDefinition.taskRole.addToPrincipalPolicy(
+          new iam.PolicyStatement({
+            actions: bedrockActions,
+            resources: bedrockDestinationRegions.map(
+              (region) =>
+                `arn:aws:bedrock:${region}::foundation-model/${foundationModelId}`,
+            ),
+            conditions: {
+              StringEquals: { 'bedrock:InferenceProfileArn': profileArn },
+            },
+          }),
+        );
+      }
     }
 
     taskDefinition.taskRole.addToPrincipalPolicy(
@@ -260,8 +349,17 @@ export class MedexaDevStack extends Stack {
       BACKEND_ENV_SECRET_NAME,
     );
     backendEnvSecret.grantRead(taskDefinition.obtainExecutionRole());
+    const infrastructureEnvironmentKeys = new Set([
+      'S3_DOCUMENTS_BUCKET',
+      'S3_DOCUMENTS_KMS_KEY_ID',
+      'EVENT_BUS_NAME',
+    ]);
     const containerSecrets = Object.fromEntries(
-      BACKEND_ENV_SECRET_KEYS.map((key) => [
+      BACKEND_ENV_SECRET_KEYS.filter(
+        (key) =>
+          !infrastructureEnvironmentKeys.has(key) &&
+          (enableBedrock || !key.startsWith('BEDROCK_')),
+      ).map((key) => [
         key,
         ecs.Secret.fromSecretsManager(backendEnvSecret, key),
       ]),
@@ -289,6 +387,19 @@ export class MedexaDevStack extends Stack {
       containerPort: 3000,
       protocol: ecs.Protocol.TCP,
     });
+    container.addEnvironment(
+      'S3_DOCUMENTS_BUCKET',
+      clinicalStorageBucket.bucketName,
+    );
+    container.addEnvironment(
+      'S3_DOCUMENTS_KMS_KEY_ID',
+      clinicalStorageKey.keyArn,
+    );
+    container.addEnvironment(
+      'TRANSCRIBE_DATA_ACCESS_ROLE_ARN',
+      transcribeDataAccessRole.roleArn,
+    );
+    container.addEnvironment('EVENT_BUS_NAME', applicationEventBus.eventBusName);
 
     const service = new ecs.FargateService(this, 'ApiService', {
       cluster,
@@ -616,6 +727,23 @@ export class MedexaDevStack extends Stack {
     });
     new CfnOutput(this, 'BackendEnvSecretName', {
       value: BACKEND_ENV_SECRET_NAME,
+    });
+    new CfnOutput(this, 'ClinicalStorageBucketName', {
+      value: clinicalStorageBucket.bucketName,
+    });
+    new CfnOutput(this, 'ClinicalStorageKmsKeyArn', {
+      value: clinicalStorageKey.keyArn,
+    });
+    new CfnOutput(this, 'TranscribeDataAccessRoleArn', {
+      value: transcribeDataAccessRole.roleArn,
+    });
+    new CfnOutput(this, 'ApplicationEventBusName', {
+      value: applicationEventBus.eventBusName,
+    });
+    new CfnOutput(this, 'AllowedStateMachineArnPattern', {
+      value: `arn:aws:states:${this.region}:${this.account}:stateMachine:medexa-dev-*`,
+      description:
+        'ECS may start future state machines whose names begin with medexa-dev-',
     });
     new CfnOutput(this, 'CloudWatchDashboardUrl', {
       value: `https://${this.region}.console.aws.amazon.com/cloudwatch/home?region=${this.region}#dashboards:name=${dashboardName}`,
