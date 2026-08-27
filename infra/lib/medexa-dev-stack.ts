@@ -350,11 +350,22 @@ export class MedexaDevStack extends Stack {
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
       apiName: 'medexa-dev-health',
       description:
-        'Synthetic-only health endpoint; business routes intentionally disabled',
+        'Health/ops plus narrow Eligibility QA Check-In routes; other business APIs stay unpublished',
       corsPreflight: {
         allowOrigins: ['*'],
-        allowMethods: [apigwv2.CorsHttpMethod.GET],
-        allowHeaders: ['authorization', 'content-type', 'x-correlation-id'],
+        allowMethods: [
+          apigwv2.CorsHttpMethod.GET,
+          apigwv2.CorsHttpMethod.POST,
+          apigwv2.CorsHttpMethod.OPTIONS,
+        ],
+        allowHeaders: [
+          'authorization',
+          'content-type',
+          'x-correlation-id',
+          'idempotency-key',
+          'x-eligibility-scenario',
+          'x-medexa-eligibility-qa-key',
+        ],
       },
     });
     const defaultStage = httpApi.defaultStage?.node
@@ -392,6 +403,74 @@ export class MedexaDevStack extends Stack {
         integration: albIntegration,
       });
     }
+
+    // Narrow Eligibility QA surface only. Nest EligibilityQaIngressMiddleware
+    // requires x-medexa-eligibility-qa-key and forces the QA user sub using
+    // temporary backend constants (Secrets Manager migration later).
+    const eligibilityQaRoutes: Array<{
+      path: string;
+      methods: apigwv2.HttpMethod[];
+    }> = [
+      {
+        path: '/api/v1/patients/lookup',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      { path: '/api/v1/facilities', methods: [apigwv2.HttpMethod.GET] },
+      { path: '/api/v1/coverages', methods: [apigwv2.HttpMethod.GET] },
+      {
+        path: '/api/v1/visits',
+        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      },
+      { path: '/api/v1/visits/{visitId}', methods: [apigwv2.HttpMethod.GET] },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility',
+        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/history',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/benefits',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/resolve',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/bypass',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/visits/{visitId}/eligibility/reconcile',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/reviewer-inbox/eligibility',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+      {
+        path: '/api/v1/reviewer-inbox/eligibility/{reviewId}/resolve',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/api/v1/eligibility/status',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+    ];
+    for (const route of eligibilityQaRoutes) {
+      httpApi.addRoutes({
+        path: route.path,
+        methods: route.methods,
+        integration: albIntegration,
+      });
+    }
+
+    new CfnOutput(this, 'EligibilityQaApiNote', {
+      value:
+        'Eligibility QA routes require the Nest temporary QA ingress header; FE aws-qa proxy injects it server-side from local env.',
+    });
 
     container.addEnvironment('OPS_API_ID', httpApi.apiId);
     container.addEnvironment('OPS_ECS_CLUSTER', cluster.clusterName);

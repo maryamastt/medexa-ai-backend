@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module';
 import { CommonModule } from './common/common.module';
+import { EligibilityQaIngressMiddleware } from './common/tenancy/eligibility-qa-ingress.middleware';
 import { TenantContextMiddleware } from './common/tenancy/tenant-context.middleware';
 import { AuthGuard } from './common/guards/auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
@@ -66,6 +67,10 @@ import { OpsModule } from './modules/ops/ops.module';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(TenantContextMiddleware).forRoutes('*');
+    // EligibilityQaIngressMiddleware must run before TenantContextMiddleware so
+    // AWS QA can force x-user-sub + x-tenant-id prior to tenancy resolution.
+    consumer
+      .apply(EligibilityQaIngressMiddleware, TenantContextMiddleware)
+      .forRoutes('*');
   }
 }
