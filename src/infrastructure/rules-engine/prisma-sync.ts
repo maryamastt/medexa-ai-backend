@@ -166,11 +166,11 @@ export class RulesPrismaSync implements OnModuleInit {
         id: row.id,
         tenantId: row.tenantId,
         divergenceId: row.divergenceId,
-        categoryKey: row.categoryKey,
+        categoryKey: row.category,
         notes: row.notes,
         rulesEngineChange: row.rulesEngineChange,
         createdRuleId: row.createdRuleId,
-        resolvedBy: row.resolvedBy,
+        resolvedBy: row.resolvedById,
       });
     }
   }
@@ -297,6 +297,7 @@ export class RulesPrismaSync implements OnModuleInit {
         shortLabel: row.shortLabel,
         citation: row.citation,
         summary: row.summary,
+        fullText: row.summary || row.citation,
       },
       update: {
         category: row.category,
@@ -304,46 +305,38 @@ export class RulesPrismaSync implements OnModuleInit {
         shortLabel: row.shortLabel,
         citation: row.citation,
         summary: row.summary,
+        fullText: row.summary || row.citation,
       },
     });
   }
 
   async persistDivergence(row: DivergenceRow): Promise<void> {
     if (!this.live) return;
-    if (!isUuid(row.tenantId)) return;
-    await this.prisma!.divergence.upsert({
-      where: { id: row.id },
-      create: {
-        id: row.id,
-        tenantId: row.tenantId,
-        caseId: row.caseId && isUuid(row.caseId) ? row.caseId : null,
-        agent: row.agent,
-        payer: row.payer,
-        status: row.status,
-        detectedAt: new Date(),
-      },
-      update: { status: row.status, payer: row.payer },
-    });
+    // Schema requires caseId + shadowComparisonId; in-memory DivergenceRow has neither reliably.
+    if (!isUuid(row.tenantId) || !row.caseId || !isUuid(row.caseId)) return;
+    this.log.debug(
+      `persistDivergence skipped for ${row.id} (shadowComparisonId required by Prisma Divergence)`,
+    );
   }
 
   async persistResolution(row: DivergenceResolutionRow): Promise<void> {
     if (!this.live) return;
-    if (!isUuid(row.tenantId)) return;
+    if (!isUuid(row.tenantId) || !isUuid(row.resolvedBy)) return;
     await this.prisma!.divergenceResolution.upsert({
       where: { id: row.id },
       create: {
         id: row.id,
         tenantId: row.tenantId,
         divergenceId: row.divergenceId,
-        categoryKey: row.categoryKey,
+        category: row.categoryKey,
         notes: row.notes,
         rulesEngineChange: row.rulesEngineChange,
-        createdRuleId: row.createdRuleId,
-        resolvedBy: row.resolvedBy,
+        createdRuleId: row.createdRuleId ?? undefined,
+        resolvedById: row.resolvedBy,
       },
       update: {
         rulesEngineChange: row.rulesEngineChange,
-        createdRuleId: row.createdRuleId,
+        createdRuleId: row.createdRuleId ?? undefined,
         notes: row.notes,
       },
     });
@@ -355,19 +348,13 @@ export class RulesPrismaSync implements OnModuleInit {
     asOf: string,
     layers: Array<{ layer: string; outcome: string; citations: Array<{ ruleId: string | null }> }>,
   ): Promise<void> {
-    if (!this.live || !tenantId || !isUuid(tenantId)) return;
-    for (const layer of layers) {
-      const ruleId = layer.citations.find((c) => c.ruleId)?.ruleId ?? null;
-      await this.prisma!.ruleLayerResult.create({
-        data: {
-          tenantId,
-          caseId,
-          layer: layer.layer,
-          outcome: layer.outcome,
-          ruleId,
-          asOf: dateField(asOf)!,
-        },
-      });
-    }
+    // RuleLayerResult is auth-request scoped (authorizationRequestId + ruleId required).
+    // Group K evaluate passes case-level layers without an auth request — skip DB write.
+    void tenantId;
+    void caseId;
+    void asOf;
+    void layers;
+    if (!this.live) return;
+    this.log.debug('persistLayerResults skipped (RuleLayerResult requires authorizationRequestId)');
   }
 }

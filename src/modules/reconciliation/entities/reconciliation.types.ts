@@ -55,6 +55,14 @@ export interface RemittanceEntity {
   receivedAt: Date;
   parseStatus: ParseStatus;
   parseError?: string | null;
+  /** Doc era extras for round-trip into agent input (quantity/type/start + parseErrors). */
+  eraMeta?: {
+    parseErrors?: string[];
+    lines?: Record<
+      string,
+      { quantity?: number | null; type?: string | null; start?: string | null }
+    >;
+  } | null;
   createdAt: Date;
   updatedAt: Date;
   lines?: RemitLineEntity[];

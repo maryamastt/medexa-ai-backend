@@ -5,6 +5,7 @@ export enum ParseStatus {
   QUARANTINED = 'QUARANTINED',
 }
 
+/** Line-level ERA status (WP-80/81). Claim rollup reuses the same values (WP-82). */
 export enum RemitLineStatus {
   MATCHED = 'MATCHED',
   UNDERPAID = 'UNDERPAID',
@@ -12,12 +13,9 @@ export enum RemitLineStatus {
   UNMATCHED = 'UNMATCHED',
 }
 
-export enum ReconStatus {
-  MATCHED = 'MATCHED',
-  UNDERPAID = 'UNDERPAID',
-  SHORT_PAID = 'SHORT_PAID',
-  UNMATCHED = 'UNMATCHED',
-}
+/** Claim-level reconciliation status — same members as RemitLineStatus (worst-line rollup). */
+export const ReconStatus = RemitLineStatus;
+export type ReconStatus = RemitLineStatus;
 
 export enum InvestigationStatus {
   NONE = 'NONE',
@@ -74,27 +72,3 @@ export enum SubmissionStatus {
   REJECTED = 'REJECTED',
 }
 
-export enum DenialCategory {
-  AUTHORIZATION = 'AUTHORIZATION',
-  MEDICAL_NECESSITY = 'MEDICAL_NECESSITY',
-  BENEFIT_LIMIT = 'BENEFIT_LIMIT',
-  CODING = 'CODING',
-  ELIGIBILITY = 'ELIGIBILITY',
-  TIMELY_FILING = 'TIMELY_FILING',
-}
-
-export enum DenialFamily {
-  CODE = 'CODE',
-  AUTH = 'AUTH',
-  DOCS = 'DOCS',
-  ELIG = 'ELIG',
-  COV = 'COV',
-}
-
-export enum AppealStatus {
-  DRAFT = 'DRAFT',
-  SUBMITTED = 'SUBMITTED',
-  WON = 'WON',
-  LOST = 'LOST',
-  EXPIRED = 'EXPIRED',
-}

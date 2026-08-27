@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { CommonModule } from '../../common/common.module';
+import { QueueModule } from '../../infrastructure/queue/queue.module';
 import { DenialsModule } from '../denials/denials.module';
 import { ReconciliationController } from './reconciliation.controller';
 import { ReconciliationRepository } from './reconciliation.repository';
@@ -13,8 +15,10 @@ import { RemittanceIngestService } from './services/remittance-ingest.service';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
 
+import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
+
 @Module({
-  imports: [DenialsModule],
+  imports: [CommonModule, QueueModule, DenialsModule],
   controllers: [ReconciliationController],
   providers: [
     ReconciliationService,
@@ -28,6 +32,7 @@ import { VarianceService } from './services/variance.service';
     PaymentPostingService,
     VarianceService,
     AppealScoringService,
+    RemittanceQueueConsumer,
   ],
   exports: [ReconciliationService, ReconciliationAgent],
 })

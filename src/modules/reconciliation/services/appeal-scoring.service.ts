@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DenialFamily, VarianceReasonCode } from '../enums';
+import { VarianceReasonCode } from '../enums';
 
 export const DENIAL_CODE_FAMILY: Record<string, string> = {
   'CO-45': 'contractual_write_off',
@@ -62,19 +62,6 @@ export class AppealScoringService {
     const family = this.familyForLine(denialCode, adjustmentReason);
     if (!family) return VarianceReasonCode.PAYER_ERROR;
     return REASON_CODE_FOR_FAMILY[family] ?? VarianceReasonCode.PAYER_ERROR;
-  }
-
-  mapFamilyToDenialFamily(family: string | null): DenialFamily {
-    switch (family) {
-      case 'denied':
-        return DenialFamily.CODE;
-      case 'contractual_write_off':
-        return DenialFamily.COV;
-      case 'payer_error':
-        return DenialFamily.AUTH;
-      default:
-        return DenialFamily.CODE;
-    }
   }
 
   appealWindowDays(tenantSettings?: Record<string, unknown>): number {

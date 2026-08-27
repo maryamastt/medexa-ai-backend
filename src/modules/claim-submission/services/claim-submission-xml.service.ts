@@ -9,7 +9,6 @@ import {
   type ClaimSubmission,
   type Encounter,
   type Patient,
-  type Payer,
   type Resubmission,
   type ServiceLine,
   type Tenant,
@@ -41,7 +40,7 @@ export type XmlCaseContext = CaseAssemblyContext & {
 
 export type SubmissionXmlFields = {
   claimId: string;
-  payer: Payer;
+  payer: XmlCaseContext['payer'];
   tpa?: Tpa | null;
   grossAed: Decimal;
   patientShareAed: Decimal;

@@ -3,10 +3,11 @@
  * Claim Submission persistence + API status mapping:
  *   ./claim-submission/status-mapping.ts
  */
+/** LLD §6.8 / SOW Group L — Shadow | Assist | Autonomous per agent × payer. */
 export enum AgentMode {
-  AUTOMATIC = 'AUTOMATIC',
-  ASSISTED = 'ASSISTED',
-  MANUAL = 'MANUAL',
+  SHADOW = 'SHADOW',
+  ASSIST = 'ASSIST',
+  AUTONOMOUS = 'AUTONOMOUS',
 }
 
 export enum DecisionOutcome {

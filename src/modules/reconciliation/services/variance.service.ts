@@ -7,9 +7,6 @@ import {
   VarianceEntity,
 } from '../entities/reconciliation.types';
 import {
-  AppealStatus,
-  DenialCategory,
-  DenialFamily,
   PaymentStatus,
   RemitLineStatus,
   VarianceReasonCode,
@@ -57,7 +54,8 @@ export interface ResolveVarianceInput {
 
 export interface ResolveVarianceResult {
   resolvedVariance: VarianceEntity;
-  appealStatusUpdate?: AppealStatus;
+  /** Hint for denials module when variance had an appealId — recon facade does not apply it. */
+  appealStatusUpdate?: 'WON' | 'LOST';
   auditPayload: Record<string, unknown>;
 }
 
@@ -291,10 +289,10 @@ export class VarianceService {
       updatedAt: now,
     };
 
-    let appealStatusUpdate: AppealStatus | undefined;
+    let appealStatusUpdate: 'WON' | 'LOST' | undefined;
     if (input.variance.appealId) {
       appealStatusUpdate =
-        input.resolution === VarianceStatus.RECOVERED ? AppealStatus.WON : AppealStatus.LOST;
+        input.resolution === VarianceStatus.RECOVERED ? 'WON' : 'LOST';
     }
 
     const auditPayload = {

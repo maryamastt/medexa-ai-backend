@@ -59,13 +59,31 @@ describe('AuthGuard', () => {
     expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
   });
 
-  it('requires x-user-sub on protected APIs', async () => {
+  it('soft-auths without x-user-sub when AUTH_REQUIRED is unset', async () => {
+    const prev = process.env.AUTH_REQUIRED;
+    delete process.env.AUTH_REQUIRED;
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.url = '/api/v1/reconciliation';
+    request.headers = { 'x-tenant-id': 'tenant-default' };
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+    expect((request.user as { tenant: { id: string } }).tenant.id).toBe(
+      '00000000-0000-4000-8000-000000000001',
+    );
+    process.env.AUTH_REQUIRED = prev;
+  });
+
+  it('requires x-user-sub when AUTH_REQUIRED=true', async () => {
+    const prev = process.env.AUTH_REQUIRED;
+    process.env.AUTH_REQUIRED = 'true';
     reflector.getAllAndOverride.mockReturnValue(false);
     request.url = '/api/v1/visits';
     request.headers = {};
 
     await expect(guard.canActivate(context)).rejects.toThrow('Missing user identity');
     expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+    process.env.AUTH_REQUIRED = prev;
   });
 
   it('loads the account from x-user-sub', async () => {
@@ -93,13 +111,28 @@ describe('AuthGuard', () => {
     expect(accounts.findByCognitoSub).toHaveBeenCalledWith('array-user');
   });
 
-  it('rejects unknown users', async () => {
+  it('rejects unknown users when AUTH_REQUIRED=true', async () => {
+    const prev = process.env.AUTH_REQUIRED;
+    process.env.AUTH_REQUIRED = 'true';
     reflector.getAllAndOverride.mockReturnValue(false);
     request.headers = { 'x-user-sub': 'missing-user' };
     accounts.findByCognitoSub.mockResolvedValue(null);
 
     await expect(guard.canActivate(context)).rejects.toThrow('User not found');
     expect(request.user).toBeUndefined();
+    process.env.AUTH_REQUIRED = prev;
+  });
+
+  it('soft-auths unknown users when AUTH_REQUIRED is unset', async () => {
+    const prev = process.env.AUTH_REQUIRED;
+    delete process.env.AUTH_REQUIRED;
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.headers = { 'x-user-sub': 'missing-user', 'x-tenant-id': 't-1' };
+    accounts.findByCognitoSub.mockResolvedValue(null);
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect((request.user as { cognitoSub: string }).cognitoSub).toBe('missing-user');
+    process.env.AUTH_REQUIRED = prev;
   });
 });
 

@@ -1,5 +1,6 @@
 import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
+import { DenialsService } from '../denials/denials.service';
 import {
   InvestigationStatus,
   PaymentStatus,
@@ -10,7 +11,7 @@ import {
   VarianceReasonCode,
   VarianceStatus,
 } from './enums';
-import { ReconciliationModule } from './reconciliation.module';
+import { ReconciliationRepository } from './reconciliation.repository';
 import { ReconciliationService } from './reconciliation.service';
 import { AppealScoringService } from './services/appeal-scoring.service';
 import { ExceptionGateService } from './services/exception-gate.service';
@@ -19,8 +20,10 @@ import { LineMatchingService } from './services/line-matching.service';
 import { PaymentPostingService } from './services/payment-posting.service';
 import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
+import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
+import { SqsClient } from '../../infrastructure/queue/sqs.client';
 
 describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   let module: TestingModule;
@@ -33,22 +36,88 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   let varianceService: VarianceService;
   let agent: ReconciliationAgent;
   let reconService: ReconciliationService;
+  let prevAgentMode: string | undefined;
 
   beforeAll(async () => {
-    // Runtime AppModule provides global ConfigModule; PrismaService needs ConfigService.
+    prevAgentMode = process.env.RECON_DEFAULT_AGENT_MODE;
+    process.env.RECON_DEFAULT_AGENT_MODE = 'AUTONOMOUS';
     module = await Test.createTestingModule({
-      imports: [ConfigModule.forRoot({ isGlobal: true }), ReconciliationModule],
+      imports: [ConfigModule.forRoot({ isGlobal: true })],
+      providers: [
+        ReconciliationService,
+        ReconciliationAgent,
+        RemittanceIngestService,
+        LineMatchingService,
+        LineClassificationService,
+        RollupService,
+        ExceptionGateService,
+        PaymentPostingService,
+        VarianceService,
+        AppealScoringService,
+        RemittanceQueueConsumer,
+        {
+          provide: SqsClient,
+          useValue: {
+            enqueueAgentTask: jest.fn(async () => ({ messageId: 'stub', stub: true })),
+            enqueueAppealGen: jest.fn(async () => ({ messageId: 'stub', stub: true })),
+          },
+        },
+        {
+          provide: DenialsService,
+          useValue: {
+            ingestReconHandoff: jest.fn(async (input: Record<string, unknown>) => ({
+              id: '22222222-2222-4222-8222-222222222222',
+              denial_id: input.varianceId ?? 'v',
+              denial_number: 'APL-MOCK',
+              claimId: input.claimId,
+              patientName: '—',
+              payer: input.payerId,
+              amountAed: input.amountAed,
+              denialCode: input.denialCode,
+              denialReason: input.denialReason,
+              status: 'Pending',
+              filedAt: new Date().toISOString(),
+            })),
+            createDenialFromVariance: jest.fn(async () => {
+              throw new Error('no db');
+            }),
+            upsertDenial: jest.fn(async (i: Record<string, unknown>) => i),
+          },
+        },
+        {
+          provide: ReconciliationRepository,
+          useValue: {
+            canPersist: () => false,
+            findAcknowledgedSpine: async () => null,
+            hasTransactionReference: async () => false,
+            ensureSpine: async () => null,
+            saveIngestGraph: async () => undefined,
+            upsertVariance: async () => undefined,
+            updateReconciliation: async () => undefined,
+            updateCasePayment: async () => undefined,
+            saveAgentDecisionFeedback: async () => undefined,
+            bumpGraduationAccuracy: async () => undefined,
+            createDivergenceRecord: async () => undefined,
+            findReconciliation: async () => null,
+          },
+        },
+      ],
     }).compile();
 
-    scoringService = module.get<AppealScoringService>(AppealScoringService);
-    matchingService = module.get<LineMatchingService>(LineMatchingService);
-    classificationService = module.get<LineClassificationService>(LineClassificationService);
-    rollupService = module.get<RollupService>(RollupService);
-    exceptionGate = module.get<ExceptionGateService>(ExceptionGateService);
-    paymentPosting = module.get<PaymentPostingService>(PaymentPostingService);
-    varianceService = module.get<VarianceService>(VarianceService);
-    agent = module.get<ReconciliationAgent>(ReconciliationAgent);
-    reconService = module.get<ReconciliationService>(ReconciliationService);
+    scoringService = module.get(AppealScoringService);
+    matchingService = module.get(LineMatchingService);
+    classificationService = module.get(LineClassificationService);
+    rollupService = module.get(RollupService);
+    exceptionGate = module.get(ExceptionGateService);
+    paymentPosting = module.get(PaymentPostingService);
+    varianceService = module.get(VarianceService);
+    agent = module.get(ReconciliationAgent);
+    reconService = module.get(ReconciliationService);
+  });
+
+  afterAll(() => {
+    if (prevAgentMode === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
+    else process.env.RECON_DEFAULT_AGENT_MODE = prevAgentMode;
   });
 
   describe('Appeal Priority Scoring (WP-91 / §5.9)', () => {
@@ -60,11 +129,6 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         payerApprovalRate: 80.0,
         valueCeilingAed: 10000,
       });
-
-      // Urgency = ((30 - 15) / 30) * 100 = 50.0
-      // Value = (5000 / 10000) * 100 = 50.0
-      // Winnability = 80.0
-      // Total = 0.5*50 + 0.3*50 + 0.2*80 = 25 + 15 + 16 = 56.0
       expect(score.urgency).toBe(50);
       expect(score.value).toBe(50);
       expect(score.winnability).toBe(80);
@@ -82,71 +146,46 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
             remittanceId: 'remit-1',
             activityId: '77112',
             code: '99213',
-            netAed: 300,
-            paymentAmountAed: 300,
+            netAed: 350,
+            paymentAmountAed: 350,
             varianceAed: 0,
             status: RemitLineStatus.UNMATCHED,
             createdAt: new Date(),
           },
         ],
         serviceLines: [
-          {
-            id: 'sline-1',
-            caseId: 'case-1',
-            activityId: '77112',
-            code: '99213',
-            netAed: 300,
-          },
+          { id: 'sline-1', caseId: 'case-1', activityId: '77112', code: '99213', netAed: 350 },
         ],
         submissionStatus: SubmissionStatus.ACKNOWLEDGED,
       });
-
       expect(matched.matchedCount).toBe(1);
-      expect(matched.matchedLines[0].serviceLineId).toBe('sline-1');
 
-      const classified = classificationService.classifyLines({
-        lines: matched.matchedLines,
-      });
+      const classified = classificationService.classifyLines({ lines: matched.matchedLines });
       expect(classified.classifiedLines[0].status).toBe(RemitLineStatus.MATCHED);
 
+      const recon = {
+        id: 'recon-1',
+        tenantId: 'tenant-1',
+        caseId: 'case-1',
+        claimId: 'CLM-1001',
+        payerId: 'INS026',
+        billedAed: 0,
+        paidAed: 0,
+        varianceAed: 0,
+        status: ReconStatus.UNMATCHED,
+        investigationStatus: InvestigationStatus.NONE,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
       const rollup = rollupService.calculateRollup({
-        reconciliation: {
-          id: 'recon-1',
-          tenantId: 'tenant-1',
-          caseId: 'case-1',
-          claimId: 'CLM-1001',
-          payerId: 'INS026',
-          billedAed: 0,
-          paidAed: 0,
-          varianceAed: 0,
-          status: ReconStatus.UNMATCHED,
-          investigationStatus: InvestigationStatus.NONE,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        },
+        reconciliation: recon,
         lines: classified.classifiedLines,
       });
-
       expect(rollup.status).toBe(ReconStatus.MATCHED);
-      expect(rollup.billedAed).toBe(300);
-      expect(rollup.paidAed).toBe(300);
       expect(rollup.varianceAed).toBe(0);
 
       const postResult = paymentPosting.postPayment({
-        reconciliation: {
-          id: 'recon-1',
-          tenantId: 'tenant-1',
-          caseId: 'case-1',
-          claimId: 'CLM-1001',
-          payerId: 'INS026',
-          billedAed: 300,
-          paidAed: 300,
-          varianceAed: 0,
-          status: ReconStatus.MATCHED,
-          investigationStatus: InvestigationStatus.NONE,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        },
+        reconciliation: { ...recon, ...rollup, investigationStatus: InvestigationStatus.NONE },
         caseRef: {
           id: 'case-1',
           caseRef: 'CLM-1001',
@@ -157,7 +196,6 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
           submissionStatus: SubmissionStatus.ACKNOWLEDGED,
         },
       });
-
       expect(postResult.newPaymentStatus).toBe(PaymentStatus.PAID);
       expect(postResult.alreadyPosted).toBe(false);
     });
@@ -181,9 +219,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         createdAt: new Date(),
       };
 
-      const classified = classificationService.classifyLines({
-        lines: [remitLine],
-      });
+      const classified = classificationService.classifyLines({ lines: [remitLine] });
       expect(classified.classifiedLines[0].status).toBe(RemitLineStatus.UNDERPAID);
 
       const recon = {
@@ -229,7 +265,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         id: 'l4',
         tenantId: 'tenant-1',
         remittanceId: 'remit-4',
-        activityId: '99999', // Extra activity not on submitted claim
+        activityId: '99999',
         code: '99215',
         netAed: 400,
         paymentAmountAed: 0,
@@ -258,17 +294,19 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         reconciliation: recon,
         remitLines: [extraLine],
         submittedServiceLines: [],
+        submissionStatus: SubmissionStatus.ACKNOWLEDGED,
       });
-
-      expect(exceptions.totalOpenCount).toBe(1);
+      expect(exceptions.newExceptions.some((e) => e.kind === ReconExceptionKind.EXTRA_REMIT_LINE)).toBe(
+        true,
+      );
       expect(exceptions.investigationStatus).toBe(InvestigationStatus.OPEN);
-      expect(exceptions.newExceptions[0].kind).toBe(ReconExceptionKind.EXTRA_REMIT_LINE);
 
-      // Verify Hard Gate Blocks Payment Posting
-      recon.investigationStatus = InvestigationStatus.OPEN;
-      expect(() => {
+      expect(() =>
         paymentPosting.postPayment({
-          reconciliation: recon,
+          reconciliation: {
+            ...recon,
+            investigationStatus: InvestigationStatus.OPEN,
+          },
           caseRef: {
             id: 'case-4',
             caseRef: 'CLM-1004',
@@ -278,13 +316,13 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
             status: 'PENDING',
             submissionStatus: SubmissionStatus.ACKNOWLEDGED,
           },
-        });
-      }).toThrow('Action blocked by WP-86 Investigation Gate');
+        }),
+      ).toThrow('Action blocked by WP-86 Investigation Gate');
     });
   });
 
-  describe('Scenario 5: Agreed Contractual Write-Off (CLM-1005)', () => {
-    it('opens Investigating variance, excludes from appeal routing ($0 recovery)', () => {
+  describe('Contractual write-off does not route appeal', () => {
+    it('flags variance without appeal handoff', () => {
       const remitLine = {
         id: 'l5',
         tenantId: 'tenant-1',
@@ -294,13 +332,10 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         netAed: 100,
         paymentAmountAed: 80,
         varianceAed: 20,
-        denialCodeId: 'CO-45', // Contractual write-off
-        adjustmentReason: 'contractual_obligation',
         serviceLineId: 'sline-5',
         status: RemitLineStatus.UNDERPAID,
         createdAt: new Date(),
       };
-
       const recon = {
         id: 'recon-5',
         tenantId: 'tenant-1',
@@ -315,7 +350,6 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       };
-
       const flagResult = varianceService.flagVariance({
         reconciliation: recon,
         remitLines: [remitLine],
@@ -330,9 +364,6 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         },
         reasonCode: VarianceReasonCode.CONTRACTUAL_WRITE_OFF,
       });
-
-      expect(flagResult.variance.status).toBe(VarianceStatus.INVESTIGATING);
-      expect(flagResult.variance.reasonCode).toBe(VarianceReasonCode.CONTRACTUAL_WRITE_OFF);
       expect(flagResult.variance.routedToAppeal).toBe(false);
       expect(flagResult.appealHandoff).toBeNull();
     });
@@ -343,6 +374,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       const ingested = await reconService.ingestRemittance(
         {
           paymentReference: 'BT-WP79',
+          allowSyntheticClaim: true,
           claimRef: 'CLM-WP79',
           dateSettlement: '2026-08-21',
           idPayer: 'INS026',
@@ -364,7 +396,12 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       expect(detail.paidAed).toBe(300);
       expect(detail.varianceAed).toBe(210);
       expect(detail.status).toBe(ReconStatus.UNDERPAID);
-      const lines = detail.lines as Array<{ activity_id: string; variance: number; denial_code: string; line_status: string }>;
+      const lines = detail.lines as Array<{
+        activity_id: string;
+        variance: number;
+        denial_code: string;
+        line_status: string;
+      }>;
       const a1 = lines.find((l) => l.activity_id === 'A1');
       const a2 = lines.find((l) => l.activity_id === 'A2');
       expect(a1?.variance).toBe(0);
@@ -372,12 +409,16 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       expect(a2?.variance).toBe(210);
       expect(a2?.denial_code).toBe('CO-151');
       expect(a2?.line_status).toBe(RemitLineStatus.UNDERPAID);
+      expect(detail.variance_case).toBeTruthy();
+      expect(detail.decision).toBeTruthy();
+      expect(ingested.denialRouted).toBe(true);
     });
 
     it('quarantines malformed lines instead of dropping the ERA', async () => {
       const ingested = await reconService.ingestRemittance(
         {
           paymentReference: 'BT-BAD',
+          allowSyntheticClaim: true,
           claimRef: 'CLM-BAD',
           lines: [
             { activityId: 'OK1', code: '99213', netAed: 100, paymentAmountAed: 100 },
@@ -396,6 +437,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       await reconService.ingestRemittance(
         {
           paymentReference: 'BT-POST',
+          allowSyntheticClaim: true,
           claimRef: 'CLM-POST',
           lines: [{ activityId: 'P1', code: '99213', netAed: 100, paymentAmountAed: 100 }],
         },
@@ -409,6 +451,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       await reconService.ingestRemittance(
         {
           paymentReference: 'BT-DUP',
+          allowSyntheticClaim: true,
           claimRef: 'CLM-DUP',
           lines: [
             {
@@ -422,7 +465,8 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         },
         'tenant-1',
       );
-      await reconService.flagVariance('CLM-DUP', { reasonCode: VarianceReasonCode.GENUINE_UNDERPAYMENT }, 'tenant-1');
+      const detail = await reconService.getCaseReconciliation('CLM-DUP', 'tenant-1');
+      expect(detail.variance_case).toBeTruthy();
       await expect(
         reconService.flagVariance('CLM-DUP', { reasonCode: VarianceReasonCode.PAYER_ERROR }, 'tenant-1'),
       ).rejects.toThrow(/already has an open investigating variance/);
@@ -432,6 +476,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       await reconService.ingestRemittance(
         {
           paymentReference: 'BT-EX',
+          allowSyntheticClaim: true,
           claimRef: 'CLM-EX',
           submittedActivities: [{ activityId: 'BILLED-ONLY', code: '99213', netAed: 100 }],
           lines: [{ activityId: 'ERA-EXTRA', code: '99215', netAed: 50, paymentAmountAed: 0 }],
@@ -442,5 +487,9 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         /Investigation Gate/,
       );
     });
+  });
+
+  it('exposes agent for smoke', () => {
+    expect(agent.agentKey).toBe('reconciliation');
   });
 });

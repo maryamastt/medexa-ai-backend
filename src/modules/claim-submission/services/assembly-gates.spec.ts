@@ -31,6 +31,7 @@ function baseCase(overrides: Partial<CaseAssemblyContext> = {}): CaseAssemblyCon
       id: 'payer-1',
       payerCode: 'PAY-1',
       name: 'Payer',
+      type: 'INSURANCE',
       license: null,
       active: true,
       createdAt: new Date(),

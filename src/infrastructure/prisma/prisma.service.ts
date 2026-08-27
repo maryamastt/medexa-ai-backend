@@ -23,13 +23,41 @@ import {
 
 export type DbClient = PrismaClient | Prisma.TransactionClient;
 
+/**
+ * Nest wrapper around PrismaClient (adapter + tenancy helpers).
+ * Interface merge lets services use `this.prisma.model` / `$transaction`
+ * like a plain PrismaClient; Proxy forwards those to the live client.
+ */
+export interface PrismaService extends PrismaClient {}
+
 @Injectable()
 export class PrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
   private pool: Pool | null = null;
   private client: PrismaClient | null = null;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly config: ConfigService) {
+    // Forward PrismaClient delegates ($transaction, denialCase, …) onto this instance.
+    // Nest accepts Proxy-returned providers.
+    // eslint-disable-next-line no-constructor-return -- intentional DI Proxy
+    return new Proxy(this, {
+      get: (target, prop, receiver) => {
+        if (prop === 'then') return undefined;
+        if (Reflect.has(target, prop)) {
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
+        const client = target.client;
+        if (client != null && typeof prop === 'string' && prop in client) {
+          const value = Reflect.get(client, prop as keyof PrismaClient);
+          return typeof value === 'function'
+            ? (value as (...a: unknown[]) => unknown).bind(client)
+            : value;
+        }
+        return undefined;
+      },
+    });
+  }
 
   private get databaseSettings(): DatabaseSettings {
     return (

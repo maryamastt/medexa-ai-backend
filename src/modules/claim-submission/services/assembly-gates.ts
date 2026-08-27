@@ -35,6 +35,7 @@ export type CaseAssemblyContext = Pick<
     | 'id'
     | 'payerCode'
     | 'name'
+    | 'type'
     | 'license'
     | 'active'
     | 'createdAt'

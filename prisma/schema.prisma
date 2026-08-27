@@ -1907,6 +1907,8 @@ model Remittance {
   receivedAt           DateTime  @default(now()) @map("received_at")
   parseStatus          String    @default("PARSED") @map("parse_status") @db.VarChar(32)
   parseError           String?   @map("parse_error")
+  /// Agent input era extras: { parseErrors: string[], lines: { [activityId]: { quantity, type, start } } }
+  eraMeta              Json      @default("{}") @map("era_meta")
   createdBy            String    @default("") @map("created_by") @db.VarChar(128)
   updatedBy            String    @default("") @map("updated_by") @db.VarChar(128)
   createdAt            DateTime  @default(now()) @map("created_at")

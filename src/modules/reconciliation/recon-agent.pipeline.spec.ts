@@ -1,0 +1,406 @@
+import { ConfigModule } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { AgentMode } from '../../common/enums';
+import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { DenialsService } from '../denials/denials.service';
+import { ReconAgentInput } from './contracts/recon-agent.contracts';
+import { ReconciliationRepository } from './reconciliation.repository';
+import { ReconciliationService } from './reconciliation.service';
+import { AppealScoringService } from './services/appeal-scoring.service';
+import { ExceptionGateService } from './services/exception-gate.service';
+import { LineClassificationService } from './services/line-classification.service';
+import { LineMatchingService } from './services/line-matching.service';
+import { PaymentPostingService } from './services/payment-posting.service';
+import { ReconciliationAgent } from './services/reconciliation-agent';
+import { RemittanceIngestService } from './services/remittance-ingest.service';
+import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
+import { SqsClient } from '../../infrastructure/queue/sqs.client';
+import { RollupService } from './services/rollup.service';
+import { VarianceService } from './services/variance.service';
+import { InvestigationStatus, ReconStatus, SubmissionStatus } from './enums';
+
+const denialsStub = {
+  ingestReconHandoff: jest.fn(async (input: Record<string, unknown>) => ({
+    id: '11111111-1111-4111-8111-111111111111',
+    denial_id: input.varianceId ?? 'v1',
+    denial_number: 'APL-TEST',
+    claimId: input.claimId,
+    patientName: '—',
+    payer: input.payerId,
+    amountAed: input.amountAed,
+    denialCode: input.denialCode,
+    denialReason: input.denialReason,
+    status: 'Pending',
+    filedAt: new Date().toISOString(),
+  })),
+  createDenialFromVariance: jest.fn(async () => {
+    throw new Error('no db in unit test');
+  }),
+  upsertDenial: jest.fn(async (i: Record<string, unknown>) => i),
+};
+
+const prismaStub = {
+  canPersist: () => false,
+};
+
+describe('Reconciliation agent pipeline (contracts + automation)', () => {
+  let agent: ReconciliationAgent;
+  let service: ReconciliationService;
+  let prevAgentMode: string | undefined;
+
+  beforeAll(async () => {
+    prevAgentMode = process.env.RECON_DEFAULT_AGENT_MODE;
+    process.env.RECON_DEFAULT_AGENT_MODE = 'AUTONOMOUS';
+    const moduleRef = await Test.createTestingModule({
+      imports: [ConfigModule.forRoot({ isGlobal: true })],
+      providers: [
+        ReconciliationService,
+        ReconciliationAgent,
+        RemittanceIngestService,
+        LineMatchingService,
+        LineClassificationService,
+        RollupService,
+        ExceptionGateService,
+        PaymentPostingService,
+        VarianceService,
+        AppealScoringService,
+        RemittanceQueueConsumer,
+        {
+          provide: SqsClient,
+          useValue: {
+            enqueueAgentTask: jest.fn(async () => ({ messageId: 'stub', stub: true })),
+            enqueueAppealGen: jest.fn(async () => ({ messageId: 'stub', stub: true })),
+          },
+        },
+        { provide: DenialsService, useValue: denialsStub },
+        {
+          provide: ReconciliationRepository,
+          useValue: {
+            canPersist: () => false,
+            findAcknowledgedSpine: async () => null,
+            hasTransactionReference: async () => false,
+            ensureSpine: async () => null,
+            saveIngestGraph: async () => undefined,
+            upsertVariance: async () => undefined,
+            updateReconciliation: async () => undefined,
+            updateCasePayment: async () => undefined,
+            saveAgentDecisionFeedback: async () => undefined,
+            bumpGraduationAccuracy: async () => undefined,
+            createDivergenceRecord: async () => undefined,
+            findReconciliation: async () => null,
+          },
+        },
+        { provide: PrismaService, useValue: prismaStub },
+      ],
+    }).compile();
+    agent = moduleRef.get(ReconciliationAgent);
+    service = moduleRef.get(ReconciliationService);
+  });
+
+  afterAll(() => {
+    if (prevAgentMode === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
+    else process.env.RECON_DEFAULT_AGENT_MODE = prevAgentMode;
+  });
+
+  const baseInput = (over: Partial<ReconAgentInput> = {}): ReconAgentInput => ({
+    mode: AgentMode.AUTONOMOUS,
+    materialityToleranceAed: 0,
+    claim: {
+      claimId: 'CLM-AUTO-1',
+      caseId: 'case-auto-1',
+      payerId: 'INS026',
+      submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+      activities: [{ activityId: 'A1', code: '99213', netAed: 100 }],
+    },
+    era: {
+      remittanceId: 'rem-auto-1',
+      paymentReference: 'BT-AUTO',
+      dateSettlement: '2026-08-21',
+      idPayer: 'INS026',
+      parseErrors: [],
+      lines: [
+        {
+          activityId: 'A1',
+          code: '99213',
+          netAed: 100,
+          paymentAmountAed: 100,
+          denialCodeId: null,
+        },
+      ],
+    },
+    openExceptionActivityIds: [],
+    hasOpenVariance: false,
+    ...over,
+  });
+
+  it('evaluate returns lean output keys (token-minimal contract)', () => {
+    const out = agent.evaluate(baseInput());
+    expect(Object.keys(out).sort()).toEqual(
+      [
+        'actions',
+        'agentKey',
+        'citedRuleIds',
+        'confidence',
+        'decision',
+        'exceptions',
+        'explanation',
+        'lines',
+        'recommendedAction',
+        'rollup',
+      ].sort(),
+    );
+    expect(out.actions.shouldPost).toBe(true);
+    expect(out.rollup.status).toBe(ReconStatus.MATCHED);
+  });
+
+  it('Underpaid with denial code opens varianceCase + denialHandoff', () => {
+    const out = agent.evaluate(
+      baseInput({
+        claim: {
+          claimId: 'CLM-AUTO-2',
+          caseId: 'case-auto-2',
+          payerId: 'INS026',
+          submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+          activities: [{ activityId: 'A1', code: '99214', netAed: 210 }],
+        },
+        era: {
+          remittanceId: 'rem-auto-2',
+          paymentReference: 'BT-U',
+          dateSettlement: '2026-08-21',
+          idPayer: 'INS026',
+          parseErrors: [],
+          lines: [
+            {
+              activityId: 'A1',
+              code: '99214',
+              netAed: 210,
+              paymentAmountAed: 0,
+              denialCodeId: 'PRCE-002',
+            },
+          ],
+        },
+      }),
+    );
+    expect(out.rollup.status).toBe(ReconStatus.UNDERPAID);
+    expect(out.actions.denialHandoff?.denialCode).toBe('PRCE-002');
+  });
+
+  it('Unmatched opens investigation and blocks post', () => {
+    const out = agent.evaluate(
+      baseInput({
+        claim: {
+          claimId: 'CLM-AUTO-4',
+          caseId: 'case-auto-4',
+          payerId: 'INS026',
+          submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+          activities: [{ activityId: 'BILLED', code: '99213', netAed: 100 }],
+        },
+        era: {
+          remittanceId: 'rem-auto-4',
+          paymentReference: 'BT-X',
+          dateSettlement: null,
+          idPayer: null,
+          parseErrors: [],
+          lines: [
+            {
+              activityId: 'EXTRA',
+              code: '99215',
+              netAed: 50,
+              paymentAmountAed: 0,
+              denialCodeId: null,
+            },
+          ],
+        },
+      }),
+    );
+    expect(out.rollup.investigationStatus).toBe(InvestigationStatus.OPEN);
+    expect(out.actions.shouldPost).toBe(false);
+  });
+
+  it('ingest auto-creates variance; Accept/Reject Group L feedback', async () => {
+    await service.ingestRemittance(
+      {
+        paymentReference: 'BT-GL',
+        allowSyntheticClaim: true,
+        claimRef: 'CLM-GL',
+        submittedActivities: [{ activityId: 'G1', code: '99213', netAed: 150 }],
+        lines: [
+          {
+            activityId: 'G1',
+            code: '99213',
+            netAed: 150,
+            paymentAmountAed: 0,
+            denialCode: 'AUTH-001',
+          },
+        ],
+      },
+      'tenant-gl',
+    );
+
+    const detail = await service.getCaseReconciliation('CLM-GL', 'tenant-gl');
+    expect(detail.status).toBe(ReconStatus.UNDERPAID);
+    expect(detail.variance_case).toBeTruthy();
+
+    const accepted = await service.reviewAgentDecision(
+      'CLM-GL',
+      { decision: 'accept' },
+      'tenant-gl',
+      'reviewer-1',
+    );
+    expect(accepted.human_review_status).toBe('accepted');
+
+    await service.ingestRemittance(
+      {
+        paymentReference: 'BT-GL2',
+        allowSyntheticClaim: true,
+        claimRef: 'CLM-GL2',
+        lines: [
+          {
+            activityId: 'G2',
+            code: '99214',
+            netAed: 200,
+            paymentAmountAed: 50,
+            denialCode: 'PRCE-002',
+          },
+        ],
+      },
+      'tenant-gl',
+    );
+    const rejected = await service.reviewAgentDecision(
+      'CLM-GL2',
+      { decision: 'reject', overrideReason: 'Wrong reason code' },
+      'tenant-gl',
+      'reviewer-1',
+    );
+    expect(rejected.human_review_status).toBe('rejected');
+  });
+
+  it('run() is not a stub', async () => {
+    const result = await agent.run(baseInput() as unknown as Record<string, unknown>);
+    expect(result.stub).toBeUndefined();
+    expect(result.agentKey).toBe('reconciliation');
+  });
+
+  it('adjustmentReason without denial code classifies UNDERPAID (WP-81)', () => {
+    const out = agent.evaluate(
+      baseInput({
+        claim: {
+          claimId: 'CLM-ADJ',
+          caseId: 'case-adj',
+          payerId: 'INS026',
+          submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+          activities: [{ activityId: 'A1', code: '99213', netAed: 100 }],
+        },
+        era: {
+          remittanceId: 'rem-adj',
+          paymentReference: 'BT-ADJ',
+          dateSettlement: null,
+          idPayer: 'INS026',
+          parseErrors: [],
+          lines: [
+            {
+              activityId: 'A1',
+              code: '99213',
+              netAed: 100,
+              paymentAmountAed: 80,
+              denialCodeId: null,
+              adjustmentReason: 'Contractual discount',
+            },
+          ],
+        },
+      }),
+    );
+    expect(out.lines[0].status).toBe('UNDERPAID');
+    expect(out.actions.varianceCase).toBeTruthy();
+  });
+
+  it('open investigation blocks varianceCase and denialHandoff (WP-86)', () => {
+    const out = agent.evaluate(
+      baseInput({
+        claim: {
+          claimId: 'CLM-GATE',
+          caseId: 'case-gate',
+          payerId: 'INS026',
+          submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+          activities: [
+            { activityId: 'BILLED', code: '99213', netAed: 100 },
+            { activityId: 'A2', code: '99214', netAed: 200 },
+          ],
+        },
+        era: {
+          remittanceId: 'rem-gate',
+          paymentReference: 'BT-GATE',
+          dateSettlement: null,
+          idPayer: 'INS026',
+          parseErrors: [],
+          lines: [
+            {
+              activityId: 'EXTRA',
+              code: '99215',
+              netAed: 50,
+              paymentAmountAed: 0,
+              denialCodeId: 'CO-151',
+            },
+            {
+              activityId: 'A2',
+              code: '99214',
+              netAed: 200,
+              paymentAmountAed: 0,
+              denialCodeId: 'PRCE-002',
+            },
+          ],
+        },
+      }),
+    );
+    expect(out.rollup.investigationStatus).toBe(InvestigationStatus.OPEN);
+    expect(out.actions.varianceCase).toBeNull();
+    expect(out.actions.denialHandoff).toBeNull();
+    expect(out.actions.shouldPost).toBe(false);
+  });
+
+  it('SHADOW ingest keeps decision but does not open variance or route denial', async () => {
+    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
+    process.env.RECON_DEFAULT_AGENT_MODE = 'SHADOW';
+    try {
+      const ingested = await service.ingestRemittance(
+        {
+          paymentReference: 'BT-SHADOW',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-SHADOW',
+          lines: [
+            {
+              activityId: 'S1',
+              code: '99213',
+              netAed: 150,
+              paymentAmountAed: 0,
+              denialCode: 'AUTH-001',
+            },
+          ],
+        },
+        'tenant-shadow',
+      );
+      expect(ingested.decision).toBeTruthy();
+      expect(ingested.denialRouted).toBe(false);
+      const detail = await service.getCaseReconciliation('CLM-SHADOW', 'tenant-shadow');
+      expect(detail.decision).toBeTruthy();
+      expect(detail.variance_case).toBeFalsy();
+    } finally {
+      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
+      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
+    }
+  });
+
+  it('worklist does not fall open across tenants', async () => {
+    await service.ingestRemittance(
+      {
+        paymentReference: 'BT-T1',
+        allowSyntheticClaim: true,
+        claimRef: 'CLM-T1',
+        lines: [{ activityId: 'T1', code: '99213', netAed: 10, paymentAmountAed: 10 }],
+      },
+      'tenant-a',
+    );
+    const other = await service.getRemittanceWorklist('tenant-b-other');
+    expect(other.every((r: { claimId?: string }) => r.claimId !== 'CLM-T1')).toBe(true);
+  });
+});

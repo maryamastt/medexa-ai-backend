@@ -143,6 +143,19 @@ export class RemittanceIngestDto {
   allow_replay?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      'Ops smoke only (AWS setup § synthetic ACK + mock ERA). When true (or RECON_ALLOW_SYNTHETIC_SPINE=true), invent/ensure ACK spine if no Claim Submission exists. Default false — require real ACKNOWLEDGED claim.',
+    example: false,
+  })
+  @IsBoolean()
+  @IsOptional()
+  allowSyntheticClaim?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  allow_synthetic_claim?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Submitted claim activities (WP-71) to correlate against. If omitted, ERA lines are used as the billed set.',
   })
   @IsOptional()
@@ -187,4 +200,25 @@ export class RemittanceIngestResponseDto {
 
   @ApiPropertyOptional({ example: ['Line 3: Invalid numeric value for payment_amount'] })
   parseErrors?: string[];
+
+  @ApiPropertyOptional({ example: 'OPEN_VARIANCE' })
+  decision?: string;
+
+  @ApiPropertyOptional({ example: 'Open variance and route to Denial Appeal' })
+  recommendedAction?: string;
+
+  @ApiPropertyOptional({ example: true })
+  denialRouted?: boolean;
+
+  @ApiPropertyOptional()
+  confidence?: number;
+
+  @ApiPropertyOptional()
+  explanation?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  citedRuleIds?: string[];
+
+  @ApiPropertyOptional()
+  agentKey?: string;
 }
