@@ -1,34 +1,51 @@
 import 'dotenv/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
+import { buildDatabaseUrl } from '../../config/configuration';
+import { createDatabasePoolConfig } from '../prisma/database-pool-config';
 
 export function databaseConfig(): TypeOrmModuleOptions {
-  const url = process.env.DATABASE_URL;
-  if (!url) {
-    throw new Error(
-      'DATABASE_URL is not set. Copy .env.example to .env and configure Postgres.',
-    );
-  }
-
-  return {
+  const common: TypeOrmModuleOptions = {
     type: 'postgres',
-
-    url,
-
     autoLoadEntities: true,
-
     // Schema changes are explicit migrations in every environment.
     synchronize: false,
-
     migrations: [__dirname + '/migrations/[0-9]*{.ts,.js}'],
-
     migrationsRun: process.env.TYPEORM_MIGRATIONS_RUN === 'true',
-
     // SQL parameters can contain PHI; never emit them to application logs.
     logging: false,
-
     // Supabase DNS can be flaky on some networks (IPv6-only host / timeouts).
     retryAttempts: 15,
     retryDelay: 3000,
     connectTimeoutMS: 15_000,
+  };
+
+  if (process.env.DB_AUTH_MODE !== 'iam') {
+    return {
+      ...common,
+      url: buildDatabaseUrl(process.env),
+    };
+  }
+
+  const pool = createDatabasePoolConfig({
+    authMode: 'iam',
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT ?? '5432'),
+    name: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    region: process.env.AWS_REGION ?? 'me-central-1',
+  });
+  const passwordProvider = pool.password;
+  if (typeof passwordProvider !== 'function') {
+    throw new Error('IAM database password provider is unavailable');
+  }
+
+  return {
+    ...common,
+    host: pool.host,
+    port: pool.port,
+    database: pool.database,
+    username: pool.user,
+    password: async () => passwordProvider(),
+    ssl: { rejectUnauthorized: true },
   };
 }

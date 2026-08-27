@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { AppConfigModule } from './config/config.module';
 import { CommonModule } from './common/common.module';
+import { EligibilityQaIngressMiddleware } from './common/tenancy/eligibility-qa-ingress.middleware';
 import { TenantContextMiddleware } from './common/tenancy/tenant-context.middleware';
 import { AuthGuard } from './common/guards/auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
@@ -28,14 +29,13 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
-import { DatabaseModule } from './infrastructure/database/database.module';
+import { OpsModule } from './modules/ops/ops.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, envFilePath: ['.env'] }),
     AppConfigModule,
     CommonModule,
-    DatabaseModule,
     InfrastructureModule,
     FhirModule,
     HealthModule,
@@ -56,6 +56,7 @@ import { DatabaseModule } from './infrastructure/database/database.module';
     AnalyticsModule,
     AmbientListeningModule,
     IntegrationsModule,
+    OpsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
@@ -66,6 +67,8 @@ import { DatabaseModule } from './infrastructure/database/database.module';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(TenantContextMiddleware).forRoutes('*');
+    consumer
+      .apply(EligibilityQaIngressMiddleware, TenantContextMiddleware)
+      .forRoutes('*');
   }
 }

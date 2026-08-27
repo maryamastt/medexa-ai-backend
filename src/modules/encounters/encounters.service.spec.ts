@@ -10,6 +10,7 @@ import { Visit } from './entities/visit.entity';
 
 describe('Visit creation contract', () => {
   const visits = {
+    findOne: jest.fn(),
     create: jest.fn((value: Partial<Visit>) => Object.assign(new Visit(), value, {
       id: '00000000-0000-4000-8000-000000000004',
     })),
@@ -27,6 +28,7 @@ describe('Visit creation contract', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    visits.findOne.mockResolvedValue(null);
     facilities.findOne.mockResolvedValue(Object.assign(new Facility(), {
       code: 'QA-FACILITY', tenantId: 'tenant-a', active: true,
     }));
@@ -56,9 +58,68 @@ describe('Visit creation contract', () => {
       }),
     );
 
+    expect(visits.findOne).toHaveBeenCalled();
+    expect(result.reused).toBe(false);
     expect(result.visit.requestedCptCode).toBe('99213');
     expect(result.visit.serviceDescription).toBe(description);
     expect(result.visit.serviceDescription).toHaveLength(586);
+    expect(visits.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses an existing Visit for the same patient/department/CPT/day', async () => {
+    const existing = Object.assign(new Visit(), {
+      id: '00000000-0000-4000-8000-000000000099',
+      tenantId: 'tenant-a',
+      patientId: '00000000-0000-4000-8000-000000000001',
+      department: 'General Medicine',
+      departmentKey: 'general medicine',
+      requestedCptCode: '99213',
+      serviceDescription: 'Established patient outpatient visit',
+    });
+    visits.findOne.mockResolvedValue(existing);
+
+    const result = await service.create(
+      'tenant-a',
+      '00000000-0000-4000-8000-000000000003',
+      Object.assign(new CreateVisitDto(), {
+        emiratesId: '784-1990-0000000-0',
+        coverageId: '00000000-0000-4000-8000-000000000002',
+        facilityId: 'QA-FACILITY',
+        department: 'General Medicine',
+        visitType: VisitType.SCHEDULED,
+        serviceType: '99213',
+        serviceContextSource: 'MANUAL',
+      }),
+    );
+
+    expect(result.reused).toBe(true);
+    expect(result.visit.id).toBe(existing.id);
+    expect(visits.save).not.toHaveBeenCalled();
+  });
+
+  it('creates a distinct Visit when department differs', async () => {
+    visits.findOne.mockResolvedValue(null);
+
+    const result = await service.create(
+      'tenant-a',
+      '00000000-0000-4000-8000-000000000003',
+      Object.assign(new CreateVisitDto(), {
+        emiratesId: '784-1990-0000000-0',
+        coverageId: '00000000-0000-4000-8000-000000000002',
+        facilityId: 'QA-FACILITY',
+        department: 'Physiotherapy',
+        visitType: VisitType.SCHEDULED,
+        serviceType: '99213',
+        serviceContextSource: 'MANUAL',
+      }),
+    );
+
+    expect(visits.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ departmentKey: 'physiotherapy' }),
+      }),
+    );
+    expect(result.reused).toBe(false);
     expect(visits.save).toHaveBeenCalledTimes(1);
   });
 

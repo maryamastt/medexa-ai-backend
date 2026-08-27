@@ -1,0 +1,155 @@
+import { ExecutionContext } from '@nestjs/common';
+import { AuthGuard } from './auth.guard';
+import { TenantGuard } from './tenant.guard';
+import { isPublicApiPath } from '../tenancy/tenant-context';
+import { OpsAuthGuard } from '../../modules/ops/ops-auth.guard';
+import { ConfigService } from '@nestjs/config';
+
+describe('AuthGuard', () => {
+  const request: {
+    url?: string;
+    headers: Record<string, string | string[] | undefined>;
+    user?: unknown;
+  } = {
+    headers: {},
+    url: '/api/v1/visits',
+  };
+  const context = {
+    switchToHttp: () => ({ getRequest: () => request }),
+    getHandler: () => 'handler',
+    getClass: () => 'class',
+  } as unknown as ExecutionContext;
+  const accounts = {
+    findByCognitoSub: jest.fn(),
+  };
+  const reflector = {
+    getAllAndOverride: jest.fn(),
+  };
+  const guard = new AuthGuard(accounts as never, reflector as never);
+
+  beforeEach(() => {
+    request.headers = {};
+    request.url = '/api/v1/visits';
+    delete request.user;
+    accounts.findByCognitoSub.mockReset();
+    reflector.getAllAndOverride.mockReset();
+  });
+
+  it('allows a route marked @Public() without identity', async () => {
+    reflector.getAllAndOverride.mockReturnValue(true);
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+  });
+
+  it('allows isPublicApiPath health routes without identity', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.url = '/health';
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+  });
+
+  it('skips application AuthGuard for /ops (OpsAuthGuard remains authoritative)', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.url = '/ops';
+    expect(isPublicApiPath('/ops')).toBe(true);
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+  });
+
+  it('requires x-user-sub on protected APIs', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.url = '/api/v1/visits';
+    request.headers = {};
+
+    await expect(guard.canActivate(context)).rejects.toThrow('Missing user identity');
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+  });
+
+  it('loads the account from x-user-sub', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.headers = { 'x-user-sub': 'local-user' };
+    accounts.findByCognitoSub.mockResolvedValue({
+      id: 'user-id',
+      tenant: { id: 'tenant-id' },
+    });
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).toHaveBeenCalledWith('local-user');
+    expect((request.user as { id: string }).id).toBe('user-id');
+  });
+
+  it('handles array x-user-sub headers', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.headers = { 'x-user-sub': ['array-user', 'other'] };
+    accounts.findByCognitoSub.mockResolvedValue({
+      id: 'user-id',
+      tenant: { id: 'tenant-id' },
+    });
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).toHaveBeenCalledWith('array-user');
+  });
+
+  it('rejects unknown users', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.headers = { 'x-user-sub': 'missing-user' };
+    accounts.findByCognitoSub.mockResolvedValue(null);
+
+    await expect(guard.canActivate(context)).rejects.toThrow('User not found');
+    expect(request.user).toBeUndefined();
+  });
+});
+
+describe('TenantGuard', () => {
+  it('allows a route marked public without tenant context', () => {
+    const reflector = {
+      getAllAndOverride: jest.fn().mockReturnValue(true),
+    };
+    const guard = new TenantGuard(reflector as never);
+    const context = {
+      switchToHttp: () => ({ getRequest: () => ({}) }),
+      getHandler: () => 'handler',
+      getClass: () => 'class',
+    } as unknown as ExecutionContext;
+
+    expect(guard.canActivate(context)).toBe(true);
+  });
+});
+
+describe('/ops independent operations protection', () => {
+  function opsContext(authorization?: string) {
+    return {
+      switchToHttp: () => ({
+        getRequest: () => ({ headers: { authorization } }),
+        getResponse: () => ({ setHeader: jest.fn() }),
+      }),
+    } as unknown as ExecutionContext;
+  }
+
+  const config = {
+    get: (key: string) =>
+      (key === 'OPS_ADMIN_USERNAME' ? 'admin' : key === 'OPS_ADMIN_PASSWORD' ? 'strong-secret' : undefined),
+  } as ConfigService;
+  const opsGuard = new OpsAuthGuard(config);
+
+  it('rejects unauthenticated /ops with 401 Operations credentials required', () => {
+    expect(() => opsGuard.canActivate(opsContext(undefined))).toThrow(
+      'Operations credentials required',
+    );
+  });
+
+  it('rejects invalid Basic credentials for /ops', () => {
+    const value = Buffer.from('admin:wrong').toString('base64');
+    expect(() => opsGuard.canActivate(opsContext(`Basic ${value}`))).toThrow(
+      'Operations credentials required',
+    );
+  });
+
+  it('accepts matching Basic credentials for /ops', () => {
+    const value = Buffer.from('admin:strong-secret').toString('base64');
+    expect(opsGuard.canActivate(opsContext(`Basic ${value}`))).toBe(true);
+  });
+});

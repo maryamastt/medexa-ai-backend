@@ -9,6 +9,12 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
+import { buildDatabaseUrl } from '../../config/configuration';
+import {
+  createDatabasePoolConfig,
+  isDatabaseConfigured,
+  type DatabaseSettings,
+} from './database-pool-config';
 import {
   isUuid,
   tenantAls,
@@ -17,62 +23,60 @@ import {
 
 export type DbClient = PrismaClient | Prisma.TransactionClient;
 
-/** Prisma model delegates live on a merged interface, not the class body. */
-export interface PrismaService extends PrismaClient {}
-
-const IDLE_DATABASE_URL = 'postgresql://127.0.0.1:9/medexa_unconfigured';
-
-function resolveDatabaseUrl(config: ConfigService): string | undefined {
-  if (process.env.JEST_WORKER_ID) return undefined;
-  return config.get<string>('database.url') || process.env.DATABASE_URL || undefined;
-}
-
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
-  private readonly pool: Pool;
-  private _enabled: boolean;
+  private pool: Pool | null = null;
+  private client: PrismaClient | null = null;
 
-  constructor(config: ConfigService) {
-    const url = resolveDatabaseUrl(config);
-    const pool = new Pool({
-      connectionString: url ?? IDLE_DATABASE_URL,
-      connectionTimeoutMillis: url ? 5000 : 1,
-      max: url ? 10 : 1,
-    });
-    super({ adapter: new PrismaPg(pool) });
-    this.pool = pool;
-    this._enabled = Boolean(url);
+  constructor(private readonly config: ConfigService) {}
+
+  private get databaseSettings(): DatabaseSettings {
+    return (
+      this.config.get<DatabaseSettings>('database') ?? {
+        authMode: process.env.DB_AUTH_MODE === 'iam' ? 'iam' : 'password',
+        url: buildDatabaseUrl(process.env),
+        host: process.env.DB_HOST,
+        port: Number(process.env.DB_PORT ?? '5432'),
+        name: process.env.DB_NAME,
+        user: process.env.DB_USER,
+        region: process.env.AWS_REGION ?? 'me-central-1',
+      }
+    );
   }
 
   get enabled(): boolean {
-    return this._enabled;
+    return isDatabaseConfigured(this.databaseSettings) && !process.env.JEST_WORKER_ID;
   }
 
   /** True when Prisma is connected and tenantId is a UUID (safe for @db.Uuid columns). */
   canPersist(tenantId: string): boolean {
-    return this._enabled && isUuid(tenantId);
+    return this.enabled && this.client != null && isUuid(tenantId);
   }
 
   async onModuleInit() {
-    if (!this._enabled) {
-      this.logger.warn('Prisma disabled (no DATABASE_URL or running under Jest)');
+    if (!this.enabled) {
+      this.logger.warn('Prisma disabled (no database URL or running under Jest)');
       return;
     }
-    try {
-      await this.$connect();
-      this.logger.log('Prisma connected');
-    } catch (err) {
-      this._enabled = false;
-      this.logger.warn(
-        `Prisma not connected: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    this.pool = new Pool(createDatabasePoolConfig(this.databaseSettings));
+    const adapter = new PrismaPg(this.pool);
+    this.client = new PrismaClient({ adapter });
+    await this.client.$connect();
+    this.logger.log('Prisma connected');
   }
 
   async onModuleDestroy() {
-    await this.$disconnect().catch(() => undefined);
-    await this.pool.end().catch(() => undefined);
+    await this.client?.$disconnect();
+    await this.pool?.end();
+  }
+
+  /** Unscoped client — health checks / bootstrap only. */
+  get raw(): PrismaClient {
+    if (!this.client) {
+      throw new ForbiddenException('Database is not configured');
+    }
+    return this.client;
   }
 
   /**
@@ -85,10 +89,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     if (!store?.tenantId) {
       throw new ForbiddenException('tenant context required for database access');
     }
-    if (!this._enabled) {
+    if (!this.client) {
       throw new ForbiddenException('Database is not configured');
     }
-    return this;
+    return this.client;
   }
 
   async applyTenantGuc(
@@ -111,10 +115,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     store: Omit<TenantStore, 'tx'>,
     fn: () => Promise<T>,
   ): Promise<T> {
-    if (!this._enabled) {
+    if (!this.enabled || !this.client) {
       return tenantAls.run(store, fn);
     }
-    return this.$transaction(
+    return this.client.$transaction(
       async (tx) => {
         await this.applyTenantGuc(tx, store);
         return tenantAls.run({ ...store, tx }, fn);
@@ -124,8 +128,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   }
 
   async ping(): Promise<boolean> {
-    if (!this._enabled) return false;
-    await this.$queryRaw`SELECT 1`;
+    if (!this.client) return false;
+    await this.client.$queryRaw`SELECT 1`;
     return true;
   }
 }

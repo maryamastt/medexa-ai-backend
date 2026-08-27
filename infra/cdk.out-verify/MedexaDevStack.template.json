@@ -1,0 +1,2628 @@
+{
+ "Description": "Synthetic-only Medexa Node backend development environment in us-east-1",
+ "Resources": {
+  "Vpc8378EB38": {
+   "Type": "AWS::EC2::VPC",
+   "Properties": {
+    "CidrBlock": "10.20.0.0/16",
+    "EnableDnsHostnames": true,
+    "EnableDnsSupport": true,
+    "InstanceTenancy": "default",
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/Resource"
+   }
+  },
+  "VpcpublicegressSubnet1SubnetB3E134E2": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "AvailabilityZone": "us-east-1a",
+    "CidrBlock": "10.20.0.0/24",
+    "MapPublicIpOnLaunch": true,
+    "Tags": [
+     {
+      "Key": "aws-cdk:subnet-name",
+      "Value": "public-egress"
+     },
+     {
+      "Key": "aws-cdk:subnet-type",
+      "Value": "Public"
+     },
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/public-egressSubnet1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet1/Subnet"
+   }
+  },
+  "VpcpublicegressSubnet1RouteTable7ADD8FA1": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/public-egressSubnet1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet1/RouteTable"
+   }
+  },
+  "VpcpublicegressSubnet1RouteTableAssociation146F080E": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "VpcpublicegressSubnet1RouteTable7ADD8FA1"
+    },
+    "SubnetId": {
+     "Ref": "VpcpublicegressSubnet1SubnetB3E134E2"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet1/RouteTableAssociation"
+   }
+  },
+  "VpcpublicegressSubnet1DefaultRoute89E0CD49": {
+   "Type": "AWS::EC2::Route",
+   "Properties": {
+    "DestinationCidrBlock": "0.0.0.0/0",
+    "GatewayId": {
+     "Ref": "VpcIGWD7BA715C"
+    },
+    "RouteTableId": {
+     "Ref": "VpcpublicegressSubnet1RouteTable7ADD8FA1"
+    }
+   },
+   "DependsOn": [
+    "VpcVPCGWBF912B6E"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet1/DefaultRoute"
+   }
+  },
+  "VpcpublicegressSubnet1EIP9ADE2BFB": {
+   "Type": "AWS::EC2::EIP",
+   "Properties": {
+    "Domain": "vpc",
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/public-egressSubnet1"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet1/EIP"
+   }
+  },
+  "VpcpublicegressSubnet1NATGateway7CB4D29C": {
+   "Type": "AWS::EC2::NatGateway",
+   "Properties": {
+    "AllocationId": {
+     "Fn::GetAtt": [
+      "VpcpublicegressSubnet1EIP9ADE2BFB",
+      "AllocationId"
+     ]
+    },
+    "SubnetId": {
+     "Ref": "VpcpublicegressSubnet1SubnetB3E134E2"
+    },
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/public-egressSubnet1"
+     }
+    ]
+   },
+   "DependsOn": [
+    "VpcpublicegressSubnet1DefaultRoute89E0CD49",
+    "VpcpublicegressSubnet1RouteTableAssociation146F080E"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet1/NATGateway"
+   }
+  },
+  "VpcpublicegressSubnet2Subnet1FDD2412": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "AvailabilityZone": "us-east-1b",
+    "CidrBlock": "10.20.1.0/24",
+    "MapPublicIpOnLaunch": true,
+    "Tags": [
+     {
+      "Key": "aws-cdk:subnet-name",
+      "Value": "public-egress"
+     },
+     {
+      "Key": "aws-cdk:subnet-type",
+      "Value": "Public"
+     },
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/public-egressSubnet2"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet2/Subnet"
+   }
+  },
+  "VpcpublicegressSubnet2RouteTableFA3AB0AD": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/public-egressSubnet2"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet2/RouteTable"
+   }
+  },
+  "VpcpublicegressSubnet2RouteTableAssociationA381B88B": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "VpcpublicegressSubnet2RouteTableFA3AB0AD"
+    },
+    "SubnetId": {
+     "Ref": "VpcpublicegressSubnet2Subnet1FDD2412"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet2/RouteTableAssociation"
+   }
+  },
+  "VpcpublicegressSubnet2DefaultRoute8ED23AFA": {
+   "Type": "AWS::EC2::Route",
+   "Properties": {
+    "DestinationCidrBlock": "0.0.0.0/0",
+    "GatewayId": {
+     "Ref": "VpcIGWD7BA715C"
+    },
+    "RouteTableId": {
+     "Ref": "VpcpublicegressSubnet2RouteTableFA3AB0AD"
+    }
+   },
+   "DependsOn": [
+    "VpcVPCGWBF912B6E"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/public-egressSubnet2/DefaultRoute"
+   }
+  },
+  "VpcprivateappSubnet1Subnet746EC82B": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "AvailabilityZone": "us-east-1a",
+    "CidrBlock": "10.20.2.0/24",
+    "MapPublicIpOnLaunch": false,
+    "Tags": [
+     {
+      "Key": "aws-cdk:subnet-name",
+      "Value": "private-app"
+     },
+     {
+      "Key": "aws-cdk:subnet-type",
+      "Value": "Private"
+     },
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/private-appSubnet1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet1/Subnet"
+   }
+  },
+  "VpcprivateappSubnet1RouteTableA5A4DD30": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/private-appSubnet1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet1/RouteTable"
+   }
+  },
+  "VpcprivateappSubnet1RouteTableAssociationA2184C02": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "VpcprivateappSubnet1RouteTableA5A4DD30"
+    },
+    "SubnetId": {
+     "Ref": "VpcprivateappSubnet1Subnet746EC82B"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet1/RouteTableAssociation"
+   }
+  },
+  "VpcprivateappSubnet1DefaultRoute8E06B98F": {
+   "Type": "AWS::EC2::Route",
+   "Properties": {
+    "DestinationCidrBlock": "0.0.0.0/0",
+    "NatGatewayId": {
+     "Ref": "VpcpublicegressSubnet1NATGateway7CB4D29C"
+    },
+    "RouteTableId": {
+     "Ref": "VpcprivateappSubnet1RouteTableA5A4DD30"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet1/DefaultRoute"
+   }
+  },
+  "VpcprivateappSubnet2SubnetEF160A25": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "AvailabilityZone": "us-east-1b",
+    "CidrBlock": "10.20.3.0/24",
+    "MapPublicIpOnLaunch": false,
+    "Tags": [
+     {
+      "Key": "aws-cdk:subnet-name",
+      "Value": "private-app"
+     },
+     {
+      "Key": "aws-cdk:subnet-type",
+      "Value": "Private"
+     },
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/private-appSubnet2"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet2/Subnet"
+   }
+  },
+  "VpcprivateappSubnet2RouteTableDDD62B1E": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/private-appSubnet2"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet2/RouteTable"
+   }
+  },
+  "VpcprivateappSubnet2RouteTableAssociation049EC997": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "VpcprivateappSubnet2RouteTableDDD62B1E"
+    },
+    "SubnetId": {
+     "Ref": "VpcprivateappSubnet2SubnetEF160A25"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet2/RouteTableAssociation"
+   }
+  },
+  "VpcprivateappSubnet2DefaultRouteAE1388C4": {
+   "Type": "AWS::EC2::Route",
+   "Properties": {
+    "DestinationCidrBlock": "0.0.0.0/0",
+    "NatGatewayId": {
+     "Ref": "VpcpublicegressSubnet1NATGateway7CB4D29C"
+    },
+    "RouteTableId": {
+     "Ref": "VpcprivateappSubnet2RouteTableDDD62B1E"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/private-appSubnet2/DefaultRoute"
+   }
+  },
+  "VpcisolateddataSubnet1Subnet2FBB63EE": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "AvailabilityZone": "us-east-1a",
+    "CidrBlock": "10.20.4.0/24",
+    "MapPublicIpOnLaunch": false,
+    "Tags": [
+     {
+      "Key": "aws-cdk:subnet-name",
+      "Value": "isolated-data"
+     },
+     {
+      "Key": "aws-cdk:subnet-type",
+      "Value": "Isolated"
+     },
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/isolated-dataSubnet1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/isolated-dataSubnet1/Subnet"
+   }
+  },
+  "VpcisolateddataSubnet1RouteTable339829F9": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/isolated-dataSubnet1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/isolated-dataSubnet1/RouteTable"
+   }
+  },
+  "VpcisolateddataSubnet1RouteTableAssociationFDD2DCA1": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "VpcisolateddataSubnet1RouteTable339829F9"
+    },
+    "SubnetId": {
+     "Ref": "VpcisolateddataSubnet1Subnet2FBB63EE"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/isolated-dataSubnet1/RouteTableAssociation"
+   }
+  },
+  "VpcisolateddataSubnet2SubnetDAF8AC36": {
+   "Type": "AWS::EC2::Subnet",
+   "Properties": {
+    "AvailabilityZone": "us-east-1b",
+    "CidrBlock": "10.20.5.0/24",
+    "MapPublicIpOnLaunch": false,
+    "Tags": [
+     {
+      "Key": "aws-cdk:subnet-name",
+      "Value": "isolated-data"
+     },
+     {
+      "Key": "aws-cdk:subnet-type",
+      "Value": "Isolated"
+     },
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/isolated-dataSubnet2"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/isolated-dataSubnet2/Subnet"
+   }
+  },
+  "VpcisolateddataSubnet2RouteTableA1DEF893": {
+   "Type": "AWS::EC2::RouteTable",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc/isolated-dataSubnet2"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/isolated-dataSubnet2/RouteTable"
+   }
+  },
+  "VpcisolateddataSubnet2RouteTableAssociationC4169069": {
+   "Type": "AWS::EC2::SubnetRouteTableAssociation",
+   "Properties": {
+    "RouteTableId": {
+     "Ref": "VpcisolateddataSubnet2RouteTableA1DEF893"
+    },
+    "SubnetId": {
+     "Ref": "VpcisolateddataSubnet2SubnetDAF8AC36"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/isolated-dataSubnet2/RouteTableAssociation"
+   }
+  },
+  "VpcIGWD7BA715C": {
+   "Type": "AWS::EC2::InternetGateway",
+   "Properties": {
+    "Tags": [
+     {
+      "Key": "Name",
+      "Value": "MedexaDevStack/Vpc"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/IGW"
+   }
+  },
+  "VpcVPCGWBF912B6E": {
+   "Type": "AWS::EC2::VPCGatewayAttachment",
+   "Properties": {
+    "InternetGatewayId": {
+     "Ref": "VpcIGWD7BA715C"
+    },
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Vpc/VPCGW"
+   }
+  },
+  "VpcLinkSecurityGroupB3941EDC": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "GroupDescription": "API Gateway VPC Link to internal ALB",
+    "SecurityGroupEgress": [
+     {
+      "CidrIp": "0.0.0.0/0",
+      "Description": "Allow all outbound traffic by default",
+      "IpProtocol": "-1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/VpcLinkSecurityGroup/Resource"
+   }
+  },
+  "AlbSecurityGroup86A59E99": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "GroupDescription": "Internal ALB accepts only API Gateway VPC Link traffic",
+    "SecurityGroupEgress": [
+     {
+      "CidrIp": "0.0.0.0/0",
+      "Description": "Allow all outbound traffic by default",
+      "IpProtocol": "-1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/AlbSecurityGroup/Resource"
+   }
+  },
+  "AlbSecurityGroupfromMedexaDevStackVpcLinkSecurityGroup1FB84105807F8DAF32": {
+   "Type": "AWS::EC2::SecurityGroupIngress",
+   "Properties": {
+    "Description": "API Gateway VPC Link",
+    "FromPort": 80,
+    "GroupId": {
+     "Fn::GetAtt": [
+      "AlbSecurityGroup86A59E99",
+      "GroupId"
+     ]
+    },
+    "IpProtocol": "tcp",
+    "SourceSecurityGroupId": {
+     "Fn::GetAtt": [
+      "VpcLinkSecurityGroupB3941EDC",
+      "GroupId"
+     ]
+    },
+    "ToPort": 80
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/AlbSecurityGroup/from MedexaDevStackVpcLinkSecurityGroup1FB84105:80"
+   }
+  },
+  "ApiSecurityGroup4E5BB726": {
+   "Type": "AWS::EC2::SecurityGroup",
+   "Properties": {
+    "GroupDescription": "Medexa API task",
+    "SecurityGroupEgress": [
+     {
+      "CidrIp": "0.0.0.0/0",
+      "Description": "Allow all outbound traffic by default",
+      "IpProtocol": "-1"
+     }
+    ],
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiSecurityGroup/Resource"
+   }
+  },
+  "ApiSecurityGroupfromMedexaDevStackAlbSecurityGroupF4CD2030300020D04BA8": {
+   "Type": "AWS::EC2::SecurityGroupIngress",
+   "Properties": {
+    "Description": "Internal ALB",
+    "FromPort": 3000,
+    "GroupId": {
+     "Fn::GetAtt": [
+      "ApiSecurityGroup4E5BB726",
+      "GroupId"
+     ]
+    },
+    "IpProtocol": "tcp",
+    "SourceSecurityGroupId": {
+     "Fn::GetAtt": [
+      "AlbSecurityGroup86A59E99",
+      "GroupId"
+     ]
+    },
+    "ToPort": 3000
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiSecurityGroup/from MedexaDevStackAlbSecurityGroupF4CD2030:3000"
+   }
+  },
+  "ClusterEB0386A7": {
+   "Type": "AWS::ECS::Cluster",
+   "Properties": {
+    "ClusterName": "medexa-dev",
+    "ClusterSettings": [
+     {
+      "Name": "containerInsights",
+      "Value": "enabled"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Cluster/Resource"
+   }
+  },
+  "ApiLogGroup1DEDFC07": {
+   "Type": "AWS::Logs::LogGroup",
+   "Properties": {
+    "LogGroupName": "/medexa/dev/api",
+    "RetentionInDays": 90
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiLogGroup/Resource"
+   }
+  },
+  "ApiAccessLogGroupCEA70788": {
+   "Type": "AWS::Logs::LogGroup",
+   "Properties": {
+    "LogGroupName": "/medexa/dev/api-gateway",
+    "RetentionInDays": 90
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiAccessLogGroup/Resource"
+   }
+  },
+  "ApiAccessLogGroupPolicyResourcePolicyC697DB88": {
+   "Type": "AWS::Logs::ResourcePolicy",
+   "Properties": {
+    "PolicyDocument": {
+     "Fn::Join": [
+      "",
+      [
+       "{\"Statement\":[{\"Action\":[\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"apigateway.amazonaws.com\"},\"Resource\":\"",
+       {
+        "Fn::GetAtt": [
+         "ApiAccessLogGroupCEA70788",
+         "Arn"
+        ]
+       },
+       ":*\"}],\"Version\":\"2012-10-17\"}"
+      ]
+     ]
+    },
+    "PolicyName": "MedexaDevStackApiAccessLogGroupPolicyB776CDA3"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiAccessLogGroup/Policy/ResourcePolicy"
+   }
+  },
+  "ApiRepositoryB8378B43": {
+   "Type": "AWS::ECR::Repository",
+   "Properties": {
+    "ImageScanningConfiguration": {
+     "ScanOnPush": true
+    },
+    "LifecyclePolicy": {
+     "LifecyclePolicyText": "{\"rules\":[{\"rulePriority\":1,\"selection\":{\"tagStatus\":\"any\",\"countType\":\"imageCountMoreThan\",\"countNumber\":30},\"action\":{\"type\":\"expire\"}}]}"
+    },
+    "RepositoryName": "medexa-dev-api"
+   },
+   "UpdateReplacePolicy": "Retain",
+   "DeletionPolicy": "Retain",
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiRepository/Resource"
+   }
+  },
+  "GitHubOidcProvider7EBF861F": {
+   "Type": "Custom::AWSCDKOpenIdConnectProvider",
+   "Properties": {
+    "ServiceToken": {
+     "Fn::GetAtt": [
+      "CustomAWSCDKOpenIdConnectProviderCustomResourceProviderHandlerF2C543E0",
+      "Arn"
+     ]
+    },
+    "ClientIDList": [
+     "sts.amazonaws.com"
+    ],
+    "Url": "https://token.actions.githubusercontent.com",
+    "RejectUnauthorized": false,
+    "CodeHash": "c0d9f24649426c60a1bc01108070535a40353ae6cd8ceccb812969319b936e5d"
+   },
+   "UpdateReplacePolicy": "Delete",
+   "DeletionPolicy": "Delete",
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/GitHubOidcProvider/Resource/Default"
+   }
+  },
+  "CustomAWSCDKOpenIdConnectProviderCustomResourceProviderRole517FED65": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "lambda.amazonaws.com"
+       }
+      }
+     ]
+    },
+    "ManagedPolicyArns": [
+     {
+      "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+     }
+    ],
+    "Policies": [
+     {
+      "PolicyName": "Inline",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Effect": "Allow",
+         "Resource": "*",
+         "Action": [
+          "iam:CreateOpenIDConnectProvider",
+          "iam:DeleteOpenIDConnectProvider",
+          "iam:UpdateOpenIDConnectProviderThumbprint",
+          "iam:AddClientIDToOpenIDConnectProvider",
+          "iam:RemoveClientIDFromOpenIDConnectProvider"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Custom::AWSCDKOpenIdConnectProviderCustomResourceProvider/Role"
+   }
+  },
+  "CustomAWSCDKOpenIdConnectProviderCustomResourceProviderHandlerF2C543E0": {
+   "Type": "AWS::Lambda::Function",
+   "Properties": {
+    "Code": {
+     "S3Bucket": "cdk-hnb659fds-assets-732681370746-us-east-1",
+     "S3Key": "c0d9f24649426c60a1bc01108070535a40353ae6cd8ceccb812969319b936e5d.zip"
+    },
+    "Timeout": 900,
+    "MemorySize": 128,
+    "Handler": "__entrypoint__.handler",
+    "Role": {
+     "Fn::GetAtt": [
+      "CustomAWSCDKOpenIdConnectProviderCustomResourceProviderRole517FED65",
+      "Arn"
+     ]
+    },
+    "Runtime": "nodejs24.x"
+   },
+   "DependsOn": [
+    "CustomAWSCDKOpenIdConnectProviderCustomResourceProviderRole517FED65"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Custom::AWSCDKOpenIdConnectProviderCustomResourceProvider/Handler",
+    "aws:asset:path": "asset.c0d9f24649426c60a1bc01108070535a40353ae6cd8ceccb812969319b936e5d",
+    "aws:asset:property": "Code"
+   }
+  },
+  "GitHubDeployRoleED73FD64": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {
+        "StringEquals": {
+         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+         "token.actions.githubusercontent.com:sub": "repo:samsidd/medexa-ai-backend:ref:refs/heads/live-be"
+        }
+       },
+       "Effect": "Allow",
+       "Principal": {
+        "Federated": {
+         "Ref": "GitHubOidcProvider7EBF861F"
+        }
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "Description": "GitHub Actions OIDC deploy role restricted to samsidd/medexa-ai-backend live-be",
+    "RoleName": "medexa-live-be-github-deploy"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/GitHubDeployRole/Resource"
+   }
+  },
+  "GitHubDeployRoleDefaultPolicy26C27B56": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:BatchGetImage",
+        "ecr:CompleteLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:InitiateLayerUpload",
+        "ecr:PutImage"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::GetAtt": [
+         "ApiRepositoryB8378B43",
+         "Arn"
+        ]
+       }
+      },
+      {
+       "Action": "ecr:GetAuthorizationToken",
+       "Effect": "Allow",
+       "Resource": "*"
+      },
+      {
+       "Action": [
+        "sts:AssumeRole",
+        "sts:TagSession"
+       ],
+       "Effect": "Allow",
+       "Resource": "arn:aws:iam::732681370746:role/cdk-hnb659fds-*"
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "GitHubDeployRoleDefaultPolicy26C27B56",
+    "Roles": [
+     {
+      "Ref": "GitHubDeployRoleED73FD64"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/GitHubDeployRole/DefaultPolicy/Resource"
+   }
+  },
+  "ApiTaskDefinitionTaskRole7EE87BD7": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ecs-tasks.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiTaskDefinition/TaskRole/Resource"
+   }
+  },
+  "ApiTaskDefinitionTaskRoleDefaultPolicyA678CF9F": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": "rds-db:connect",
+       "Effect": "Allow",
+       "Resource": "arn:aws:rds-db:us-east-1:732681370746:dbuser:cluster-AVGFMJO6IPRKH4QQCXRQNHYQAM/postgres"
+      },
+      {
+       "Action": [
+        "logs:FilterLogEvents",
+        "logs:GetLogEvents",
+        "logs:GetLogGroupFields",
+        "logs:DescribeLogGroups",
+        "logs:DescribeLogStreams"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::GetAtt": [
+         "ApiLogGroup1DEDFC07",
+         "Arn"
+        ]
+       }
+      },
+      {
+       "Action": [
+        "cloudwatch:GetMetricData",
+        "cloudwatch:GetMetricStatistics"
+       ],
+       "Effect": "Allow",
+       "Resource": "*"
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "ApiTaskDefinitionTaskRoleDefaultPolicyA678CF9F",
+    "Roles": [
+     {
+      "Ref": "ApiTaskDefinitionTaskRole7EE87BD7"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiTaskDefinition/TaskRole/DefaultPolicy/Resource"
+   }
+  },
+  "ApiTaskDefinition51EA709E": {
+   "Type": "AWS::ECS::TaskDefinition",
+   "Properties": {
+    "ContainerDefinitions": [
+     {
+      "Environment": [
+       {
+        "Name": "OPS_API_ID",
+        "Value": {
+         "Ref": "HttpApiF5A9A8A7"
+        }
+       },
+       {
+        "Name": "OPS_ECS_CLUSTER",
+        "Value": {
+         "Ref": "ClusterEB0386A7"
+        }
+       },
+       {
+        "Name": "OPS_ECS_TASK_FAMILY",
+        "Value": "medexa-dev-api"
+       },
+       {
+        "Name": "OPS_ALB_FULL_NAME",
+        "Value": {
+         "Fn::GetAtt": [
+          "InternalLoadBalancerB7976388",
+          "LoadBalancerFullName"
+         ]
+        }
+       },
+       {
+        "Name": "OPS_TARGET_GROUP_FULL_NAME",
+        "Value": {
+         "Fn::GetAtt": [
+          "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F",
+          "TargetGroupFullName"
+         ]
+        }
+       },
+       {
+        "Name": "OPS_LOG_GROUP",
+        "Value": {
+         "Ref": "ApiLogGroup1DEDFC07"
+        }
+       }
+      ],
+      "Essential": true,
+      "HealthCheck": {
+       "Command": [
+        "CMD-SHELL",
+        "wget -qO- http://localhost:3000/api/v1/health/ready >/dev/null || exit 1"
+       ],
+       "Interval": 30,
+       "Retries": 3,
+       "StartPeriod": 180,
+       "Timeout": 5
+      },
+      "Image": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Fn::Select": [
+           4,
+           {
+            "Fn::Split": [
+             ":",
+             {
+              "Fn::GetAtt": [
+               "ApiRepositoryB8378B43",
+               "Arn"
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         ".dkr.ecr.",
+         {
+          "Fn::Select": [
+           3,
+           {
+            "Fn::Split": [
+             ":",
+             {
+              "Fn::GetAtt": [
+               "ApiRepositoryB8378B43",
+               "Arn"
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         ".",
+         {
+          "Ref": "AWS::URLSuffix"
+         },
+         "/",
+         {
+          "Ref": "ApiRepositoryB8378B43"
+         },
+         ":ci-validation"
+        ]
+       ]
+      },
+      "LogConfiguration": {
+       "LogDriver": "awslogs",
+       "Options": {
+        "awslogs-group": {
+         "Ref": "ApiLogGroup1DEDFC07"
+        },
+        "awslogs-stream-prefix": "api",
+        "awslogs-region": "us-east-1"
+       }
+      },
+      "Name": "ApiContainer",
+      "PortMappings": [
+       {
+        "ContainerPort": 3000,
+        "Protocol": "tcp"
+       }
+      ],
+      "Secrets": [
+       {
+        "Name": "NODE_ENV",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:NODE_ENV::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "PORT",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:PORT::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "API_PREFIX",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:API_PREFIX::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "CORS_ALLOWED_ORIGINS",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:CORS_ALLOWED_ORIGINS::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "BEDROCK_SONNET_MODEL_ID",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:BEDROCK_SONNET_MODEL_ID::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "BEDROCK_HAIKU_MODEL_ID",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:BEDROCK_HAIKU_MODEL_ID::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "BEDROCK_GUARDRAIL_ID",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:BEDROCK_GUARDRAIL_ID::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "BEDROCK_GUARDRAIL_VERSION",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:BEDROCK_GUARDRAIL_VERSION::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DB_AUTH_MODE",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DB_AUTH_MODE::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DATABASE_URL",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DATABASE_URL::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DB_HOST",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DB_HOST::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DB_PORT",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DB_PORT::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DB_NAME",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DB_NAME::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DB_USER",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DB_USER::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "TYPEORM_MIGRATIONS_RUN",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:TYPEORM_MIGRATIONS_RUN::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "PAYER_PROVIDER",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:PAYER_PROVIDER::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DEPLOYMENT_ENVIRONMENT",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DEPLOYMENT_ENVIRONMENT::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "ELIGIBILITY_QA_MODE",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:ELIGIBILITY_QA_MODE::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "REDIS_URL",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:REDIS_URL::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "COGNITO_USER_POOL_ID",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:COGNITO_USER_POOL_ID::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "COGNITO_CLIENT_ID",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:COGNITO_CLIENT_ID::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "COGNITO_ISSUER",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:COGNITO_ISSUER::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "STEP_FUNCTIONS_STATE_MACHINE_ARN",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:STEP_FUNCTIONS_STATE_MACHINE_ARN::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "SQS_AGENT_TASKS_URL",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:SQS_AGENT_TASKS_URL::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "S3_DOCUMENTS_BUCKET",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:S3_DOCUMENTS_BUCKET::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "S3_DOCUMENTS_KMS_KEY_ID",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:S3_DOCUMENTS_KMS_KEY_ID::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "S3_UPLOAD_URL_EXPIRES_SECONDS",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:S3_UPLOAD_URL_EXPIRES_SECONDS::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "S3_MAX_DOCUMENT_BYTES",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:S3_MAX_DOCUMENT_BYTES::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "EVENT_BUS_NAME",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:EVENT_BUS_NAME::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "DEFAULT_TENANT_HEADER",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:DEFAULT_TENANT_HEADER::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "OPS_ADMIN_USERNAME",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:OPS_ADMIN_USERNAME::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "OPS_ADMIN_PASSWORD",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:OPS_ADMIN_PASSWORD::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "PHI_ENCRYPTION_KEY",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:PHI_ENCRYPTION_KEY::"
+          ]
+         ]
+        }
+       },
+       {
+        "Name": "PHI_HMAC_KEY",
+        "ValueFrom": {
+         "Fn::Join": [
+          "",
+          [
+           "arn:",
+           {
+            "Ref": "AWS::Partition"
+           },
+           ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env:PHI_HMAC_KEY::"
+          ]
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "Cpu": "512",
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "ApiTaskDefinitionExecutionRoleA3303016",
+      "Arn"
+     ]
+    },
+    "Family": "medexa-dev-api",
+    "Memory": "1024",
+    "NetworkMode": "awsvpc",
+    "RequiresCompatibilities": [
+     "FARGATE"
+    ],
+    "TaskRoleArn": {
+     "Fn::GetAtt": [
+      "ApiTaskDefinitionTaskRole7EE87BD7",
+      "Arn"
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiTaskDefinition/Resource"
+   }
+  },
+  "ApiTaskDefinitionExecutionRoleA3303016": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Statement": [
+      {
+       "Action": "sts:AssumeRole",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "ecs-tasks.amazonaws.com"
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiTaskDefinition/ExecutionRole/Resource"
+   }
+  },
+  "ApiTaskDefinitionExecutionRoleDefaultPolicy5B03B3DE": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyDocument": {
+     "Statement": [
+      {
+       "Action": [
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DescribeSecret"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::Join": [
+         "",
+         [
+          "arn:",
+          {
+           "Ref": "AWS::Partition"
+          },
+          ":secretsmanager:us-east-1:732681370746:secret:medexa/dev/backend-env-??????"
+         ]
+        ]
+       }
+      },
+      {
+       "Action": [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:BatchGetImage"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::GetAtt": [
+         "ApiRepositoryB8378B43",
+         "Arn"
+        ]
+       }
+      },
+      {
+       "Action": "ecr:GetAuthorizationToken",
+       "Effect": "Allow",
+       "Resource": "*"
+      },
+      {
+       "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+       ],
+       "Effect": "Allow",
+       "Resource": {
+        "Fn::GetAtt": [
+         "ApiLogGroup1DEDFC07",
+         "Arn"
+        ]
+       }
+      }
+     ],
+     "Version": "2012-10-17"
+    },
+    "PolicyName": "ApiTaskDefinitionExecutionRoleDefaultPolicy5B03B3DE",
+    "Roles": [
+     {
+      "Ref": "ApiTaskDefinitionExecutionRoleA3303016"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiTaskDefinition/ExecutionRole/DefaultPolicy/Resource"
+   }
+  },
+  "ApiServiceC9037CF0": {
+   "Type": "AWS::ECS::Service",
+   "Properties": {
+    "Cluster": {
+     "Ref": "ClusterEB0386A7"
+    },
+    "DeploymentConfiguration": {
+     "Alarms": {
+      "AlarmNames": [],
+      "Enable": false,
+      "Rollback": false
+     },
+     "DeploymentCircuitBreaker": {
+      "Enable": true,
+      "Rollback": true
+     },
+     "MaximumPercent": 200,
+     "MinimumHealthyPercent": 0
+    },
+    "DeploymentController": {
+     "Type": "ECS"
+    },
+    "DesiredCount": 1,
+    "EnableECSManagedTags": false,
+    "HealthCheckGracePeriodSeconds": 60,
+    "LaunchType": "FARGATE",
+    "LoadBalancers": [
+     {
+      "ContainerName": "ApiContainer",
+      "ContainerPort": 3000,
+      "TargetGroupArn": {
+       "Ref": "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F"
+      }
+     }
+    ],
+    "NetworkConfiguration": {
+     "AwsvpcConfiguration": {
+      "AssignPublicIp": "DISABLED",
+      "SecurityGroups": [
+       {
+        "Fn::GetAtt": [
+         "ApiSecurityGroup4E5BB726",
+         "GroupId"
+        ]
+       }
+      ],
+      "Subnets": [
+       {
+        "Ref": "VpcprivateappSubnet1Subnet746EC82B"
+       },
+       {
+        "Ref": "VpcprivateappSubnet2SubnetEF160A25"
+       }
+      ]
+     }
+    },
+    "TaskDefinition": {
+     "Ref": "ApiTaskDefinition51EA709E"
+    }
+   },
+   "DependsOn": [
+    "ApiTaskDefinitionTaskRoleDefaultPolicyA678CF9F",
+    "ApiTaskDefinitionTaskRole7EE87BD7",
+    "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F",
+    "InternalLoadBalancerHttpListener650D88F1"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiService/Service"
+   }
+  },
+  "InternalLoadBalancerB7976388": {
+   "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+   "Properties": {
+    "LoadBalancerAttributes": [
+     {
+      "Key": "deletion_protection.enabled",
+      "Value": "false"
+     }
+    ],
+    "Scheme": "internal",
+    "SecurityGroups": [
+     {
+      "Fn::GetAtt": [
+       "AlbSecurityGroup86A59E99",
+       "GroupId"
+      ]
+     }
+    ],
+    "Subnets": [
+     {
+      "Ref": "VpcprivateappSubnet1Subnet746EC82B"
+     },
+     {
+      "Ref": "VpcprivateappSubnet2SubnetEF160A25"
+     }
+    ],
+    "Type": "application"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/InternalLoadBalancer/Resource"
+   }
+  },
+  "InternalLoadBalancerHttpListener650D88F1": {
+   "Type": "AWS::ElasticLoadBalancingV2::Listener",
+   "Properties": {
+    "DefaultActions": [
+     {
+      "TargetGroupArn": {
+       "Ref": "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F"
+      },
+      "Type": "forward"
+     }
+    ],
+    "LoadBalancerArn": {
+     "Ref": "InternalLoadBalancerB7976388"
+    },
+    "Port": 80,
+    "Protocol": "HTTP"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/InternalLoadBalancer/HttpListener/Resource"
+   }
+  },
+  "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F": {
+   "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+   "Properties": {
+    "HealthCheckIntervalSeconds": 30,
+    "HealthCheckPath": "/api/v1/health/ready",
+    "HealthCheckTimeoutSeconds": 5,
+    "Matcher": {
+     "HttpCode": "200"
+    },
+    "Port": 3000,
+    "Protocol": "HTTP",
+    "TargetGroupAttributes": [
+     {
+      "Key": "deregistration_delay.timeout_seconds",
+      "Value": "30"
+     },
+     {
+      "Key": "stickiness.enabled",
+      "Value": "false"
+     }
+    ],
+    "TargetType": "ip",
+    "VpcId": {
+     "Ref": "Vpc8378EB38"
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/InternalLoadBalancer/HttpListener/ApiTargetsGroup/Resource"
+   }
+  },
+  "ApiVpcLinkBD942E2B": {
+   "Type": "AWS::ApiGatewayV2::VpcLink",
+   "Properties": {
+    "Name": "MedexaDevStackApiVpcLink0FE4B390",
+    "SecurityGroupIds": [
+     {
+      "Fn::GetAtt": [
+       "VpcLinkSecurityGroupB3941EDC",
+       "GroupId"
+      ]
+     }
+    ],
+    "SubnetIds": [
+     {
+      "Ref": "VpcprivateappSubnet1Subnet746EC82B"
+     },
+     {
+      "Ref": "VpcprivateappSubnet2SubnetEF160A25"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiVpcLink/Resource"
+   }
+  },
+  "HttpApiF5A9A8A7": {
+   "Type": "AWS::ApiGatewayV2::Api",
+   "Properties": {
+    "CorsConfiguration": {
+     "AllowHeaders": [
+      "authorization",
+      "content-type",
+      "x-correlation-id"
+     ],
+     "AllowMethods": [
+      "GET"
+     ],
+     "AllowOrigins": [
+      "*"
+     ]
+    },
+    "Description": "Synthetic-only health endpoint; business routes intentionally disabled",
+    "Name": "medexa-dev-health",
+    "ProtocolType": "HTTP"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/Resource"
+   }
+  },
+  "HttpApiDefaultStage3EEB07D6": {
+   "Type": "AWS::ApiGatewayV2::Stage",
+   "Properties": {
+    "AccessLogSettings": {
+     "DestinationArn": {
+      "Fn::GetAtt": [
+       "ApiAccessLogGroupCEA70788",
+       "Arn"
+      ]
+     },
+     "Format": "{\"requestId\":\"$context.requestId\",\"requestTime\":\"$context.requestTime\",\"routeKey\":\"$context.routeKey\",\"status\":\"$context.status\",\"responseLatency\":\"$context.responseLatency\",\"integrationError\":\"$context.integrationErrorMessage\"}"
+    },
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AutoDeploy": true,
+    "StageName": "$default"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/DefaultStage/Resource"
+   }
+  },
+  "HttpApiGETInternalAlbIntegration216EF4B6": {
+   "Type": "AWS::ApiGatewayV2::Integration",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "ConnectionId": {
+     "Ref": "ApiVpcLinkBD942E2B"
+    },
+    "ConnectionType": "VPC_LINK",
+    "IntegrationMethod": "ANY",
+    "IntegrationType": "HTTP_PROXY",
+    "IntegrationUri": {
+     "Ref": "InternalLoadBalancerHttpListener650D88F1"
+    },
+    "PayloadFormatVersion": "1.0"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/GET--/InternalAlbIntegration/Resource"
+   }
+  },
+  "HttpApiGETF1CE5704": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "NONE",
+    "RouteKey": "GET /",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETInternalAlbIntegration216EF4B6"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/GET--/Resource"
+   }
+  },
+  "HttpApiGETapiv1health237FB79B": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "NONE",
+    "RouteKey": "GET /api/v1/health",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETInternalAlbIntegration216EF4B6"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/GET--api--v1--health/Resource"
+   }
+  },
+  "HttpApiGETapiv1healthready163C039D": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "NONE",
+    "RouteKey": "GET /api/v1/health/ready",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETInternalAlbIntegration216EF4B6"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/GET--api--v1--health--ready/Resource"
+   }
+  },
+  "HttpApiGETops61D74BD0": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "NONE",
+    "RouteKey": "GET /ops",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETInternalAlbIntegration216EF4B6"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/GET--ops/Resource"
+   }
+  },
+  "HttpApiGETapiv1opssummary9EC26C21": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "NONE",
+    "RouteKey": "GET /api/v1/ops/summary",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETInternalAlbIntegration216EF4B6"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/GET--api--v1--ops--summary/Resource"
+   }
+  },
+  "HttpApiGETapiv1opslogsEEB2EF88": {
+   "Type": "AWS::ApiGatewayV2::Route",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "AuthorizationType": "NONE",
+    "RouteKey": "GET /api/v1/ops/logs",
+    "Target": {
+     "Fn::Join": [
+      "",
+      [
+       "integrations/",
+       {
+        "Ref": "HttpApiGETInternalAlbIntegration216EF4B6"
+       }
+      ]
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/HttpApi/GET--api--v1--ops--logs/Resource"
+   }
+  },
+  "Api5xxAlarm31F257DC": {
+   "Type": "AWS::CloudWatch::Alarm",
+   "Properties": {
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Dimensions": [
+     {
+      "Name": "ApiId",
+      "Value": {
+       "Ref": "HttpApiF5A9A8A7"
+      }
+     }
+    ],
+    "EvaluationPeriods": 1,
+    "MetricName": "5xx",
+    "Namespace": "AWS/ApiGateway",
+    "Period": 300,
+    "Statistic": "Sum",
+    "Threshold": 5,
+    "TreatMissingData": "notBreaching"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/Api5xxAlarm/Resource"
+   }
+  },
+  "UnhealthyTargetsAlarm3F77BCD9": {
+   "Type": "AWS::CloudWatch::Alarm",
+   "Properties": {
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Dimensions": [
+     {
+      "Name": "LoadBalancer",
+      "Value": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Fn::Select": [
+           1,
+           {
+            "Fn::Split": [
+             "/",
+             {
+              "Ref": "InternalLoadBalancerHttpListener650D88F1"
+             }
+            ]
+           }
+          ]
+         },
+         "/",
+         {
+          "Fn::Select": [
+           2,
+           {
+            "Fn::Split": [
+             "/",
+             {
+              "Ref": "InternalLoadBalancerHttpListener650D88F1"
+             }
+            ]
+           }
+          ]
+         },
+         "/",
+         {
+          "Fn::Select": [
+           3,
+           {
+            "Fn::Split": [
+             "/",
+             {
+              "Ref": "InternalLoadBalancerHttpListener650D88F1"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       ]
+      }
+     },
+     {
+      "Name": "TargetGroup",
+      "Value": {
+       "Fn::GetAtt": [
+        "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F",
+        "TargetGroupFullName"
+       ]
+      }
+     }
+    ],
+    "EvaluationPeriods": 2,
+    "MetricName": "UnHealthyHostCount",
+    "Namespace": "AWS/ApplicationELB",
+    "Period": 300,
+    "Statistic": "Average",
+    "Threshold": 1,
+    "TreatMissingData": "breaching"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/UnhealthyTargetsAlarm/Resource"
+   }
+  },
+  "ApiCpuAlarm8FA6A548": {
+   "Type": "AWS::CloudWatch::Alarm",
+   "Properties": {
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Dimensions": [
+     {
+      "Name": "ClusterName",
+      "Value": {
+       "Ref": "ClusterEB0386A7"
+      }
+     },
+     {
+      "Name": "ServiceName",
+      "Value": {
+       "Fn::GetAtt": [
+        "ApiServiceC9037CF0",
+        "Name"
+       ]
+      }
+     }
+    ],
+    "EvaluationPeriods": 3,
+    "MetricName": "CPUUtilization",
+    "Namespace": "AWS/ECS",
+    "Period": 300,
+    "Statistic": "Average",
+    "Threshold": 80,
+    "TreatMissingData": "notBreaching"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiCpuAlarm/Resource"
+   }
+  },
+  "ApiMemoryAlarm149B8177": {
+   "Type": "AWS::CloudWatch::Alarm",
+   "Properties": {
+    "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+    "Dimensions": [
+     {
+      "Name": "ClusterName",
+      "Value": {
+       "Ref": "ClusterEB0386A7"
+      }
+     },
+     {
+      "Name": "ServiceName",
+      "Value": {
+       "Fn::GetAtt": [
+        "ApiServiceC9037CF0",
+        "Name"
+       ]
+      }
+     }
+    ],
+    "EvaluationPeriods": 3,
+    "MetricName": "MemoryUtilization",
+    "Namespace": "AWS/ECS",
+    "Period": 300,
+    "Statistic": "Average",
+    "Threshold": 80,
+    "TreatMissingData": "notBreaching"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiMemoryAlarm/Resource"
+   }
+  },
+  "OperationsDashboard06307C07": {
+   "Type": "AWS::CloudWatch::Dashboard",
+   "Properties": {
+    "DashboardBody": {
+     "Fn::Join": [
+      "",
+      [
+       "{\"widgets\":[{\"type\":\"metric\",\"width\":6,\"height\":6,\"x\":0,\"y\":0,\"properties\":{\"view\":\"timeSeries\",\"title\":\"API traffic and errors\",\"region\":\"",
+       {
+        "Ref": "AWS::Region"
+       },
+       "\",\"metrics\":[[\"AWS/ApiGateway\",\"Count\",\"ApiId\",\"",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "\",{\"stat\":\"Sum\"}],[\"AWS/ApiGateway\",\"5xx\",\"ApiId\",\"",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "\",{\"stat\":\"Sum\"}]],\"yAxis\":{}}},{\"type\":\"metric\",\"width\":6,\"height\":6,\"x\":6,\"y\":0,\"properties\":{\"view\":\"timeSeries\",\"title\":\"API latency\",\"region\":\"",
+       {
+        "Ref": "AWS::Region"
+       },
+       "\",\"metrics\":[[\"AWS/ApiGateway\",\"Latency\",\"ApiId\",\"",
+       {
+        "Ref": "HttpApiF5A9A8A7"
+       },
+       "\"]],\"yAxis\":{}}},{\"type\":\"metric\",\"width\":6,\"height\":6,\"x\":12,\"y\":0,\"properties\":{\"view\":\"timeSeries\",\"title\":\"ECS CPU and memory\",\"region\":\"",
+       {
+        "Ref": "AWS::Region"
+       },
+       "\",\"metrics\":[[\"AWS/ECS\",\"CPUUtilization\",\"ClusterName\",\"",
+       {
+        "Ref": "ClusterEB0386A7"
+       },
+       "\",\"ServiceName\",\"",
+       {
+        "Fn::GetAtt": [
+         "ApiServiceC9037CF0",
+         "Name"
+        ]
+       },
+       "\"],[\"AWS/ECS\",\"MemoryUtilization\",\"ClusterName\",\"",
+       {
+        "Ref": "ClusterEB0386A7"
+       },
+       "\",\"ServiceName\",\"",
+       {
+        "Fn::GetAtt": [
+         "ApiServiceC9037CF0",
+         "Name"
+        ]
+       },
+       "\"]],\"yAxis\":{}}},{\"type\":\"metric\",\"width\":6,\"height\":6,\"x\":18,\"y\":0,\"properties\":{\"view\":\"timeSeries\",\"title\":\"ALB target health\",\"region\":\"",
+       {
+        "Ref": "AWS::Region"
+       },
+       "\",\"metrics\":[[\"AWS/ApplicationELB\",\"HealthyHostCount\",\"LoadBalancer\",\"",
+       {
+        "Fn::Select": [
+         1,
+         {
+          "Fn::Split": [
+           "/",
+           {
+            "Ref": "InternalLoadBalancerHttpListener650D88F1"
+           }
+          ]
+         }
+        ]
+       },
+       "/",
+       {
+        "Fn::Select": [
+         2,
+         {
+          "Fn::Split": [
+           "/",
+           {
+            "Ref": "InternalLoadBalancerHttpListener650D88F1"
+           }
+          ]
+         }
+        ]
+       },
+       "/",
+       {
+        "Fn::Select": [
+         3,
+         {
+          "Fn::Split": [
+           "/",
+           {
+            "Ref": "InternalLoadBalancerHttpListener650D88F1"
+           }
+          ]
+         }
+        ]
+       },
+       "\",\"TargetGroup\",\"",
+       {
+        "Fn::GetAtt": [
+         "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F",
+         "TargetGroupFullName"
+        ]
+       },
+       "\"],[\"AWS/ApplicationELB\",\"UnHealthyHostCount\",\"LoadBalancer\",\"",
+       {
+        "Fn::Select": [
+         1,
+         {
+          "Fn::Split": [
+           "/",
+           {
+            "Ref": "InternalLoadBalancerHttpListener650D88F1"
+           }
+          ]
+         }
+        ]
+       },
+       "/",
+       {
+        "Fn::Select": [
+         2,
+         {
+          "Fn::Split": [
+           "/",
+           {
+            "Ref": "InternalLoadBalancerHttpListener650D88F1"
+           }
+          ]
+         }
+        ]
+       },
+       "/",
+       {
+        "Fn::Select": [
+         3,
+         {
+          "Fn::Split": [
+           "/",
+           {
+            "Ref": "InternalLoadBalancerHttpListener650D88F1"
+           }
+          ]
+         }
+        ]
+       },
+       "\",\"TargetGroup\",\"",
+       {
+        "Fn::GetAtt": [
+         "InternalLoadBalancerHttpListenerApiTargetsGroup4E97EA1F",
+         "TargetGroupFullName"
+        ]
+       },
+       "\"]],\"yAxis\":{}}},{\"type\":\"log\",\"width\":24,\"height\":6,\"x\":0,\"y\":6,\"properties\":{\"view\":\"table\",\"title\":\"Recent API errors\",\"region\":\"",
+       {
+        "Ref": "AWS::Region"
+       },
+       "\",\"query\":\"SOURCE '",
+       {
+        "Ref": "ApiLogGroup1DEDFC07"
+       },
+       "' | fields @timestamp, @message | filter @message like /ERROR|Exception/ | sort @timestamp desc | limit 50\"}}]}"
+      ]
+     ]
+    },
+    "DashboardName": "medexa-dev-operations"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/OperationsDashboard/Resource"
+   }
+  },
+  "ApiDomainNameEB571102": {
+   "Type": "AWS::ApiGatewayV2::DomainName",
+   "Properties": {
+    "DomainName": "medexa-v2.allstartech.net",
+    "DomainNameConfigurations": [
+     {
+      "CertificateArn": "arn:aws:acm:us-east-1:732681370746:certificate/25b573c0-1089-48b5-b4c4-4f00807c0fe5",
+      "EndpointType": "REGIONAL"
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiDomainName/Resource"
+   }
+  },
+  "ApiDomainMapping2FE5607C": {
+   "Type": "AWS::ApiGatewayV2::ApiMapping",
+   "Properties": {
+    "ApiId": {
+     "Ref": "HttpApiF5A9A8A7"
+    },
+    "DomainName": {
+     "Ref": "ApiDomainNameEB571102"
+    },
+    "Stage": "$default"
+   },
+   "DependsOn": [
+    "HttpApiDefaultStage3EEB07D6"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/ApiDomainMapping/Resource"
+   }
+  },
+  "CDKMetadata": {
+   "Type": "AWS::CDK::Metadata",
+   "Properties": {
+    "Analytics": "v2:deflate64:H4sIAAAAAAAA/31Sy27bMBD8ltwZNjWKoFfFblMDbiLYQa7FitrIG1MkQS5lBIL+vaCejg857cxwtFpydiVX9/fy7gbO4VaVp1tNhWwPDOok4Bz+tahWsn11SqzfzGu+FnksNKlDLAxy0ha0t5HxBQqNi75oWQhWETBZM5sT+LXNU3kCfgTGM3yI3FMDjEvjrWH0BmfDMMnIMmZQxxoNiwOq6Ik/Hr2Nrp/hS2FrKo8hdAJVkO1ax8Dok2uCv8FXkMYPpw2+kaFp+GvFGgYy6C+08dsD+obU8CAD7IS2VZDtzlbzWDPeY7DRK8ytJtVf9LOSZvWy3aOzgdj60TKxThDUsn12aLbl2hqDinNvGyrRi70dgunr8oO5sYbApLSFsgANRpGpmpVsM+c0qT63nYXyoT8b3ukTv/RRYDSjZ8IX5y/gK+T59he0E+CoGoJthr3bkTn1iY/wD7PLHCUplUQPDNXwxD1I0rBeCaXlqfy8d1d08G1sDWSeoO67XLDM0V9wjkw1/m9knVDaxvIMrI6yzTT4ujf0YAPhWFjwZd9sIl03pyvWMbCtF7rEfHU0hfcAAUUWAnK64jjOc2QXuRPGlijfw7dm9UN+/ynvbt4D0a2PhqlGuR/qfzeAOADnAwAA"
+   },
+   "Metadata": {
+    "aws:cdk:path": "MedexaDevStack/CDKMetadata/Default"
+   }
+  }
+ },
+ "Outputs": {
+  "CustomDomainDnsTarget": {
+   "Description": "Create a CNAME for medexa-v2.allstartech.net at the external DNS provider",
+   "Value": {
+    "Fn::GetAtt": [
+     "ApiDomainNameEB571102",
+     "RegionalDomainName"
+    ]
+   }
+  },
+  "ApiUrl": {
+   "Description": "Public health-only API Gateway endpoint",
+   "Value": {
+    "Fn::GetAtt": [
+     "HttpApiF5A9A8A7",
+     "ApiEndpoint"
+    ]
+   }
+  },
+  "HealthUrl": {
+   "Value": {
+    "Fn::Join": [
+     "",
+     [
+      {
+       "Fn::GetAtt": [
+        "HttpApiF5A9A8A7",
+        "ApiEndpoint"
+       ]
+      },
+      "/api/v1/health/ready"
+     ]
+    ]
+   }
+  },
+  "EcsClusterName": {
+   "Value": {
+    "Ref": "ClusterEB0386A7"
+   }
+  },
+  "EcsServiceName": {
+   "Value": {
+    "Fn::GetAtt": [
+     "ApiServiceC9037CF0",
+     "Name"
+    ]
+   }
+  },
+  "OpsUrl": {
+   "Value": {
+    "Fn::Join": [
+     "",
+     [
+      {
+       "Fn::GetAtt": [
+        "HttpApiF5A9A8A7",
+        "ApiEndpoint"
+       ]
+      },
+      "/ops"
+     ]
+    ]
+   }
+  },
+  "BackendEnvSecretName": {
+   "Value": "medexa/dev/backend-env"
+  },
+  "CloudWatchDashboardUrl": {
+   "Value": "https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards:name=medexa-dev-operations"
+  },
+  "ApiRepositoryUri": {
+   "Value": {
+    "Fn::Join": [
+     "",
+     [
+      {
+       "Fn::Select": [
+        4,
+        {
+         "Fn::Split": [
+          ":",
+          {
+           "Fn::GetAtt": [
+            "ApiRepositoryB8378B43",
+            "Arn"
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      ".dkr.ecr.",
+      {
+       "Fn::Select": [
+        3,
+        {
+         "Fn::Split": [
+          ":",
+          {
+           "Fn::GetAtt": [
+            "ApiRepositoryB8378B43",
+            "Arn"
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      ".",
+      {
+       "Ref": "AWS::URLSuffix"
+      },
+      "/",
+      {
+       "Ref": "ApiRepositoryB8378B43"
+      }
+     ]
+    ]
+   }
+  },
+  "GitHubDeployRoleArn": {
+   "Value": {
+    "Fn::GetAtt": [
+     "GitHubDeployRoleED73FD64",
+     "Arn"
+    ]
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}
