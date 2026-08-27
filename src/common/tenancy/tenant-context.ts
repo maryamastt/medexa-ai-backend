@@ -58,9 +58,15 @@ export function isPublicApiPath(url: string): boolean {
   if (path === '/health' || path.endsWith('/health') || path.includes('/health/')) {
     return true;
   }
+  // /ops is exempt from application AuthGuard/tenant identity, but OpsAuthGuard
+  // (HTTP Basic) still rejects unauthenticated access — see ops-auth.guard.spec.ts.
   if (path === '/ops' || path.endsWith('/ops') || path.includes('/ops/')) {
     return true;
   }
   if (path.includes('/api/docs')) return true;
+  // Local/dev document byte upload mimics S3 presigned PUT (no auth headers).
+  if (/\/encounters\/[^/]+\/documents\/[^/]+\/content$/i.test(path)) {
+    return true;
+  }
   return false;
 }

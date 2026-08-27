@@ -24,6 +24,12 @@ describe('OpsAuthGuard', () => {
     expect(guard.canActivate(context(`Basic ${value}`))).toBe(true);
   });
 
+  it('rejects missing Authorization header', () => {
+    expect(() => guard.canActivate(context(undefined))).toThrow(
+      'Operations credentials required',
+    );
+  });
+
   it('rejects invalid credentials', () => {
     const value = Buffer.from('admin:wrong').toString('base64');
     expect(() => guard.canActivate(context(`Basic ${value}`))).toThrow(

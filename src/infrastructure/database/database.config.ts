@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { buildDatabaseUrl } from '../../config/configuration';
 import { createDatabasePoolConfig } from '../prisma/database-pool-config';
@@ -12,6 +13,10 @@ export function databaseConfig(): TypeOrmModuleOptions {
     migrationsRun: process.env.TYPEORM_MIGRATIONS_RUN === 'true',
     // SQL parameters can contain PHI; never emit them to application logs.
     logging: false,
+    // Supabase DNS can be flaky on some networks (IPv6-only host / timeouts).
+    retryAttempts: 15,
+    retryDelay: 3000,
+    connectTimeoutMS: 15_000,
   };
 
   if (process.env.DB_AUTH_MODE !== 'iam') {

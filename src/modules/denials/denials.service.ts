@@ -1,56 +1,443 @@
-import { Injectable, Optional } from '@nestjs/common';
-import { randomUUID } from 'crypto';
-import { PrismaService } from '../../infrastructure/prisma/prisma.service';
-import { isUuid, uuidFromSeed } from '../../common/tenancy/tenant-context';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { createHash, randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../infrastructure/database/prisma.service';
+import {
+  AppealAuthor,
+  AppealStatus,
+  PaymentStatus,
+  VALID_APPEAL_TRANSITIONS,
+} from './denials.enums';
+import {
+  categoryForCode,
+  denialFePayload,
+  DenialFePayload,
+} from './denials.helpers';
 
-export interface DenialUpsertInput {
-  id: string;
-  denial_id: string;
-  denial_number: string;
-  claimId: string;
-  patientName: string;
-  payer: string;
-  amountAed: number;
-  denialCode: string;
-  denialReason: string;
-  status: string;
-  tenantId: string;
-  payerId?: string;
-  caseId?: string;
-}
+const denialListInclude = {
+  case: { include: { patient: true } },
+  payer: true,
+  appeals: { orderBy: { createdAt: 'asc' as const } },
+} satisfies Prisma.DenialCaseInclude;
 
-export interface DenialRecord {
-  id: string;
-  denial_id: string;
-  denial_number: string;
-  claimId: string;
-  patientName: string;
-  payer: string;
-  amountAed: number;
-  denialCode: string;
-  denialReason: string;
-  status: string;
-  filedAt: string;
-}
+type DenialWithRelations = Prisma.DenialCaseGetPayload<{
+  include: typeof denialListInclude;
+}>;
 
 @Injectable()
 export class DenialsService {
-  private readonly denials = new Map<string, DenialRecord>();
-
-  constructor(@Optional() private readonly prisma?: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   status() {
     return {
       module: 'denials',
-      status: this.prisma?.enabled ? 'ready' : 'memory',
-      count: this.denials.size,
+      status: 'active',
+      message: 'Denial & Appeal agent service ready.',
     };
   }
 
-  async upsertDenial(input: DenialUpsertInput): Promise<DenialRecord> {
-    const existing = this.denials.get(input.denial_number) ?? this.denials.get(input.id);
-    const record: DenialRecord = {
-      id: existing?.id ?? (isUuid(input.id) ? input.id : randomUUID()),
+  async list(tenantId?: string, limit = 200) {
+    const where: Prisma.DenialCaseWhereInput = {
+      deletedAt: null,
+      ...(tenantId ? { tenantId } : {}),
+    };
+    const rows = await this.prisma.denialCase.findMany({
+      where,
+      include: denialListInclude,
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+    return rows.map((d) => this.serializeDenial(d));
+  }
+
+  async getById(id: string): Promise<DenialWithRelations> {
+    const denial = await this.prisma.denialCase.findFirst({
+      where: { id, deletedAt: null },
+      include: denialListInclude,
+    });
+    if (!denial) {
+      throw new NotFoundException('Not found.');
+    }
+    return denial;
+  }
+
+  /**
+   * Materialize DenialCase + draft Appeal from a recon variance.
+   * Port of Django create_denial_from_variance.
+   */
+  async createDenialFromVariance(varianceId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const variance = await tx.variance.findUnique({
+        where: { id: varianceId },
+        include: {
+          reconciliation: true,
+        },
+      });
+      if (!variance) {
+        throw new NotFoundException(`Variance ${varianceId} not found`);
+      }
+      if (!variance.reconciliation) {
+        throw new BadRequestException('Variance has no reconciliation');
+      }
+
+      if (variance.appealId) {
+        const existing = await tx.denialCase.findFirst({
+          where: { appeals: { some: { id: variance.appealId } } },
+          include: denialListInclude,
+        });
+        if (existing) return existing;
+      }
+
+      const denialCode = variance.denialCodeId || 'PRCE-002';
+      const rootCause = categoryForCode(denialCode);
+      const deadlineAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+
+      const denial = await tx.denialCase.create({
+        data: {
+          tenantId: variance.tenantId,
+          caseId: variance.reconciliation.caseId,
+          claimId: variance.reconciliation.claimId,
+          payerId: variance.reconciliation.payerId,
+          denialCodeId: denialCode,
+          rootCause,
+          amountAed: variance.amountAed,
+          deadlineAt,
+          winnability: new Prisma.Decimal('55.00'),
+          status: AppealStatus.PENDING,
+        },
+      });
+
+      const appeal = await tx.appeal.create({
+        data: {
+          tenantId: variance.tenantId,
+          denialCaseId: denial.id,
+          status: AppealStatus.DRAFT,
+          draftedBy: AppealAuthor.AGENT,
+          evidence: [],
+          urgencyScore: new Prisma.Decimal('70.00'),
+          valueScore: new Prisma.Decimal('50.00'),
+          winnabilityScore: new Prisma.Decimal('55.00'),
+          priorityScore: new Prisma.Decimal('60.00'),
+        },
+      });
+
+      await tx.variance.update({
+        where: { id: variance.id },
+        data: {
+          routedToAppeal: true,
+          appealId: appeal.id,
+        },
+      });
+
+      return tx.denialCase.findUniqueOrThrow({
+        where: { id: denial.id },
+        include: denialListInclude,
+      });
+    });
+  }
+
+  /**
+   * WP-94/95: enforce transitions + hash-chained DenialCaseHistory.
+   */
+  async transitionState(params: {
+    denialCaseId: string;
+    newStatus: string;
+    actorId?: string | null;
+    actorName?: string | null;
+    reason?: string | null;
+  }) {
+    const { denialCaseId, newStatus, actorId, actorName, reason } = params;
+
+    return this.prisma.$transaction(async (tx) => {
+      const denial = await tx.denialCase.findFirst({
+        where: { id: denialCaseId, deletedAt: null },
+        include: { appeals: { orderBy: { createdAt: 'asc' } } },
+      });
+      if (!denial) {
+        throw new NotFoundException('Not found.');
+      }
+
+      const currentStatus = denial.status;
+      const allowed = VALID_APPEAL_TRANSITIONS[currentStatus] || [];
+      const escalateOk =
+        newStatus === AppealStatus.ESCALATED &&
+        currentStatus !== AppealStatus.CLOSED;
+
+      if (!escalateOk && !allowed.includes(newStatus)) {
+        throw new BadRequestException(
+          `INVALID_STATE_TRANSITION: Cannot transition from ${currentStatus} to ${newStatus}`,
+        );
+      }
+
+      const payload = { reason: reason ?? null };
+      const eventStr = JSON.stringify({
+        from: currentStatus,
+        to: newStatus,
+        reason: reason ?? null,
+      });
+      const eventHash = createHash('sha256').update(eventStr).digest();
+
+      const lastEvent = await tx.denialCaseHistory.findFirst({
+        where: { denialCaseId: denial.id },
+        orderBy: { actionTimestamp: 'desc' },
+      });
+
+      await tx.denialCaseHistory.create({
+        data: {
+          tenantId: denial.tenantId,
+          denialCaseId: denial.id,
+          eventType: 'STATUS_CHANGE',
+          fromStatus: currentStatus,
+          toStatus: newStatus,
+          actorId: actorId || null,
+          actorName: actorName || null,
+          reason: reason || null,
+          payload,
+          previousHash: lastEvent?.eventHash ?? null,
+          eventHash,
+        },
+      });
+
+      const updated = await tx.denialCase.update({
+        where: { id: denial.id },
+        data: {
+          status: newStatus,
+          appealStatusUpdatedAt: new Date(),
+        },
+        include: denialListInclude,
+      });
+
+      const appeal = denial.appeals[0];
+      if (appeal) {
+        await tx.appeal.update({
+          where: { id: appeal.id },
+          data: { status: newStatus },
+        });
+      }
+
+      return tx.denialCase.findUniqueOrThrow({
+        where: { id: updated.id },
+        include: denialListInclude,
+      });
+    });
+  }
+
+  /**
+   * Mark denial/appeal Won|Lost and close linked variance when possible.
+   * Port of Django resolve_denial (recon resolve_variance stubbed inline).
+   */
+  async resolveDenial(params: {
+    denialId: string;
+    outcome: 'won' | 'lost';
+    actorId?: string | null;
+  }) {
+    const { denialId, outcome } = params;
+    if (outcome !== 'won' && outcome !== 'lost') {
+      throw new BadRequestException(`Invalid outcome=${outcome}`);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const denial = await tx.denialCase.findFirst({
+        where: { id: denialId, deletedAt: null },
+        include: denialListInclude,
+      });
+      if (!denial) {
+        throw new NotFoundException('Not found.');
+      }
+      if (
+        denial.status === AppealStatus.WON ||
+        denial.status === AppealStatus.LOST
+      ) {
+        throw new BadRequestException(
+          `Denial already terminal status=${denial.status}`,
+        );
+      }
+
+      let appeal = denial.appeals[0];
+      if (!appeal) {
+        appeal = await tx.appeal.create({
+          data: {
+            tenantId: denial.tenantId,
+            denialCaseId: denial.id,
+            status: AppealStatus.DRAFT,
+            draftedBy: AppealAuthor.HUMAN,
+            evidence: [],
+          },
+        });
+      }
+
+      const now = new Date();
+      const newStatus =
+        outcome === 'won' ? AppealStatus.WON : AppealStatus.LOST;
+
+      await tx.denialCase.update({
+        where: { id: denial.id },
+        data: { status: newStatus },
+      });
+
+      await tx.appeal.update({
+        where: { id: appeal.id },
+        data: {
+          status: newStatus,
+          outcomeAt: now,
+          submittedAt: appeal.submittedAt ?? now,
+          recoveredAed: outcome === 'won' ? denial.amountAed : undefined,
+        },
+      });
+
+      let remittanceId: string | null = null;
+      let varianceCaseStatus: string | null = null;
+
+      const variance = await tx.variance.findFirst({
+        where: { appealId: appeal.id },
+        include: { reconciliation: true },
+      });
+
+      if (variance) {
+        const remittance = await tx.remittance.findFirst({
+          where: {
+            tenantId: denial.tenantId,
+            claimSubmission: { claimId: denial.claimId },
+          },
+          orderBy: { receivedAt: 'desc' },
+        });
+
+        if (remittance) {
+          remittanceId = remittance.id;
+          // Nest reconciliation.resolve_variance not implemented yet —
+          // apply minimal variance close matching Django outcomes.
+          const updatedVar = await tx.variance.update({
+            where: { id: variance.id },
+            data: {
+              status: outcome === 'won' ? 'RECOVERED' : 'WRITTEN_OFF',
+              resolvedAed: outcome === 'won' ? denial.amountAed : null,
+              resolvedAt: now,
+            },
+          });
+          varianceCaseStatus = updatedVar.status;
+        } else if (denial.caseId) {
+          await tx.case.update({
+            where: { id: denial.caseId },
+            data: {
+              paymentStatus:
+                outcome === 'won'
+                  ? PaymentStatus.PAID
+                  : PaymentStatus.RECONCILED,
+            },
+          });
+        }
+      }
+
+      const refreshed = await tx.denialCase.findUniqueOrThrow({
+        where: { id: denial.id },
+        include: denialListInclude,
+      });
+
+      const result = {
+        denial_id: String(refreshed.id),
+        denial_status: refreshed.status,
+        appeal_status: refreshed.appeals[0]?.status ?? newStatus,
+        claim_status: refreshed.case?.status ?? null,
+        remittance_status: null as string | null,
+        remittance_id: remittanceId,
+        variance_case_status: varianceCaseStatus,
+        fe_case: denialFePayload(refreshed),
+        denial: this.serializeDenial(refreshed),
+      };
+      return result;
+    });
+  }
+
+  serializeDenial(denial: DenialWithRelations) {
+    const appeals = denial.appeals.map((a) => ({
+      id: a.id,
+      denial_case: a.denialCaseId,
+      status: a.status,
+      drafted_by: a.draftedBy,
+      evidence: a.evidence,
+      regulatory_citation: a.regulatoryCitation,
+      urgency_score: a.urgencyScore,
+      value_score: a.valueScore,
+      winnability_score: a.winnabilityScore,
+      priority_score: a.priorityScore,
+      submitted_at: a.submittedAt,
+      outcome_at: a.outcomeAt,
+      recovered_aed: a.recoveredAed,
+      created_at: a.createdAt,
+    }));
+
+    return {
+      id: denial.id,
+      tenant: denial.tenantId,
+      case: denial.caseId,
+      claim_id: denial.claimId,
+      claim_number: denial.claimId,
+      patient_name: denial.case?.patient?.mrn || '',
+      payer: denial.payerId,
+      payer_name: denial.payer?.name ?? null,
+      denial_code: denial.denialCodeId,
+      root_cause: denial.rootCause,
+      category: denial.rootCause,
+      evidence_template_id: denial.evidenceTemplateId,
+      amount: denial.amountAed,
+      amount_aed: denial.amountAed,
+      value_at_stake: denial.valueAtStake,
+      deadline_at: denial.deadlineAt,
+      winnability: denial.winnability,
+      winnability_score: denial.winnabilityScore,
+      urgency_score: denial.urgencyScore,
+      priority_rank: denial.priorityRank,
+      appeal_draft: denial.appealDraft,
+      status: denial.status,
+      appeal_status_updated_at: denial.appealStatusUpdatedAt,
+      eclaim_payload_id: denial.eclaimPayloadId,
+      submitted_at: denial.submittedAt,
+      transaction_reference: denial.transactionReference,
+      outcome_status: denial.outcomeStatus,
+      outcome_amount: denial.outcomeAmount,
+      time_to_resolution: denial.timeToResolution,
+      impact_roi: denial.impactRoi,
+      decided_at: denial.decidedAt,
+      fwa_flag: denial.fwaFlag,
+      hical_reference: denial.hicalReference,
+      hical_filed_at: denial.hicalFiledAt,
+      appeals,
+      fe_case: denialFePayload(denial) as DenialFePayload,
+      created_at: denial.createdAt,
+      updated_at: denial.updatedAt,
+    };
+  }
+
+  /** Exported for tests / callers that need a stable UUID without importing crypto. */
+  newId() {
+    return randomUUID();
+  }
+
+  /**
+   * Compatibility for reconciliation's in-memory flagVariance path.
+   * Real persistence uses createDenialFromVariance.
+   */
+  async upsertDenial(input: {
+    id: string;
+    denial_id: string;
+    denial_number: string;
+    claimId: string;
+    patientName: string;
+    payer: string;
+    amountAed: number;
+    denialCode: string;
+    denialReason: string;
+    status: string;
+    tenantId: string;
+    payerId?: string;
+    caseId?: string;
+  }) {
+    return {
+      id: input.id,
       denial_id: input.denial_id,
       denial_number: input.denial_number,
       claimId: input.claimId,
@@ -60,58 +447,10 @@ export class DenialsService {
       denialCode: input.denialCode,
       denialReason: input.denialReason,
       status: input.status,
-      filedAt: existing?.filedAt ?? new Date().toISOString(),
+      filedAt: new Date().toISOString(),
+      tenantId: input.tenantId,
+      payerId: input.payerId,
+      caseId: input.caseId,
     };
-    this.denials.set(record.denial_number, record);
-    this.denials.set(record.id, record);
-
-    if (this.prisma?.canPersist(input.tenantId) && isUuid(input.tenantId)) {
-      const db = this.prisma;
-      await db.runWithTenant({ tenantId: input.tenantId }, async () => {
-        const tx = db.db;
-        const payerCode = input.payer || 'UNKNOWN';
-        const payer = await tx.payer.upsert({
-          where: { payerCode },
-          create: {
-            id: input.payerId && isUuid(input.payerId)
-              ? input.payerId
-              : uuidFromSeed(`payer:${payerCode}`),
-            payerCode,
-            name: payerCode,
-          },
-          update: {},
-        });
-        await tx.denialCode.upsert({
-          where: { code: input.denialCode },
-          create: {
-            code: input.denialCode,
-            description: input.denialReason || input.denialCode,
-            family: 'CODE',
-          },
-          update: {},
-        });
-        await tx.denialCase.upsert({
-          where: { id: record.id },
-          create: {
-            id: record.id,
-            tenantId: input.tenantId,
-            caseId: input.caseId && isUuid(input.caseId) ? input.caseId : null,
-            claimId: input.claimId,
-            payerId: payer.id,
-            denialCodeId: input.denialCode,
-            amountAed: input.amountAed,
-            status: input.status === 'Pending' ? 'DRAFT' : input.status,
-            rootCause: input.denialReason || 'CODE',
-          },
-          update: {
-            amountAed: input.amountAed,
-            status: input.status === 'Pending' ? 'DRAFT' : input.status,
-            denialCodeId: input.denialCode,
-          },
-        });
-      });
-    }
-
-    return record;
   }
 }

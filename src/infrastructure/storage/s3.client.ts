@@ -44,6 +44,34 @@ export class S3ClientService {
     return this.config.get<number>('s3.maxDocumentBytes') ?? 25 * 1024 * 1024;
   }
 
+  /**
+   * Local/dev without real AWS credentials: Nest hosts the PUT target so FE
+   * workflows can upload + scan without S3/MinIO.
+   */
+  useLocalUpload(): boolean {
+    if (this.config.get<string>('nodeEnv') === 'production') return false;
+    const flag = (process.env.S3_LOCAL_UPLOAD || '').toLowerCase();
+    if (flag === '1' || flag === 'true' || flag === 'yes') return true;
+    if (flag === '0' || flag === 'false' || flag === 'no') return false;
+    const hasAws =
+      Boolean(process.env.AWS_ACCESS_KEY_ID?.trim()) &&
+      Boolean(process.env.AWS_SECRET_ACCESS_KEY?.trim());
+    return !hasAws || !this.bucket();
+  }
+
+  private publicApiBase(): string {
+    const fromEnv =
+      process.env.PUBLIC_API_BASE_URL?.replace(/\/+$/, '') ||
+      process.env.API_PUBLIC_BASE_URL?.replace(/\/+$/, '');
+    if (fromEnv) return fromEnv;
+    const port =
+      this.config.get<number>('port') ??
+      this.config.get<number>('PORT') ??
+      Number(process.env.PORT || 3000);
+    const prefix = (process.env.API_PREFIX || 'api/v1').replace(/^\/+|\/+$/g, '');
+    return `http://localhost:${port}/${prefix}`;
+  }
+
   async createPresignedPut(input: {
     tenantId: string;
     encounterId: string;
@@ -61,6 +89,20 @@ export class S3ClientService {
     const key = `tenants/${input.tenantId}/encounters/${input.encounterId}/documents/${input.documentId}/${input.filename}`;
     const expiresIn =
       this.config.get<number>('s3.uploadUrlExpiresSeconds') ?? 900;
+
+    if (this.useLocalUpload()) {
+      this.logger.warn(
+        `S3 local upload mode — returning Nest PUT URL for document ${input.documentId}`,
+      );
+      const uploadUrl = `${this.publicApiBase()}/encounters/${input.encounterId}/documents/${input.documentId}/content`;
+      return {
+        bucket: 'local-dev',
+        key,
+        uploadUrl,
+        expiresAt: new Date(Date.now() + expiresIn * 1000),
+      };
+    }
+
     const kmsKeyId = this.config.get<string>('s3.kmsKeyId') || undefined;
     const command = new PutObjectCommand({
       Bucket: bucket,

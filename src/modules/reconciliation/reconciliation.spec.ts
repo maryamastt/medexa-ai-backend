@@ -1,3 +1,4 @@
+import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   InvestigationStatus,
@@ -34,8 +35,9 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   let reconService: ReconciliationService;
 
   beforeAll(async () => {
+    // Runtime AppModule provides global ConfigModule; PrismaService needs ConfigService.
     module = await Test.createTestingModule({
-      imports: [ReconciliationModule],
+      imports: [ConfigModule.forRoot({ isGlobal: true }), ReconciliationModule],
     }).compile();
 
     scoringService = module.get<AppealScoringService>(AppealScoringService);

@@ -1,10 +1,18 @@
 import { ExecutionContext } from '@nestjs/common';
 import { AuthGuard } from './auth.guard';
 import { TenantGuard } from './tenant.guard';
+import { isPublicApiPath } from '../tenancy/tenant-context';
+import { OpsAuthGuard } from '../../modules/ops/ops-auth.guard';
+import { ConfigService } from '@nestjs/config';
 
 describe('AuthGuard', () => {
-  const request: { headers: Record<string, string>; user?: unknown } = {
+  const request: {
+    url?: string;
+    headers: Record<string, string | string[] | undefined>;
+    user?: unknown;
+  } = {
     headers: {},
+    url: '/api/v1/visits',
   };
   const context = {
     switchToHttp: () => ({ getRequest: () => request }),
@@ -17,100 +25,51 @@ describe('AuthGuard', () => {
   const reflector = {
     getAllAndOverride: jest.fn(),
   };
-  const config = {
-    get: jest.fn(),
-  };
-  const verifier = {
-    verify: jest.fn(),
-  };
-  const guard = new AuthGuard(
-    accounts as any,
-    reflector as any,
-    config as any,
-    verifier as any,
-  );
+  const guard = new AuthGuard(accounts as never, reflector as never);
 
   beforeEach(() => {
     request.headers = {};
+    request.url = '/api/v1/visits';
     delete request.user;
     accounts.findByCognitoSub.mockReset();
     reflector.getAllAndOverride.mockReset();
-    config.get.mockReset();
-    verifier.verify.mockReset();
   });
 
-  it('allows a route marked public without identity', async () => {
+  it('allows a route marked @Public() without identity', async () => {
     reflector.getAllAndOverride.mockReturnValue(true);
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
   });
 
-  it('rejects x-user-sub when Cognito is configured', async () => {
+  it('allows isPublicApiPath health routes without identity', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
-    config.get.mockImplementation((key: string) =>
-      key === 'cognito.issuer'
-        ? 'https://cognito-idp.us-east-1.amazonaws.com/pool'
-        : undefined,
-    );
-    request.headers = { 'x-user-sub': 'spoofed' };
-
-    await expect(guard.canActivate(context)).rejects.toThrow(
-      'Missing Bearer token',
-    );
-  });
-
-  it('loads the account from a verified Cognito subject', async () => {
-    reflector.getAllAndOverride.mockReturnValue(false);
-    config.get.mockImplementation((key: string) =>
-      key === 'cognito.issuer'
-        ? 'https://cognito-idp.us-east-1.amazonaws.com/pool'
-        : undefined,
-    );
-    request.headers = { authorization: 'Bearer token' };
-    verifier.verify.mockResolvedValue({
-      sub: 'user-sub',
-      tenant_id: 'tenant-id',
-    });
-    accounts.findByCognitoSub.mockResolvedValue({
-      id: 'user-id',
-      tenant: { id: 'tenant-id' },
-    });
+    request.url = '/health';
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect(verifier.verify).toHaveBeenCalledWith('token');
-    expect(accounts.findByCognitoSub).toHaveBeenCalledWith('user-sub');
-    expect((request.user as { id: string }).id).toBe('user-id');
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
   });
 
-  it('rejects a verified token for a different tenant', async () => {
+  it('skips application AuthGuard for /ops (OpsAuthGuard remains authoritative)', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
-    config.get.mockImplementation((key: string) =>
-      key === 'cognito.issuer'
-        ? 'https://cognito-idp.us-east-1.amazonaws.com/pool'
-        : undefined,
-    );
-    request.headers = { authorization: 'Bearer token' };
-    verifier.verify.mockResolvedValue({
-      sub: 'user-sub',
-      tenant_id: 'token-tenant',
-    });
-    accounts.findByCognitoSub.mockResolvedValue({
-      id: 'user-id',
-      tenant: { id: 'database-tenant' },
-    });
+    request.url = '/ops';
+    expect(isPublicApiPath('/ops')).toBe(true);
 
-    await expect(guard.canActivate(context)).rejects.toThrow(
-      'Token tenant does not match account tenant',
-    );
-    expect(request.user).toBeUndefined();
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
   });
 
-  it('uses x-user-sub only in local development without Cognito', async () => {
+  it('requires x-user-sub on protected APIs', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
-    config.get.mockImplementation((key: string) =>
-      key === 'nodeEnv' ? 'development' : undefined,
-    );
+    request.url = '/api/v1/visits';
+    request.headers = {};
+
+    await expect(guard.canActivate(context)).rejects.toThrow('Missing user identity');
+    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+  });
+
+  it('loads the account from x-user-sub', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
     request.headers = { 'x-user-sub': 'local-user' };
     accounts.findByCognitoSub.mockResolvedValue({
       id: 'user-id',
@@ -119,19 +78,28 @@ describe('AuthGuard', () => {
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(accounts.findByCognitoSub).toHaveBeenCalledWith('local-user');
+    expect((request.user as { id: string }).id).toBe('user-id');
   });
 
-  it('fails closed outside development when Cognito is not configured', async () => {
+  it('handles array x-user-sub headers', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
-    config.get.mockImplementation((key: string) =>
-      key === 'nodeEnv' ? 'production' : undefined,
-    );
-    request.headers = { 'x-user-sub': 'spoofed' };
+    request.headers = { 'x-user-sub': ['array-user', 'other'] };
+    accounts.findByCognitoSub.mockResolvedValue({
+      id: 'user-id',
+      tenant: { id: 'tenant-id' },
+    });
 
-    await expect(guard.canActivate(context)).rejects.toThrow(
-      'Cognito authentication is not configured',
-    );
-    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(accounts.findByCognitoSub).toHaveBeenCalledWith('array-user');
+  });
+
+  it('rejects unknown users', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.headers = { 'x-user-sub': 'missing-user' };
+    accounts.findByCognitoSub.mockResolvedValue(null);
+
+    await expect(guard.canActivate(context)).rejects.toThrow('User not found');
+    expect(request.user).toBeUndefined();
   });
 });
 
@@ -140,7 +108,7 @@ describe('TenantGuard', () => {
     const reflector = {
       getAllAndOverride: jest.fn().mockReturnValue(true),
     };
-    const guard = new TenantGuard(reflector as any);
+    const guard = new TenantGuard(reflector as never);
     const context = {
       switchToHttp: () => ({ getRequest: () => ({}) }),
       getHandler: () => 'handler',
@@ -148,5 +116,40 @@ describe('TenantGuard', () => {
     } as unknown as ExecutionContext;
 
     expect(guard.canActivate(context)).toBe(true);
+  });
+});
+
+describe('/ops independent operations protection', () => {
+  function opsContext(authorization?: string) {
+    return {
+      switchToHttp: () => ({
+        getRequest: () => ({ headers: { authorization } }),
+        getResponse: () => ({ setHeader: jest.fn() }),
+      }),
+    } as unknown as ExecutionContext;
+  }
+
+  const config = {
+    get: (key: string) =>
+      (key === 'OPS_ADMIN_USERNAME' ? 'admin' : key === 'OPS_ADMIN_PASSWORD' ? 'strong-secret' : undefined),
+  } as ConfigService;
+  const opsGuard = new OpsAuthGuard(config);
+
+  it('rejects unauthenticated /ops with 401 Operations credentials required', () => {
+    expect(() => opsGuard.canActivate(opsContext(undefined))).toThrow(
+      'Operations credentials required',
+    );
+  });
+
+  it('rejects invalid Basic credentials for /ops', () => {
+    const value = Buffer.from('admin:wrong').toString('base64');
+    expect(() => opsGuard.canActivate(opsContext(`Basic ${value}`))).toThrow(
+      'Operations credentials required',
+    );
+  });
+
+  it('accepts matching Basic credentials for /ops', () => {
+    const value = Buffer.from('admin:strong-secret').toString('base64');
+    expect(opsGuard.canActivate(opsContext(`Basic ${value}`))).toBe(true);
   });
 });

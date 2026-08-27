@@ -7,6 +7,8 @@ import {
 import { Reflector } from '@nestjs/core';
 import { PUBLIC_ROUTE_KEY } from '../decorators/public.decorator';
 
+import { isPublicApiPath } from '../tenancy/tenant-context';
+
 
 @Injectable()
 export class TenantGuard implements CanActivate {
@@ -28,6 +30,9 @@ export class TenantGuard implements CanActivate {
       context.switchToHttp()
         .getRequest();
 
+    if (isPublicApiPath(request.url ?? '/')) {
+      return true;
+    }
 
     const user =
       request.user;
