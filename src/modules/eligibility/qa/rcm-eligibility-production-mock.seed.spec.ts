@@ -9,7 +9,7 @@ import {
 } from './rcm-eligibility-production-mock.seed';
 
 describe('RCM Eligibility production-mock importer', () => {
-  it('exposes exactly scenarios 001/002/025/026', () => {
+  it('exposes exactly scenarios 001/002/025/026 from in-repo QA fixture SoT', () => {
     const scenarios = rcmEligibilityFixtureScenarios();
     expect(scenarios.map((s) => s.key).sort()).toEqual(
       [...RCM_ELIGIBILITY_SCENARIO_KEYS].sort(),
@@ -21,6 +21,18 @@ describe('RCM Eligibility production-mock importer', () => {
     expect(byKey.ELIGIBLE).toContain('RCM-SCN-002');
     expect(byKey.AMBIGUOUS).toContain('RCM-SCN-025');
     expect(byKey.EMERGENCY_BYPASS).toContain('RCM-SCN-026');
+  });
+
+  it('documents eligibility-qa-scenarios.ts as in-repo SoT (no external JSON)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs') as typeof import('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path') as typeof import('path');
+    const seedPath = path.join(__dirname, 'rcm-eligibility-production-mock.seed.ts');
+    const source = fs.readFileSync(seedPath, 'utf8');
+    expect(source).toMatch(/eligibility-qa-scenarios\.ts/);
+    expect(source).toMatch(/There is NO separate production RCM JSON fixture/);
+    expect(source).not.toMatch(/JSON\.parse\(.*rcm.*fixture/i);
   });
 
   it('does not allow seed without RCM_PRODUCTION_MOCK_SEED', () => {

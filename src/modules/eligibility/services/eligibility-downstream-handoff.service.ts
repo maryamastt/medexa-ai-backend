@@ -1,5 +1,6 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { EligibilityOutcome as ApiEligibilityOutcome } from '../eligibility.types';
+import { EligibilityError } from '../eligibility.error';
 import { buildCaseEligibilityHandoff } from './eligibility-case-handoff';
 import {
   isPassingEligibilityState,
@@ -12,6 +13,26 @@ export type DownstreamHandoffRoute =
   | 'CASE'
   | 'BLOCKED'
   | 'REVIEW';
+
+export type DownstreamHandoffStatus =
+  | 'READY'
+  | 'DEFERRED'
+  | 'BLOCKED'
+  | 'REVIEW';
+
+export type DownstreamHandoffReason =
+  | 'MISSING_CASE'
+  | 'MISSING_CASE_PREREQUISITES'
+  | 'MISSING_SERVICE_ORDER'
+  | 'MISSING_AUTHORIZATION_REQUEST'
+  | 'UNPROVABLE_AUTHORIZATION_CONTEXT'
+  | 'NOT_ELIGIBLE'
+  | 'PENDING'
+  | 'AMBIGUOUS'
+  | 'BYPASS_DEFERRED'
+  | 'CANONICAL_SYNC_FAILED'
+  | 'PRISMA_UNAVAILABLE'
+  | string;
 
 export interface EligibilityDownstreamHandoffInput {
   tenantId: string;
@@ -35,60 +56,127 @@ export interface EligibilityDownstreamHandoffResult {
   eligibilityCheckId: string;
   eligibilityState: string;
   route: DownstreamHandoffRoute;
+  status: DownstreamHandoffStatus;
   authorizationRequestId?: string;
   caseId?: string;
   reused: boolean;
-  reason: string;
+  reason: DownstreamHandoffReason;
 }
 
 /**
- * Canonical Eligibility → PreAuth/Case boundary.
+ * Eligibility → downstream discovery boundary (no clinical record creation).
  *
- * Source of truth for downstream claim gating: Prisma Visit.eligibilityState
- * + Visit.eligibilityReference (= EligibilityCheck.id).
- *
- * EligibilityCheck rows may still be written by TypeORM; this service syncs
- * Prisma Visit and creates/reuses Case or AuthorizationRequest.
+ * Mandatory: sync Prisma Visit.eligibilityState + eligibilityReference.
+ * Optional: discover existing Case / AuthorizationRequest; never invent them.
  */
 @Injectable()
 export class EligibilityDownstreamHandoffService {
-  private readonly logger = new Logger(EligibilityDownstreamHandoffService.name);
-
   constructor(@Optional() private readonly prisma?: PrismaService) {}
 
+  /**
+   * Sync canonical Prisma Visit then discover (never create) downstream records.
+   * Throws EligibilityError CANONICAL_ELIGIBILITY_SYNC_FAILED if Visit sync fails.
+   */
   async execute(
     input: EligibilityDownstreamHandoffInput,
   ): Promise<EligibilityDownstreamHandoffResult> {
-    const prismaState = toPrismaVisitEligibilityState(input.outcome);
-    const base: EligibilityDownstreamHandoffResult = {
-      visitId: input.visitId,
-      eligibilityCheckId: input.eligibilityCheckId,
-      eligibilityState: input.outcome,
-      route: this.routeFor(input.outcome, input.authRequired),
-      reused: false,
-      reason: '',
-    };
-
     if (!this.prisma || !process.env.DATABASE_URL) {
-      base.reason = 'Prisma unavailable; Visit sync / downstream create skipped.';
-      return base;
+      throw new EligibilityError(
+        'CANONICAL_ELIGIBILITY_SYNC_FAILED',
+        'Canonical Prisma Visit sync unavailable (database not configured).',
+        503,
+        [
+          {
+            visitId: input.visitId,
+            eligibilityCheckId: input.eligibilityCheckId,
+            reason: 'PRISMA_UNAVAILABLE',
+          },
+        ],
+      );
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const visit = await tx.visit.findFirst({
-        where: {
-          id: input.visitId,
-          tenantId: input.tenantId,
-          deletedAt: null,
-        },
-      });
+    let synced = false;
+    try {
+      await this.syncCanonicalVisit(input);
+      synced = true;
+    } catch (err) {
+      if (err instanceof EligibilityError) throw err;
+      throw new EligibilityError(
+        'CANONICAL_ELIGIBILITY_SYNC_FAILED',
+        'Canonical Prisma Visit eligibility synchronization failed.',
+        503,
+        [
+          {
+            visitId: input.visitId,
+            eligibilityCheckId: input.eligibilityCheckId,
+            reason: err instanceof Error ? err.message : String(err),
+          },
+        ],
+      );
+    }
+
+    if (!synced) {
+      throw new EligibilityError(
+        'CANONICAL_ELIGIBILITY_SYNC_FAILED',
+        'Canonical Prisma Visit eligibility synchronization did not complete.',
+        503,
+        [
+          {
+            visitId: input.visitId,
+            eligibilityCheckId: input.eligibilityCheckId,
+          },
+        ],
+      );
+    }
+
+    return this.discoverDownstream(input);
+  }
+
+  /** Idempotent Prisma Visit sync only (retry recovery). */
+  async syncCanonicalVisit(
+    input: Pick<
+      EligibilityDownstreamHandoffInput,
+      'tenantId' | 'visitId' | 'eligibilityCheckId' | 'outcome' | 'department'
+    >,
+  ): Promise<void> {
+    if (!this.prisma || !process.env.DATABASE_URL) {
+      throw new EligibilityError(
+        'CANONICAL_ELIGIBILITY_SYNC_FAILED',
+        'Canonical Prisma Visit sync unavailable (database not configured).',
+        503,
+        [
+          {
+            visitId: input.visitId,
+            eligibilityCheckId: input.eligibilityCheckId,
+            reason: 'PRISMA_UNAVAILABLE',
+          },
+        ],
+      );
+    }
+
+    const prismaState = toPrismaVisitEligibilityState(input.outcome);
+
+    await this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          department: string;
+          eligibility_reference: string | null;
+        }>
+      >`
+        SELECT id, department, eligibility_reference
+        FROM visit
+        WHERE id = ${input.visitId}::uuid
+          AND tenant_id = ${input.tenantId}::uuid
+        LIMIT 1
+      `;
+      const visit = rows[0];
       if (!visit) {
         throw new Error(
           `HANDOFF_VISIT_NOT_FOUND: visit ${input.visitId} missing in Prisma for tenant ${input.tenantId}`,
         );
       }
 
-      // Prove department-scoped reference (WP-168) before mutating.
       const visitDept = visit.department.normalize('NFKC').trim().replace(/\s+/g, ' ');
       const checkDept = input.department.normalize('NFKC').trim().replace(/\s+/g, ' ');
       if (visitDept.toLocaleLowerCase() !== checkDept.toLocaleLowerCase()) {
@@ -96,6 +184,7 @@ export class EligibilityDownstreamHandoffService {
           `ELIGIBILITY_DEPARTMENT_MISMATCH: visit "${visit.department}" vs check "${input.department}"`,
         );
       }
+
       buildCaseEligibilityHandoff(
         {
           id: visit.id,
@@ -112,384 +201,238 @@ export class EligibilityDownstreamHandoffService {
         },
       );
 
-      await tx.visit.update({
-        where: { id: visit.id },
-        data: {
-          eligibilityState: prismaState,
+      // Write PascalCase canonical values as text so sync works whether the
+      // physical column is Prisma EligibilityOutcome enum or TypeORM varchar.
+      const updated = await tx.$executeRaw`
+        UPDATE visit
+        SET
+          eligibility_state = ${String(prismaState)},
+          eligibility_reference = ${input.eligibilityCheckId},
+          updated_at = NOW()
+        WHERE id = ${input.visitId}::uuid
+          AND tenant_id = ${input.tenantId}::uuid
+      `;
+      if (Number(updated) < 1) {
+        throw new Error(
+          `HANDOFF_VISIT_UPDATE_FAILED: visit ${input.visitId} not updated for tenant ${input.tenantId}`,
+        );
+      }
+    });
+  }
+
+  private async discoverDownstream(
+    input: EligibilityDownstreamHandoffInput,
+  ): Promise<EligibilityDownstreamHandoffResult> {
+    const base: EligibilityDownstreamHandoffResult = {
+      visitId: input.visitId,
+      eligibilityCheckId: input.eligibilityCheckId,
+      eligibilityState: input.outcome,
+      route: 'BLOCKED',
+      status: 'BLOCKED',
+      reused: false,
+      reason: '',
+    };
+
+    if (
+      input.outcome === ApiEligibilityOutcome.NOT_ELIGIBLE ||
+      input.outcome === 'NOT_ELIGIBLE' ||
+      input.outcome === 'NotEligible'
+    ) {
+      return {
+        ...base,
+        route: 'BLOCKED',
+        status: 'BLOCKED',
+        reason: 'NOT_ELIGIBLE',
+      };
+    }
+    if (
+      input.outcome === ApiEligibilityOutcome.AMBIGUOUS ||
+      input.outcome === 'AMBIGUOUS' ||
+      input.outcome === 'Ambiguous'
+    ) {
+      return {
+        ...base,
+        route: 'REVIEW',
+        status: 'REVIEW',
+        reason: 'AMBIGUOUS',
+      };
+    }
+    if (
+      input.outcome === ApiEligibilityOutcome.PENDING ||
+      input.outcome === 'PENDING' ||
+      input.outcome === 'Pending'
+    ) {
+      return {
+        ...base,
+        route: 'BLOCKED',
+        status: 'BLOCKED',
+        reason: 'PENDING',
+      };
+    }
+
+    if (!isPassingEligibilityState(input.outcome)) {
+      return {
+        ...base,
+        route: 'BLOCKED',
+        status: 'BLOCKED',
+        reason: `Outcome ${input.outcome} does not pass eligibility gate.`,
+      };
+    }
+
+    const isBypass =
+      input.outcome === ApiEligibilityOutcome.BYPASSED ||
+      input.outcome === 'BYPASSED' ||
+      input.outcome === 'Bypassed';
+    const authRequired = input.authRequired === true && !isBypass;
+
+    if (authRequired) {
+      return this.discoverPreAuth(input, base);
+    }
+    return this.discoverCase(input, base, isBypass);
+  }
+
+  private async discoverCase(
+    input: EligibilityDownstreamHandoffInput,
+    base: EligibilityDownstreamHandoffResult,
+    isBypass: boolean,
+  ): Promise<EligibilityDownstreamHandoffResult> {
+    try {
+      const existing = await this.prisma!.case.findFirst({
+        where: {
+          tenantId: input.tenantId,
+          visitId: input.visitId,
           eligibilityReference: input.eligibilityCheckId,
+          deletedAt: null,
         },
       });
 
-      if (
-        input.outcome === ApiEligibilityOutcome.NOT_ELIGIBLE ||
-        input.outcome === 'NOT_ELIGIBLE' ||
-        input.outcome === 'NotEligible'
-      ) {
+      if (existing) {
         return {
           ...base,
-          route: 'BLOCKED',
-          reason: 'NOT_ELIGIBLE: Case/PreAuth/Claim progression blocked.',
+          route: 'CASE',
+          status: 'READY',
+          caseId: existing.id,
+          reused: true,
+          reason: isBypass
+            ? 'Existing Case matched bypass EligibilityCheck reference.'
+            : 'Existing Case matched Visit + EligibilityCheck reference.',
         };
       }
-      if (
-        input.outcome === ApiEligibilityOutcome.AMBIGUOUS ||
-        input.outcome === 'AMBIGUOUS' ||
-        input.outcome === 'Ambiguous'
-      ) {
-        return {
-          ...base,
-          route: 'REVIEW',
-          reason: 'AMBIGUOUS: remains in reviewer workflow; no Case/PreAuth.',
-        };
-      }
-      if (
-        input.outcome === ApiEligibilityOutcome.PENDING ||
-        input.outcome === 'PENDING' ||
-        input.outcome === 'Pending'
-      ) {
-        return {
-          ...base,
-          route: 'BLOCKED',
-          reason: 'PENDING: never treated as pass; no Case/PreAuth.',
-        };
-      }
-
-      if (!isPassingEligibilityState(input.outcome)) {
-        return {
-          ...base,
-          route: 'BLOCKED',
-          reason: `Outcome ${input.outcome} does not pass eligibility gate.`,
-        };
-      }
-
-      const authRequired = input.authRequired === true;
-      const isBypass =
-        input.outcome === ApiEligibilityOutcome.BYPASSED ||
-        input.outcome === 'BYPASSED' ||
-        input.outcome === 'Bypassed';
-
-      if (authRequired && !isBypass) {
-        const preauth = await this.ensurePreAuth(tx, input);
-        return {
-          ...base,
-          route: 'PREAUTH',
-          authorizationRequestId: preauth.authorizationRequestId,
-          reused: preauth.reused,
-          reason: preauth.reused
-            ? 'Reused existing AuthorizationRequest for visit+check.'
-            : 'Created AuthorizationRequest for auth-required eligible Visit.',
-        };
-      }
-
-      const caseResult = await this.ensureCase(tx, input, isBypass);
+    } catch {
+      // Legacy DBs may lack case.eligibility_reference — Eligibility still valid.
       return {
         ...base,
         route: 'CASE',
-        caseId: caseResult.caseId,
-        reused: caseResult.reused,
-        reason: caseResult.reused
-          ? 'Reused existing Case for visit+eligibilityReference.'
-          : isBypass
-            ? 'Created Case for emergency BYPASSED Visit (bypass audit retained).'
-            : 'Created Case for eligible Visit (no auth required).',
+        status: 'DEFERRED',
+        caseId: undefined,
+        reused: false,
+        reason: 'MISSING_CASE_PREREQUISITES',
       };
-    });
+    }
+
+    return {
+      ...base,
+      route: 'CASE',
+      status: 'DEFERRED',
+      caseId: undefined,
+      reused: false,
+      reason: isBypass ? 'BYPASS_DEFERRED' : 'MISSING_CASE',
+    };
   }
 
-  private routeFor(
-    outcome: string,
-    authRequired: boolean | null,
-  ): DownstreamHandoffRoute {
-    if (
-      outcome === ApiEligibilityOutcome.AMBIGUOUS ||
-      outcome === 'AMBIGUOUS' ||
-      outcome === 'Ambiguous'
-    ) {
-      return 'REVIEW';
-    }
-    if (
-      outcome === ApiEligibilityOutcome.NOT_ELIGIBLE ||
-      outcome === 'NOT_ELIGIBLE' ||
-      outcome === 'NotEligible' ||
-      outcome === ApiEligibilityOutcome.PENDING ||
-      outcome === 'PENDING' ||
-      outcome === 'Pending'
-    ) {
-      return 'BLOCKED';
-    }
-    if (
-      outcome === ApiEligibilityOutcome.BYPASSED ||
-      outcome === 'BYPASSED' ||
-      outcome === 'Bypassed'
-    ) {
-      return 'CASE';
-    }
-    if (
-      (outcome === ApiEligibilityOutcome.ELIGIBLE ||
-        outcome === 'ELIGIBLE' ||
-        outcome === 'Eligible') &&
-      authRequired === true
-    ) {
-      return 'PREAUTH';
-    }
-    return 'CASE';
-  }
-
-  private async ensurePreAuth(
-    tx: PrismaTx,
+  /**
+   * Discover AuthorizationRequest only when provenance proves current check.
+   * Schema has no eligibilityCheckId FK — use topFactors JSON provenance written
+   * by legitimate clinical PreAuth flows, never invent records here.
+   */
+  private async discoverPreAuth(
     input: EligibilityDownstreamHandoffInput,
-  ): Promise<{ authorizationRequestId: string; reused: boolean }> {
-    const existingOrder = await tx.serviceOrder.findFirst({
-      where: {
-        tenantId: input.tenantId,
-        visitId: input.visitId,
-        deletedAt: null,
-        authRequestId: { not: null },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
-    if (existingOrder?.authRequestId) {
-      return {
-        authorizationRequestId: existingOrder.authRequestId,
-        reused: true,
-      };
-    }
-
-    const encounter = await this.ensureEncounter(tx, input);
-    const cpt = input.requestedCptCode?.trim() || '99213';
-    await tx.dictCpt.upsert({
-      where: { code: cpt },
-      create: {
-        code: cpt,
-        description: input.serviceDescription || cpt,
-        active: true,
-      },
-      update: { active: true },
-    });
-
-    const orderedById = await this.resolveActorUserId(tx, input);
-    let order = await tx.serviceOrder.findFirst({
-      where: {
-        tenantId: input.tenantId,
-        visitId: input.visitId,
-        code: cpt,
-        deletedAt: null,
-      },
-    });
-    if (!order) {
-      order = await tx.serviceOrder.create({
-        data: {
+    base: EligibilityDownstreamHandoffResult,
+  ): Promise<EligibilityDownstreamHandoffResult> {
+    try {
+      const orders = await this.prisma!.serviceOrder.findMany({
+        where: {
           tenantId: input.tenantId,
           visitId: input.visitId,
-          encounterId: encounter.id,
-          code: cpt,
-          description: input.serviceDescription || cpt,
-          orderedById,
-          orderedAt: new Date(),
-          authRequirement: 'REQUIRED',
-          releaseState: 'BLOCKED',
-          createdBy: 'eligibility-downstream-handoff',
-          updatedBy: 'eligibility-downstream-handoff',
+          deletedAt: null,
+          authRequestId: { not: null },
         },
+        orderBy: { createdAt: 'asc' },
       });
-    }
 
-    if (order.authRequestId) {
-      return { authorizationRequestId: order.authRequestId, reused: true };
-    }
+      if (!orders.length) {
+        return {
+          ...base,
+          route: 'PREAUTH',
+          status: 'DEFERRED',
+          reused: false,
+          reason: 'MISSING_SERVICE_ORDER',
+        };
+      }
 
-    const auth = await tx.authorizationRequest.create({
-      data: {
-        tenantId: input.tenantId,
-        serviceOrderId: order.id,
-        requirement: 'REQUIRED',
-        reviewStatus: 'PENDING',
-        submissionStatus: 'NOT_READY',
-        payerDecision: 'PENDING',
-        topFactors: [
-          {
-            source: 'eligibility-downstream-handoff',
-            eligibilityCheckId: input.eligibilityCheckId,
-            department: input.department,
-          },
-        ],
-        createdBy: 'eligibility-downstream-handoff',
-        updatedBy: 'eligibility-downstream-handoff',
-      },
-    });
-
-    await tx.serviceOrder.update({
-      where: { id: order.id },
-      data: { authRequestId: auth.id },
-    });
-
-    return { authorizationRequestId: auth.id, reused: false };
-  }
-
-  private async ensureCase(
-    tx: PrismaTx,
-    input: EligibilityDownstreamHandoffInput,
-    isBypass: boolean,
-  ): Promise<{ caseId: string; reused: boolean }> {
-    const existing = await tx.case.findFirst({
-      where: {
-        tenantId: input.tenantId,
-        visitId: input.visitId,
-        eligibilityReference: input.eligibilityCheckId,
-        deletedAt: null,
-      },
-    });
-    if (existing) {
-      await tx.eligibilityCheck
-        .updateMany({
+      for (const order of orders) {
+        if (!order.authRequestId) continue;
+        const auth = await this.prisma!.authorizationRequest.findFirst({
           where: {
-            id: input.eligibilityCheckId,
+            id: order.authRequestId,
             tenantId: input.tenantId,
+            deletedAt: null,
           },
-          data: { caseId: existing.id },
-        })
-        .catch((err: unknown) => {
-          this.logger.warn(
-            `Could not link EligibilityCheck.caseId (TypeORM-owned row may differ): ${String(err)}`,
-          );
         });
-      return { caseId: existing.id, reused: true };
-    }
+        if (!auth) continue;
+        if (this.authorizationProvesEligibilityCheck(auth.topFactors, input)) {
+          return {
+            ...base,
+            route: 'PREAUTH',
+            status: 'READY',
+            authorizationRequestId: auth.id,
+            reused: true,
+            reason:
+              'Existing AuthorizationRequest provenance matches current EligibilityCheck.',
+          };
+        }
+      }
 
-    const payerId = input.payerId;
-    if (!payerId) {
-      throw new Error(
-        'HANDOFF_PAYER_REQUIRED: Case creation requires coverage.payerId',
+      return {
+        ...base,
+        route: 'PREAUTH',
+        status: 'DEFERRED',
+        reused: false,
+        reason: 'UNPROVABLE_AUTHORIZATION_CONTEXT',
+      };
+    } catch {
+      return {
+        ...base,
+        route: 'PREAUTH',
+        status: 'DEFERRED',
+        reused: false,
+        reason: 'MISSING_SERVICE_ORDER',
+      };
+    }
+  }
+
+  private authorizationProvesEligibilityCheck(
+    topFactors: unknown,
+    input: EligibilityDownstreamHandoffInput,
+  ): boolean {
+    let factors: unknown = topFactors;
+    if (typeof factors === 'string') {
+      try {
+        factors = JSON.parse(factors) as unknown;
+      } catch {
+        return false;
+      }
+    }
+    if (!Array.isArray(factors)) return false;
+    return factors.some((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const row = item as Record<string, unknown>;
+      return (
+        row.eligibilityCheckId === input.eligibilityCheckId &&
+        (row.department === undefined ||
+          String(row.department).normalize('NFKC').trim().toLocaleLowerCase() ===
+            input.department.normalize('NFKC').trim().toLocaleLowerCase())
       );
-    }
-
-    const encounter = await this.ensureEncounter(tx, input);
-    const note = await this.ensureConsultationNote(tx, input, encounter.id);
-    const caseRef = `ELIG-${input.visitId.replace(/-/g, '').slice(0, 8)}-${input.eligibilityCheckId.replace(/-/g, '').slice(0, 8)}`;
-
-    const created = await tx.case.create({
-      data: {
-        tenantId: input.tenantId,
-        caseRef,
-        payerId,
-        coverageId: input.coverageId,
-        visitId: input.visitId,
-        patientId: input.patientId,
-        encounterId: encounter.id,
-        consultationNoteId: note.id,
-        serviceSummary: input.serviceDescription || 'Eligibility handoff case',
-        workflowStep: isBypass ? 'EMERGENCY_BYPASS' : 'ELIGIBILITY',
-        riskLevel: isBypass ? 'HIGH' : 'LOW',
-        readinessScore: isBypass ? 80 : 100,
-        agentDecision: isBypass ? 'BYPASS' : 'PROCEED',
-        agentExplanation: isBypass
-          ? `Emergency bypass retained; eligibilityCheckId=${input.eligibilityCheckId}; bypassId=${input.bypassId ?? 'n/a'}`
-          : `Eligibility verified; eligibilityCheckId=${input.eligibilityCheckId}`,
-        slaMinutesRemaining: 240,
-        eligibilityReference: input.eligibilityCheckId,
-        createdBy: 'eligibility-downstream-handoff',
-        updatedBy: 'eligibility-downstream-handoff',
-      },
     });
-
-    await tx.encounter.update({
-      where: { id: encounter.id },
-      data: { caseId: created.id },
-    });
-
-    await tx.eligibilityCheck
-      .updateMany({
-        where: { id: input.eligibilityCheckId, tenantId: input.tenantId },
-        data: { caseId: created.id },
-      })
-      .catch(() => undefined);
-
-    return { caseId: created.id, reused: false };
-  }
-
-  private async ensureEncounter(
-    tx: PrismaTx,
-    input: EligibilityDownstreamHandoffInput,
-  ) {
-    const existing = await tx.encounter.findFirst({
-      where: {
-        tenantId: input.tenantId,
-        visitId: input.visitId,
-        deletedAt: null,
-      },
-      orderBy: { createdAt: 'asc' },
-    });
-    if (existing) return existing;
-    return tx.encounter.create({
-      data: {
-        tenantId: input.tenantId,
-        visitId: input.visitId,
-        patientId: input.patientId,
-        coverageId: input.coverageId,
-        facilityId: input.facilityId,
-        startAt: new Date(),
-        createdBy: 'eligibility-downstream-handoff',
-        updatedBy: 'eligibility-downstream-handoff',
-      },
-    });
-  }
-
-  private async ensureConsultationNote(
-    tx: PrismaTx,
-    input: EligibilityDownstreamHandoffInput,
-    encounterId: string,
-  ) {
-    const existing = await tx.consultationNote.findFirst({
-      where: {
-        tenantId: input.tenantId,
-        visitId: input.visitId,
-        deletedAt: null,
-      },
-      orderBy: { createdAt: 'asc' },
-    });
-    if (existing) return existing;
-    return tx.consultationNote.create({
-      data: {
-        tenantId: input.tenantId,
-        visitId: input.visitId,
-        encounterId,
-        status: 'DRAFT',
-        noteKind: 'CONSULTATION',
-        createdBy: 'eligibility-downstream-handoff',
-        updatedBy: 'eligibility-downstream-handoff',
-      },
-    });
-  }
-
-  private async resolveActorUserId(
-    tx: PrismaTx,
-    input: EligibilityDownstreamHandoffInput,
-  ): Promise<string> {
-    if (input.actorUserId) {
-      const byId = await tx.appUser.findFirst({
-        where: { id: input.actorUserId, tenantId: input.tenantId, deletedAt: null },
-      });
-      if (byId) return byId.id;
-    }
-    const visit = await tx.visit.findFirst({
-      where: { id: input.visitId, tenantId: input.tenantId },
-      select: { checkedInById: true },
-    });
-    if (visit?.checkedInById) return visit.checkedInById;
-    throw new Error(
-      'HANDOFF_ACTOR_REQUIRED: AppUser required to order ServiceOrder / PreAuth',
-    );
   }
 }
-
-type PrismaTx = {
-  visit: PrismaService['visit'];
-  case: PrismaService['case'];
-  encounter: PrismaService['encounter'];
-  consultationNote: PrismaService['consultationNote'];
-  serviceOrder: PrismaService['serviceOrder'];
-  authorizationRequest: PrismaService['authorizationRequest'];
-  dictCpt: PrismaService['dictCpt'];
-  appUser: PrismaService['appUser'];
-  eligibilityCheck: PrismaService['eligibilityCheck'];
-};

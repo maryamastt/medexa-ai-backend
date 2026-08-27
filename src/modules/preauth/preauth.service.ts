@@ -6,11 +6,11 @@ import {
 } from '../eligibility/services/eligibility-downstream-handoff.service';
 
 /**
- * Pre-Auth module entrypoints.
+ * Pre-Auth module façade.
  *
- * AuthorizationRequest creation for Eligibility (auth-required ELIGIBLE) is
- * owned by EligibilityDownstreamHandoffService to keep a single idempotent
- * Visit→PreAuth boundary. This service remains the PreAuth module façade.
+ * Eligibility does not create clinical ServiceOrders / AuthorizationRequests.
+ * This method only discovers whether a genuine PreAuth already exists for the
+ * current EligibilityCheck context (via handoff discovery).
  */
 @Injectable()
 export class PreauthService {
@@ -24,11 +24,15 @@ export class PreauthService {
       module: 'preauth',
       status: 'active',
       message:
-        'Eligibility auth-required handoff creates AuthorizationRequest via EligibilityDownstreamHandoffService.',
+        'PreAuth records are owned by clinical workflows. Eligibility discovers existing AuthorizationRequests only; it never manufactures ServiceOrders.',
     };
   }
 
-  /** Delegate Eligibility-driven PreAuth ensure to the canonical handoff. */
+  /**
+   * Discover/validate existing PreAuth for an Eligibility context.
+   * Returns PREAUTH + DEFERRED when ServiceOrder/AuthorizationRequest
+   * prerequisites are missing or unprovable for the current check.
+   */
   async ensureFromEligibility(
     input: EligibilityDownstreamHandoffInput,
   ): Promise<EligibilityDownstreamHandoffResult> {
@@ -37,9 +41,10 @@ export class PreauthService {
         visitId: input.visitId,
         eligibilityCheckId: input.eligibilityCheckId,
         eligibilityState: input.outcome,
-        route: 'BLOCKED',
+        route: 'PREAUTH',
+        status: 'DEFERRED',
         reused: false,
-        reason: 'EligibilityDownstreamHandoffService unavailable',
+        reason: 'MISSING_SERVICE_ORDER',
       };
     }
     return this.eligibilityHandoff.execute({ ...input, authRequired: true });

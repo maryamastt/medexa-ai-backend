@@ -483,33 +483,23 @@ export class EligibilityService {
     if (!this.downstreamHandoff) return null;
     const visit = await this.getVisit(tenantId, visitId);
     const coverage = visit.coverage as Coverage | null;
-    try {
-      return await this.downstreamHandoff.execute({
-        tenantId,
-        visitId,
-        eligibilityCheckId: check.id,
-        outcome: check.outcome,
-        department: check.department ?? visit.department,
-        authRequired: check.authRequired ?? null,
-        coverageId: visit.coverageId,
-        payerId: coverage?.payerId ?? null,
-        patientId: visit.patientId,
-        facilityId: visit.facilityId,
-        requestedCptCode: visit.requestedCptCode,
-        serviceDescription: visit.serviceDescription,
-        actorUserId: actor.id,
-      });
-    } catch (err) {
-      // Downstream create failures must not erase eligibility result; surface blocked handoff.
-      return {
-        visitId,
-        eligibilityCheckId: check.id,
-        eligibilityState: check.outcome,
-        route: 'BLOCKED',
-        reused: false,
-        reason: err instanceof Error ? err.message : String(err),
-      };
-    }
+    // Canonical Prisma Visit sync is mandatory; EligibilityError
+    // CANONICAL_ELIGIBILITY_SYNC_FAILED must propagate (not swallowed as BLOCKED).
+    return this.downstreamHandoff.execute({
+      tenantId,
+      visitId,
+      eligibilityCheckId: check.id,
+      outcome: check.outcome,
+      department: check.department ?? visit.department,
+      authRequired: check.authRequired ?? null,
+      coverageId: visit.coverageId,
+      payerId: coverage?.payerId ?? null,
+      patientId: visit.patientId,
+      facilityId: visit.facilityId,
+      requestedCptCode: visit.requestedCptCode,
+      serviceDescription: visit.serviceDescription,
+      actorUserId: actor.id,
+    });
   }
 
   private assertFhir(resource: Record<string, unknown>): void {

@@ -1,10 +1,18 @@
 /**
- * Production-mock Eligibility scenarios (RCM-SCN-001/002/025/026).
+ * In-repo Eligibility QA scenarios mapped to production RCM references
+ * RCM-SCN-001 / 002 / 025 / 026.
  *
- * Canonical fixture source: ELIGIBILITY_QA_SCENARIOS (rcmReference fields).
+ * SOURCE OF TRUTH (this worktree):
+ *   src/modules/eligibility/qa/eligibility-qa-scenarios.ts
+ *
+ * There is NO separate production RCM JSON fixture in this repository.
+ * This importer filters that TS fixture — it does not load an external JSON.
+ * External production-fixture integration remains separate if/when that file
+ * is added to the repo.
+ *
  * Loads ONLY the Eligibility subset — no claim/denial/payment scenarios.
  *
- * Safety: requires RCM_PRODUCTION_MOCK_SEED=true (and optional QA gates).
+ * Safety: requires RCM_PRODUCTION_MOCK_SEED=true.
  * Idempotent upserts by stable synthetic IDs / natural keys. No truncates.
  */
 import { randomUUID } from 'crypto';

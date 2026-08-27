@@ -140,6 +140,13 @@ const ELIGIBLE_STATES = new Set<string>([
   'BYPASSED',
 ]);
 
+const ELIGIBILITY_CHECK_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isCanonicalEligibilityReference(value: string | null | undefined): boolean {
+  return Boolean(value && ELIGIBILITY_CHECK_ID_PATTERN.test(value.trim()));
+}
+
 export function assertCaseEligibilityVerified(caseRow: CaseAssemblyContext): void {
   if (!caseRow.visit) {
     throw new EligibilityGateError(EligibilityOutcome.Pending);
@@ -151,10 +158,19 @@ export function assertCaseEligibilityVerified(caseRow: CaseAssemblyContext): voi
         EligibilityOutcome.Pending,
     );
   }
-  // WP-168: Case must carry the Visit's department-scoped EligibilityCheck id.
+
   const visitRef = caseRow.visit.eligibilityReference?.trim() ?? '';
   const caseRef = caseRow.eligibilityReference?.trim() ?? '';
-  if (caseRef && visitRef && caseRef !== visitRef) {
+
+  // Visit that passed Eligibility must carry a canonical EligibilityCheck id.
+  if (!isCanonicalEligibilityReference(visitRef)) {
+    throw new EligibilityGateError(EligibilityOutcome.Pending);
+  }
+  // Case used for claim assembly must carry the same non-blank reference.
+  if (!isCanonicalEligibilityReference(caseRef)) {
+    throw new EligibilityGateError(EligibilityOutcome.Pending);
+  }
+  if (caseRef !== visitRef) {
     throw new EligibilityGateError(EligibilityOutcome.Pending);
   }
 }

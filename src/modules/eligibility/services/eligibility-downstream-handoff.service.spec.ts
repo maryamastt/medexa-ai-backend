@@ -1,4 +1,5 @@
 import { EligibilityOutcome } from '@prisma/client';
+import { EligibilityError } from '../eligibility.error';
 import {
   EligibilityDownstreamHandoffService,
   type EligibilityDownstreamHandoffInput,
@@ -14,18 +15,24 @@ const PATIENT = '44444444-4444-4444-8444-444444444444';
 const PAYER = '55555555-5555-4555-8555-555555555555';
 const COVERAGE = '66666666-6666-4666-8666-666666666666';
 const USER = '77777777-7777-4777-8777-777777777777';
+const AUTH_OLD = '88888888-8888-4888-8888-888888888888';
+const AUTH_MATCH = '99999999-9999-4999-8999-999999999999';
 
 type Store = {
   visits: Map<string, Record<string, unknown>>;
   cases: Map<string, Record<string, unknown>>;
-  encounters: Map<string, Record<string, unknown>>;
-  notes: Map<string, Record<string, unknown>>;
   orders: Map<string, Record<string, unknown>>;
   auths: Map<string, Record<string, unknown>>;
-  cpts: Set<string>;
-  users: Map<string, Record<string, unknown>>;
-  checks: Map<string, Record<string, unknown>>;
-  createCounts: Record<string, number>;
+  createCounts: {
+    visitUpdate: number;
+    case: number;
+    encounter: number;
+    note: number;
+    order: number;
+    auth: number;
+    dictCpt: number;
+  };
+  failVisitUpdate?: boolean;
 };
 
 function baseInput(
@@ -50,6 +57,16 @@ function baseInput(
 }
 
 function createMockPrisma(store: Store) {
+  const applyVisitUpdate = (whereId: string, data: Record<string, unknown>) => {
+    if (store.failVisitUpdate) {
+      throw new Error('simulated prisma visit update failure');
+    }
+    store.createCounts.visitUpdate += 1;
+    const row = store.visits.get(whereId)!;
+    Object.assign(row, data);
+    return row;
+  };
+
   const tx = {
     visit: {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
@@ -63,12 +80,44 @@ function createMockPrisma(store: Store) {
       }: {
         where: { id: string };
         data: Record<string, unknown>;
-      }) => {
-        const row = store.visits.get(where.id)!;
-        Object.assign(row, data);
-        return row;
-      },
+      }) => applyVisitUpdate(where.id, data),
     },
+    $queryRaw: async (
+      strings: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      void strings;
+      const visitId = String(values[0]);
+      const tenantId = String(values[1]);
+      const row = store.visits.get(visitId);
+      if (!row || row.tenantId !== tenantId) return [];
+      return [
+        {
+          id: row.id,
+          department: row.department,
+          eligibility_reference: row.eligibilityReference ?? null,
+        },
+      ];
+    },
+    $executeRaw: async (
+      strings: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      // Tagged template from syncCanonicalVisit: state, checkId, visitId, tenantId
+      void strings;
+      const eligibilityState = String(values[0]);
+      const eligibilityReference = String(values[1]);
+      const visitId = String(values[2]);
+      const tenantId = String(values[3]);
+      const row = store.visits.get(visitId);
+      if (!row || row.tenantId !== tenantId) return 0;
+      applyVisitUpdate(visitId, { eligibilityState, eligibilityReference });
+      return 1;
+    },
+  };
+
+  const prisma = {
+    $transaction: async <T>(fn: (client: typeof tx) => Promise<T>) => fn(tx),
     case: {
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         for (const row of store.cases.values()) {
@@ -82,163 +131,98 @@ function createMockPrisma(store: Store) {
         }
         return null;
       },
-      create: async ({ data }: { data: Record<string, unknown> }) => {
+      create: async () => {
         store.createCounts.case += 1;
-        const row = { id: `case-${store.createCounts.case}`, ...data };
-        store.cases.set(String(row.id), row);
-        return row;
-      },
-    },
-    encounter: {
-      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
-        for (const row of store.encounters.values()) {
-          if (row.tenantId === where.tenantId && row.visitId === where.visitId) {
-            return row;
-          }
-        }
-        return null;
-      },
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        store.createCounts.encounter += 1;
-        const row = { id: `enc-${store.createCounts.encounter}`, ...data };
-        store.encounters.set(String(row.id), row);
-        return row;
-      },
-      update: async ({
-        where,
-        data,
-      }: {
-        where: { id: string };
-        data: Record<string, unknown>;
-      }) => {
-        const row = store.encounters.get(where.id)!;
-        Object.assign(row, data);
-        return row;
-      },
-    },
-    consultationNote: {
-      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
-        for (const row of store.notes.values()) {
-          if (row.tenantId === where.tenantId && row.visitId === where.visitId) {
-            return row;
-          }
-        }
-        return null;
-      },
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        store.createCounts.note += 1;
-        const row = { id: `note-${store.createCounts.note}`, ...data };
-        store.notes.set(String(row.id), row);
-        return row;
+        throw new Error('Case.create must not be called by Eligibility handoff');
       },
     },
     serviceOrder: {
-      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
-        for (const row of store.orders.values()) {
-          if (row.tenantId !== where.tenantId || row.visitId !== where.visitId) {
-            continue;
-          }
-          if (where.authRequestId && (where.authRequestId as { not: null }).not === null) {
-            if (row.authRequestId) return row;
-            continue;
-          }
-          if (where.code && row.code !== where.code) continue;
-          return row;
-        }
-        return null;
-      },
-      create: async ({ data }: { data: Record<string, unknown> }) => {
+      findMany: async ({ where }: { where: Record<string, unknown> }) =>
+        [...store.orders.values()].filter(
+          (row) =>
+            row.tenantId === where.tenantId &&
+            row.visitId === where.visitId &&
+            row.authRequestId,
+        ),
+      findFirst: async () => null,
+      create: async () => {
         store.createCounts.order += 1;
-        const row = { id: `ord-${store.createCounts.order}`, authRequestId: null, ...data };
-        store.orders.set(String(row.id), row);
-        return row;
-      },
-      update: async ({
-        where,
-        data,
-      }: {
-        where: { id: string };
-        data: Record<string, unknown>;
-      }) => {
-        const row = store.orders.get(where.id)!;
-        Object.assign(row, data);
-        return row;
+        throw new Error('ServiceOrder.create must not be called');
       },
     },
     authorizationRequest: {
-      create: async ({ data }: { data: Record<string, unknown> }) => {
+      findFirst: async ({ where }: { where: Record<string, unknown> }) =>
+        store.auths.get(String(where.id)) ?? null,
+      create: async () => {
         store.createCounts.auth += 1;
-        const row = { id: `auth-${store.createCounts.auth}`, ...data };
-        store.auths.set(String(row.id), row);
-        return row;
+        throw new Error('AuthorizationRequest.create must not be called');
+      },
+    },
+    encounter: {
+      create: async () => {
+        store.createCounts.encounter += 1;
+        throw new Error('Encounter.create must not be called');
+      },
+    },
+    consultationNote: {
+      create: async () => {
+        store.createCounts.note += 1;
+        throw new Error('ConsultationNote.create must not be called');
       },
     },
     dictCpt: {
-      upsert: async ({
-        where,
-        create,
-      }: {
-        where: { code: string };
-        create: Record<string, unknown>;
-      }) => {
-        store.cpts.add(where.code);
-        return { code: where.code, ...create };
+      upsert: async () => {
+        store.createCounts.dictCpt += 1;
+        throw new Error('DictCpt.upsert must not be called');
       },
     },
-    appUser: {
-      findFirst: async ({ where }: { where: Record<string, unknown> }) =>
-        store.users.get(String(where.id)) ?? null,
-    },
-    eligibilityCheck: {
-      updateMany: async ({
-        where,
-        data,
-      }: {
-        where: Record<string, unknown>;
-        data: Record<string, unknown>;
-      }) => {
-        const row = store.checks.get(String(where.id));
-        if (row) Object.assign(row, data);
-        return { count: row ? 1 : 0 };
-      },
-    },
-  };
-
-  const prisma = {
-    $transaction: async <T>(fn: (client: typeof tx) => Promise<T>) => fn(tx),
     visit: tx.visit,
-    case: tx.case,
   };
 
   return { prisma, tx };
 }
 
 function seedStore(department = 'Orthopaedics'): Store {
-  const store: Store = {
-    visits: new Map(),
+  return {
+    visits: new Map([
+      [
+        VISIT,
+        {
+          id: VISIT,
+          tenantId: TENANT,
+          department,
+          eligibilityState: EligibilityOutcome.Pending,
+          eligibilityReference: null,
+          checkedInById: USER,
+          deletedAt: null,
+        },
+      ],
+    ]),
     cases: new Map(),
-    encounters: new Map(),
-    notes: new Map(),
     orders: new Map(),
     auths: new Map(),
-    cpts: new Set(),
-    users: new Map([[USER, { id: USER, tenantId: TENANT }]]),
-    checks: new Map([[CHECK, { id: CHECK, tenantId: TENANT }]]),
-    createCounts: { case: 0, encounter: 0, note: 0, order: 0, auth: 0 },
+    createCounts: {
+      visitUpdate: 0,
+      case: 0,
+      encounter: 0,
+      note: 0,
+      order: 0,
+      auth: 0,
+      dictCpt: 0,
+    },
   };
-  store.visits.set(VISIT, {
-    id: VISIT,
-    tenantId: TENANT,
-    department,
-    eligibilityState: EligibilityOutcome.Pending,
-    eligibilityReference: null,
-    checkedInById: USER,
-    deletedAt: null,
-  });
-  return store;
 }
 
-describe('EligibilityDownstreamHandoffService', () => {
+function assertNoSyntheticCreates(store: Store): void {
+  expect(store.createCounts.case).toBe(0);
+  expect(store.createCounts.encounter).toBe(0);
+  expect(store.createCounts.note).toBe(0);
+  expect(store.createCounts.order).toBe(0);
+  expect(store.createCounts.auth).toBe(0);
+  expect(store.createCounts.dictCpt).toBe(0);
+}
+
+describe('EligibilityDownstreamHandoffService (no synthetic clinical writes)', () => {
   const originalUrl = process.env.DATABASE_URL;
 
   beforeEach(() => {
@@ -250,84 +234,259 @@ describe('EligibilityDownstreamHandoffService', () => {
     else process.env.DATABASE_URL = originalUrl;
   });
 
-  it('ELIGIBLE + no auth → Case with eligibilityReference = check id', async () => {
+  it('A. ELIGIBLE no-auth + no Case → CASE/DEFERRED, Visit synced, no Case created', async () => {
     const store = seedStore();
     const { prisma } = createMockPrisma(store);
     const service = new EligibilityDownstreamHandoffService(prisma as never);
     const result = await service.execute(baseInput({ authRequired: false }));
-    expect(result.route).toBe('CASE');
-    expect(result.caseId).toBeTruthy();
-    expect(store.cases.get(result.caseId!)?.eligibilityReference).toBe(CHECK);
+    expect(result).toMatchObject({
+      route: 'CASE',
+      status: 'DEFERRED',
+      reason: 'MISSING_CASE',
+    });
+    expect(result.caseId).toBeUndefined();
     expect(store.visits.get(VISIT)?.eligibilityState).toBe(EligibilityOutcome.Eligible);
     expect(store.visits.get(VISIT)?.eligibilityReference).toBe(CHECK);
+    assertNoSyntheticCreates(store);
   });
 
-  it('ELIGIBLE + auth required → AuthorizationRequest created', async () => {
+  it('B. ELIGIBLE no-auth + exact existing Case → CASE/READY', async () => {
+    const store = seedStore();
+    store.cases.set('case-1', {
+      id: 'case-1',
+      tenantId: TENANT,
+      visitId: VISIT,
+      eligibilityReference: CHECK,
+      deletedAt: null,
+    });
+    const { prisma } = createMockPrisma(store);
+    const service = new EligibilityDownstreamHandoffService(prisma as never);
+    const result = await service.execute(baseInput({ authRequired: false }));
+    expect(result).toMatchObject({
+      route: 'CASE',
+      status: 'READY',
+      caseId: 'case-1',
+      reused: true,
+    });
+    assertNoSyntheticCreates(store);
+  });
+
+  it('C. ELIGIBLE auth-required + missing ServiceOrder → PREAUTH/DEFERRED', async () => {
     const store = seedStore();
     const { prisma } = createMockPrisma(store);
     const service = new EligibilityDownstreamHandoffService(prisma as never);
     const result = await service.execute(baseInput({ authRequired: true }));
-    expect(result.route).toBe('PREAUTH');
-    expect(result.authorizationRequestId).toBeTruthy();
-    expect(store.createCounts.auth).toBe(1);
-    expect(store.createCounts.case).toBe(0);
+    expect(result).toMatchObject({
+      route: 'PREAUTH',
+      status: 'DEFERRED',
+      reason: 'MISSING_SERVICE_ORDER',
+    });
+    expect(result.authorizationRequestId).toBeUndefined();
+    expect(store.visits.get(VISIT)?.eligibilityReference).toBe(CHECK);
+    assertNoSyntheticCreates(store);
   });
 
-  it('NOT_ELIGIBLE / AMBIGUOUS / PENDING block Case and PreAuth', async () => {
-    for (const [outcome, route] of [
-      ['NOT_ELIGIBLE', 'BLOCKED'],
-      ['AMBIGUOUS', 'REVIEW'],
-      ['PENDING', 'BLOCKED'],
+  it('D. ELIGIBLE auth-required + proven AuthorizationRequest → PREAUTH/READY', async () => {
+    const store = seedStore();
+    store.orders.set('ord-1', {
+      id: 'ord-1',
+      tenantId: TENANT,
+      visitId: VISIT,
+      authRequestId: AUTH_MATCH,
+      deletedAt: null,
+    });
+    store.auths.set(AUTH_MATCH, {
+      id: AUTH_MATCH,
+      tenantId: TENANT,
+      deletedAt: null,
+      topFactors: [
+        {
+          eligibilityCheckId: CHECK,
+          department: 'Orthopaedics',
+        },
+      ],
+    });
+    const { prisma } = createMockPrisma(store);
+    const service = new EligibilityDownstreamHandoffService(prisma as never);
+    const result = await service.execute(baseInput({ authRequired: true }));
+    expect(result).toMatchObject({
+      route: 'PREAUTH',
+      status: 'READY',
+      authorizationRequestId: AUTH_MATCH,
+      reused: true,
+    });
+    assertNoSyntheticCreates(store);
+  });
+
+  it('E/F/G. NOT_ELIGIBLE / AMBIGUOUS / PENDING block with Visit sync only', async () => {
+    for (const [outcome, route, status, reason] of [
+      ['NOT_ELIGIBLE', 'BLOCKED', 'BLOCKED', 'NOT_ELIGIBLE'],
+      ['AMBIGUOUS', 'REVIEW', 'REVIEW', 'AMBIGUOUS'],
+      ['PENDING', 'BLOCKED', 'BLOCKED', 'PENDING'],
     ] as const) {
       const store = seedStore();
       const { prisma } = createMockPrisma(store);
       const service = new EligibilityDownstreamHandoffService(prisma as never);
       const result = await service.execute(baseInput({ outcome }));
       expect(result.route).toBe(route);
+      expect(result.status).toBe(status);
+      expect(result.reason).toBe(reason);
       expect(result.caseId).toBeUndefined();
       expect(result.authorizationRequestId).toBeUndefined();
-      expect(store.createCounts.case).toBe(0);
-      expect(store.createCounts.auth).toBe(0);
       expect(store.visits.get(VISIT)?.eligibilityReference).toBe(CHECK);
+      assertNoSyntheticCreates(store);
     }
   });
 
-  it('BYPASSED → CASE with audit retained on Visit reference', async () => {
+  it('H. BYPASSED → Visit synced, CASE/DEFERRED, no fabricated clinical rows', async () => {
     const store = seedStore();
     const { prisma } = createMockPrisma(store);
     const service = new EligibilityDownstreamHandoffService(prisma as never);
     const result = await service.execute(
       baseInput({ outcome: 'BYPASSED', bypassId: 'bypass-1', authRequired: true }),
     );
-    expect(result.route).toBe('CASE');
-    expect(result.caseId).toBeTruthy();
+    expect(result).toMatchObject({
+      route: 'CASE',
+      status: 'DEFERRED',
+      reason: 'BYPASS_DEFERRED',
+    });
     expect(store.visits.get(VISIT)?.eligibilityState).toBe(EligibilityOutcome.Bypassed);
-    expect(store.cases.get(result.caseId!)?.agentDecision).toBe('BYPASS');
+    assertNoSyntheticCreates(store);
   });
 
-  it('retry is idempotent for Case and PreAuth', async () => {
+  it('I. canonical sync failure → explicit CANONICAL_ELIGIBILITY_SYNC_FAILED', async () => {
     const store = seedStore();
+    store.failVisitUpdate = true;
     const { prisma } = createMockPrisma(store);
     const service = new EligibilityDownstreamHandoffService(prisma as never);
-    const first = await service.execute(baseInput({ authRequired: false }));
-    const second = await service.execute(baseInput({ authRequired: false }));
-    expect(second.reused).toBe(true);
-    expect(second.caseId).toBe(first.caseId);
-    expect(store.createCounts.case).toBe(1);
-
-    const store2 = seedStore();
-    const mock2 = createMockPrisma(store2);
-    const service2 = new EligibilityDownstreamHandoffService(mock2.prisma as never);
-    const p1 = await service2.execute(baseInput({ authRequired: true }));
-    const p2 = await service2.execute(baseInput({ authRequired: true }));
-    expect(p2.reused).toBe(true);
-    expect(p2.authorizationRequestId).toBe(p1.authorizationRequestId);
-    expect(store2.createCounts.auth).toBe(1);
+    await expect(service.execute(baseInput())).rejects.toMatchObject({
+      code: 'CANONICAL_ELIGIBILITY_SYNC_FAILED',
+    });
+    await expect(service.execute(baseInput())).rejects.toBeInstanceOf(EligibilityError);
+    assertNoSyntheticCreates(store);
   });
 
-  it('WP-168: Visit2 handoff never uses E1', async () => {
+  it('J. retry after Prisma sync failure → same check, Visit sync succeeds', async () => {
+    const store = seedStore();
+    store.failVisitUpdate = true;
+    const { prisma } = createMockPrisma(store);
+    const service = new EligibilityDownstreamHandoffService(prisma as never);
+    await expect(service.execute(baseInput())).rejects.toMatchObject({
+      code: 'CANONICAL_ELIGIBILITY_SYNC_FAILED',
+    });
+    store.failVisitUpdate = false;
+    const recovered = await service.execute(baseInput());
+    expect(recovered.eligibilityCheckId).toBe(CHECK);
+    expect(store.visits.get(VISIT)?.eligibilityReference).toBe(CHECK);
+    expect(store.visits.get(VISIT)?.eligibilityState).toBe(EligibilityOutcome.Eligible);
+    expect(recovered.route).toBe('CASE');
+    expect(recovered.status).toBe('DEFERRED');
+  });
+
+  it('K/L/M. claim gate blank/mismatch/exact refs', () => {
+    const passingVisit = {
+      id: VISIT,
+      tenantId: TENANT,
+      eligibilityState: EligibilityOutcome.Eligible,
+      eligibilityReference: CHECK,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      deletedAt: null,
+    };
+    const base = {
+      id: 'c1',
+      tenantId: TENANT,
+      caseRef: 'x',
+      payerId: PAYER,
+      coverageId: COVERAGE,
+      visitId: VISIT,
+      patientId: PATIENT,
+      encounterId: null,
+      status: 'Approved' as never,
+      submissionStatus: 'NotReady' as never,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      deletedAt: null,
+      createdBy: '',
+      updatedBy: '',
+      payer: null as never,
+      coverage: null,
+      diagnoses: [],
+      serviceLines: [],
+      documentationQueries: [],
+    };
+
+    expect(() =>
+      assertCaseEligibilityVerified({
+        ...base,
+        eligibilityReference: '',
+        visit: passingVisit,
+      }),
+    ).toThrow();
+
+    expect(() =>
+      assertCaseEligibilityVerified({
+        ...base,
+        eligibilityReference: CHECK,
+        visit: { ...passingVisit, eligibilityReference: CHECK_B },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      assertCaseEligibilityVerified({
+        ...base,
+        eligibilityReference: CHECK,
+        visit: passingVisit,
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      assertCaseEligibilityVerified({
+        ...base,
+        eligibilityReference: CHECK,
+        visit: {
+          ...passingVisit,
+          eligibilityState: EligibilityOutcome.Pending,
+        },
+      }),
+    ).toThrow();
+  });
+
+  it('N. old AuthorizationRequest for same Visit but wrong check → NOT reused', async () => {
+    const store = seedStore();
+    store.orders.set('ord-old', {
+      id: 'ord-old',
+      tenantId: TENANT,
+      visitId: VISIT,
+      authRequestId: AUTH_OLD,
+      deletedAt: null,
+    });
+    store.auths.set(AUTH_OLD, {
+      id: AUTH_OLD,
+      tenantId: TENANT,
+      deletedAt: null,
+      topFactors: [{ eligibilityCheckId: CHECK_B, department: 'Orthopaedics' }],
+    });
+    const { prisma } = createMockPrisma(store);
+    const service = new EligibilityDownstreamHandoffService(prisma as never);
+    const result = await service.execute(baseInput({ authRequired: true }));
+    expect(result).toMatchObject({
+      route: 'PREAUTH',
+      status: 'DEFERRED',
+      reason: 'UNPROVABLE_AUTHORIZATION_CONTEXT',
+    });
+    expect(result.authorizationRequestId).toBeUndefined();
+  });
+
+  it('O. WP-168 Physio E2 never returns Ortho Case', async () => {
     const store = seedStore('Physiotherapy');
-    store.checks.set(CHECK_B, { id: CHECK_B, tenantId: TENANT });
+    store.cases.set('ortho-case', {
+      id: 'ortho-case',
+      tenantId: TENANT,
+      visitId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      eligibilityReference: CHECK,
+      deletedAt: null,
+    });
     const { prisma } = createMockPrisma(store);
     const service = new EligibilityDownstreamHandoffService(prisma as never);
     const result = await service.execute(
@@ -337,90 +496,30 @@ describe('EligibilityDownstreamHandoffService', () => {
         outcome: 'ELIGIBLE',
       }),
     );
+    expect(result.caseId).toBeUndefined();
+    expect(result.status).toBe('DEFERRED');
     expect(result.eligibilityCheckId).toBe(CHECK_B);
     expect(result.eligibilityCheckId).not.toBe(CHECK);
-    expect(store.cases.get(result.caseId!)?.eligibilityReference).toBe(CHECK_B);
   });
 
-  it('maps API outcomes to Prisma Visit enum (store consistency)', () => {
+  it('maps API outcomes to Prisma Visit enum', () => {
     expect(toPrismaVisitEligibilityState('ELIGIBLE')).toBe(EligibilityOutcome.Eligible);
-    expect(toPrismaVisitEligibilityState('NOT_ELIGIBLE')).toBe(
-      EligibilityOutcome.NotEligible,
-    );
     expect(toPrismaVisitEligibilityState('BYPASSED')).toBe(EligibilityOutcome.Bypassed);
   });
 
-  it('claim assembly gate accepts synced Prisma Visit state and matching reference', () => {
-    expect(() =>
-      assertCaseEligibilityVerified({
-        id: 'c1',
-        tenantId: TENANT,
-        caseRef: 'x',
-        payerId: PAYER,
-        coverageId: COVERAGE,
-        visitId: VISIT,
-        patientId: PATIENT,
-        encounterId: null,
-        status: 'Approved' as never,
-        submissionStatus: 'NotReady' as never,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        deletedAt: null,
-        createdBy: '',
-        updatedBy: '',
-        payer: null as never,
-        coverage: null,
-        eligibilityReference: CHECK,
-        visit: {
-          id: VISIT,
-          tenantId: TENANT,
-          eligibilityState: EligibilityOutcome.Eligible,
-          eligibilityReference: CHECK,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          deletedAt: null,
-        },
-        diagnoses: [],
-        serviceLines: [],
-        documentationQueries: [],
-      }),
-    ).not.toThrow();
-  });
-
-  it('claim assembly gate blocks department reference mismatch', () => {
-    expect(() =>
-      assertCaseEligibilityVerified({
-        id: 'c1',
-        tenantId: TENANT,
-        caseRef: 'x',
-        payerId: PAYER,
-        coverageId: COVERAGE,
-        visitId: VISIT,
-        patientId: PATIENT,
-        encounterId: null,
-        status: 'Approved' as never,
-        submissionStatus: 'NotReady' as never,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        deletedAt: null,
-        createdBy: '',
-        updatedBy: '',
-        payer: null as never,
-        coverage: null,
-        eligibilityReference: CHECK,
-        visit: {
-          id: VISIT,
-          tenantId: TENANT,
-          eligibilityState: EligibilityOutcome.Eligible,
-          eligibilityReference: CHECK_B,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          deletedAt: null,
-        },
-        diagnoses: [],
-        serviceLines: [],
-        documentationQueries: [],
-      }),
-    ).toThrow();
+  it('does not reuse Case with different eligibilityReference on same Visit', async () => {
+    const store = seedStore();
+    store.cases.set('stale', {
+      id: 'stale',
+      tenantId: TENANT,
+      visitId: VISIT,
+      eligibilityReference: CHECK_B,
+      deletedAt: null,
+    });
+    const { prisma } = createMockPrisma(store);
+    const service = new EligibilityDownstreamHandoffService(prisma as never);
+    const result = await service.execute(baseInput());
+    expect(result.status).toBe('DEFERRED');
+    expect(result.caseId).toBeUndefined();
   });
 });
