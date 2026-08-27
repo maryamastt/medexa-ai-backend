@@ -6,6 +6,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { NextFunction, Request, Response } from 'express';
 import {
+  TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY,
+  TEMPORARY_ELIGIBILITY_QA_INGRESS_REQUIRED,
+  TEMPORARY_ELIGIBILITY_QA_USER_SUB,
+} from './eligibility-qa-ingress-credentials';
+import {
   ELIGIBILITY_QA_INGRESS_HEADER,
   isEligibilityQaIngressPath,
   safeEqualText,
@@ -14,14 +19,14 @@ import {
 /**
  * Eligibility QA ingress gate.
  *
- * Local development only (NODE_ENV=development and
- * ELIGIBILITY_QA_INGRESS_REQUIRED is not explicitly true):
+ * Local development only (NODE_ENV=development and not running on ECS):
  * - Middleware is a no-op so local-qa x-user-sub continues to work.
  *
- * Non-development / AWS (including when the REQUIRED flag is unset):
+ * Non-development / AWS:
  * - Eligibility Check-In paths require x-medexa-eligibility-qa-key
+ * - Uses temporary backend constants (not ECS Secrets Manager JSON keys)
  * - Missing/invalid key => UnauthorizedException (fail closed)
- * - Client x-user-sub is ignored; identity is forced to ELIGIBILITY_QA_USER_SUB
+ * - Client x-user-sub is ignored; identity is forced to the QA user sub
  * - Routes remain AuthGuard-protected (not @Public)
  */
 @Injectable()
@@ -29,15 +34,6 @@ export class EligibilityQaIngressMiddleware implements NestMiddleware {
   constructor(private readonly config: ConfigService) {}
 
   use(req: Request, _res: Response, next: NextFunction): void {
-    const explicitRequired =
-      (
-        this.config.get<string>('ELIGIBILITY_QA_INGRESS_REQUIRED') ??
-        process.env.ELIGIBILITY_QA_INGRESS_REQUIRED ??
-        ''
-      )
-        .trim()
-        .toLowerCase() === 'true';
-
     const nodeEnv = (
       this.config.get<string>('NODE_ENV') ??
       process.env.NODE_ENV ??
@@ -45,10 +41,20 @@ export class EligibilityQaIngressMiddleware implements NestMiddleware {
     )
       .trim()
       .toLowerCase();
-    const isDevelopment = nodeEnv === 'development';
+    const runningOnEcs = Boolean(
+      process.env.AWS_EXECUTION_ENV ||
+        process.env.ECS_CONTAINER_METADATA_URI ||
+        process.env.ECS_CONTAINER_METADATA_URI_V4,
+    );
+    const isLocalDevelopment = nodeEnv === 'development' && !runningOnEcs;
 
-    // Fail-open only for local development when the flag is not forced on.
-    if (isDevelopment && !explicitRequired) {
+    // Fail-open only for local development outside ECS.
+    if (isLocalDevelopment) {
+      next();
+      return;
+    }
+
+    if (!TEMPORARY_ELIGIBILITY_QA_INGRESS_REQUIRED) {
       next();
       return;
     }
@@ -60,17 +66,7 @@ export class EligibilityQaIngressMiddleware implements NestMiddleware {
       return;
     }
 
-    const expectedKey = (
-      this.config.get<string>('ELIGIBILITY_QA_INGRESS_KEY') ??
-      process.env.ELIGIBILITY_QA_INGRESS_KEY ??
-      ''
-    ).trim();
-    if (!expectedKey) {
-      throw new UnauthorizedException(
-        'Eligibility QA ingress is not configured',
-      );
-    }
-
+    const expectedKey = TEMPORARY_ELIGIBILITY_QA_INGRESS_KEY;
     const provided = headerValue(req.headers[ELIGIBILITY_QA_INGRESS_HEADER]);
     if (!safeEqualText(provided, expectedKey)) {
       throw new UnauthorizedException(
@@ -78,17 +74,7 @@ export class EligibilityQaIngressMiddleware implements NestMiddleware {
       );
     }
 
-    const qaSub = (
-      this.config.get<string>('ELIGIBILITY_QA_USER_SUB') ??
-      process.env.ELIGIBILITY_QA_USER_SUB ??
-      'eligibility-qa-reviewer'
-    ).trim();
-    if (!qaSub) {
-      throw new UnauthorizedException(
-        'Eligibility QA identity is not configured',
-      );
-    }
-
+    const qaSub = TEMPORARY_ELIGIBILITY_QA_USER_SUB;
     // Force controlled identity — browser/client x-user-sub cannot choose the actor.
     req.headers['x-user-sub'] = qaSub;
     next();

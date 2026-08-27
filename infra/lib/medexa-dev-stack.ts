@@ -40,9 +40,6 @@ const BACKEND_ENV_SECRET_KEYS = [
   'PAYER_PROVIDER',
   'DEPLOYMENT_ENVIRONMENT',
   'ELIGIBILITY_QA_MODE',
-  'ELIGIBILITY_QA_INGRESS_REQUIRED',
-  'ELIGIBILITY_QA_INGRESS_KEY',
-  'ELIGIBILITY_QA_USER_SUB',
   'REDIS_URL',
   'COGNITO_USER_POOL_ID',
   'COGNITO_CLIENT_ID',
@@ -369,8 +366,8 @@ export class MedexaDevStack extends Stack {
     }
 
     // Narrow Eligibility QA surface only. Nest EligibilityQaIngressMiddleware
-    // requires x-medexa-eligibility-qa-key and forces the QA user sub when
-    // ELIGIBILITY_QA_INGRESS_REQUIRED=true (set in Secrets Manager).
+    // requires x-medexa-eligibility-qa-key and forces the QA user sub using
+    // temporary backend constants (Secrets Manager migration later).
     const eligibilityQaRoutes: Array<{
       path: string;
       methods: apigwv2.HttpMethod[];
@@ -433,7 +430,7 @@ export class MedexaDevStack extends Stack {
 
     new CfnOutput(this, 'EligibilityQaApiNote', {
       value:
-        'Eligibility QA routes require Secrets Manager ELIGIBILITY_QA_INGRESS_REQUIRED=true and ELIGIBILITY_QA_INGRESS_KEY; FE proxy injects the key server-side.',
+        'Eligibility QA routes require the Nest temporary QA ingress header; FE aws-qa proxy injects it server-side from local env.',
     });
 
     container.addEnvironment('OPS_API_ID', httpApi.apiId);
