@@ -16,6 +16,14 @@ import 'dotenv/config';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { Pool, type PoolClient } from 'pg';
+import {
+  DEV_TENANT_UUID,
+  isUuid,
+  uuidFromSeed,
+} from '../src/common/tenancy/tenant-context';
+
+/** Fixture tenant id — invalid RFC UUID version nibble; remapped on seed. */
+const LEGACY_FIXTURE_TENANT = '00000000-0000-0000-0000-000000000001';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -230,13 +238,99 @@ function coerceValue(udt: string, value: unknown): unknown {
 
 function rewriteIds(rows: Record<string, unknown>[], remap: Map<string, string>): void {
   if (!remap.size) return;
-  for (const row of rows) {
-    for (const [k, v] of Object.entries(row)) {
-      if (typeof v === 'string' && remap.has(v)) {
-        row[k] = remap.get(v);
+  for (let i = 0; i < rows.length; i += 1) {
+    rows[i] = deepRewriteRemap(rows[i], remap) as Record<string, unknown>;
+  }
+}
+
+function deepRewriteRemap(value: unknown, remap: Map<string, string>): unknown {
+  if (typeof value === 'string') {
+    return remap.get(value) ?? value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => deepRewriteRemap(item, remap));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = deepRewriteRemap(nested, remap);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Nest isUuid() rejects fixture ids like 14700000-0000-0000-0000-000000000019 (version 0000). */
+function normalizeFixtureUuids(byModel: Map<string, Record<string, unknown>[]>): Map<string, string> {
+  const remap = new Map<string, string>();
+
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string' && looksLikeUuid(value)) {
+      if (value === LEGACY_FIXTURE_TENANT) {
+        remap.set(value, DEV_TENANT_UUID);
+      } else if (!isUuid(value) && !remap.has(value)) {
+        remap.set(value, uuidFromSeed(`rcm-mock:${value}`));
       }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      Object.values(value as Record<string, unknown>).forEach(visit);
+    }
+  };
+
+  for (const rows of byModel.values()) {
+    rows.forEach(visit);
+  }
+
+  if (!remap.size) return remap;
+
+  for (const rows of byModel.values()) {
+    rewriteIds(rows, remap);
+  }
+
+  console.log(
+    `Normalized ${remap.size} fixture UUID(s) to RFC form (tenant → ${DEV_TENANT_UUID})`,
+  );
+
+  if (process.env.RCM_MOCK_DRY_RUN !== '1') {
+    const sample = remap.get('14700000-0000-0000-0000-000000000019');
+    if (sample && !isUuid(sample)) {
+      throw new Error(`rcm-mock UUID normalize self-check failed for variance id → ${sample}`);
     }
   }
+  return remap;
+}
+
+/** Drop rows keyed by pre-normalize fixture ids so re-seed does not duplicate. */
+async function purgeSupersededFixtureIds(
+  client: PoolClient,
+  remap: Map<string, string>,
+): Promise<void> {
+  const oldIds = [...remap.keys()];
+  if (!oldIds.length) return;
+  const tables = [...INSERT_ORDER].reverse();
+  let total = 0;
+  for (const model of tables) {
+    const table = MODEL_TABLE[model];
+    if (!table) continue;
+    try {
+      const result = await client.query(
+        `DELETE FROM "${table}" WHERE id::text = ANY($1::text[])`,
+        [oldIds],
+      );
+      if (result.rowCount) {
+        total += result.rowCount;
+        console.log(`Purged ${result.rowCount} superseded ${table} row(s)`);
+      }
+    } catch {
+      /* table may not exist or lack id */
+    }
+  }
+  if (total) console.log(`Purged ${total} superseded fixture row(s) total`);
 }
 
 async function remapExistingUniques(
@@ -253,7 +347,7 @@ async function remapExistingUniques(
       `SELECT id::text AS id FROM payer WHERE payer_code = $1 LIMIT 1`,
       [code],
     );
-    if (found.rows[0] && found.rows[0].id !== id) {
+    if (found.rows[0] && found.rows[0].id !== id && isUuid(found.rows[0].id)) {
       console.log(`Remap payer ${code}: ${id} → ${found.rows[0].id}`);
       remap.set(id, found.rows[0].id);
       p.id = found.rows[0].id;
@@ -268,7 +362,7 @@ async function remapExistingUniques(
       `SELECT id::text AS id FROM resolution_category WHERE key = $1 LIMIT 1`,
       [key],
     );
-    if (found.rows[0] && found.rows[0].id !== id) {
+    if (found.rows[0] && found.rows[0].id !== id && isUuid(found.rows[0].id)) {
       console.log(`Remap resolution_category ${key}: ${id} → ${found.rows[0].id}`);
       remap.set(id, found.rows[0].id);
       row.id = found.rows[0].id;
@@ -283,7 +377,7 @@ async function remapExistingUniques(
       `SELECT id::text AS id FROM brvr_rule WHERE ecl_vr_id = $1 LIMIT 1`,
       [ecl],
     );
-    if (found.rows[0] && found.rows[0].id !== id) {
+    if (found.rows[0] && found.rows[0].id !== id && isUuid(found.rows[0].id)) {
       console.log(`Remap brvr_rule ${ecl}: ${id} → ${found.rows[0].id}`);
       remap.set(id, found.rows[0].id);
       row.id = found.rows[0].id;
@@ -528,6 +622,7 @@ async function main() {
   console.log(`Dry run: ${dryRun}`);
   const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
   const byModel = collectRows(fixture);
+  const uuidRemap = normalizeFixtureUuids(byModel);
 
   const useSsl =
     !databaseUrl.includes('localhost') &&
@@ -549,6 +644,10 @@ async function main() {
     console.log(`Live public tables: ${columns.size}`);
 
     await remapExistingUniques(client, byModel);
+
+    if (!dryRun && uuidRemap.size) {
+      await purgeSupersededFixtureIds(client, uuidRemap);
+    }
 
     if (!dryRun) await client.query('BEGIN');
 

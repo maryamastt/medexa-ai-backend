@@ -1,6 +1,7 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { CommonModule } from '../../common/common.module';
 import { FhirModule } from '../../fhir/fhir.module';
+import { DemoRunModule } from '../demo_run/demo-run.module';
 import {
   ClaimSubmissionController,
   ClaimSubmissionStatusController,
@@ -15,7 +16,7 @@ import { ClaimSigningService } from './services/claim-signing.service';
 import { ClaimPipelineService } from './services/claim-pipeline.service';
 
 @Module({
-  imports: [FhirModule, CommonModule],
+  imports: [FhirModule, CommonModule, forwardRef(() => DemoRunModule)],
   controllers: [ClaimSubmissionController, ClaimSubmissionStatusController],
   providers: [
     ClaimSubmissionService,

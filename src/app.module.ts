@@ -30,6 +30,7 @@ import { AmbientListeningModule } from './modules/ambient-listening/ambient-list
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
 import { OpsModule } from './modules/ops/ops.module';
+import { DemoRunModule } from './modules/demo_run/demo-run.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { OpsModule } from './modules/ops/ops.module';
     AmbientListeningModule,
     IntegrationsModule,
     OpsModule,
+    DemoRunModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

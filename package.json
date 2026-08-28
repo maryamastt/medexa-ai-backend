@@ -27,7 +27,9 @@
     "seed:wp26-wp27-local": "ts-node --transpile-only scripts/seed-wp26-wp27-local-qa.ts",
     "verify:wp26-wp27-local": "ts-node --transpile-only scripts/verify-wp26-wp27-db-regression.ts",
     "seed": "ts-node prisma/seed.ts",
-    "seed:rcm-mock": "ts-node --transpile-only scripts/seed-rcm-production-mock.ts"
+    "seed:rcm-mock": "ts-node --transpile-only scripts/seed-rcm-production-mock.ts",
+    "seed:demo-run": "ts-node --transpile-only src/modules/demo_run/seed/demo-patient.seed.ts",
+    "db:reset-local": "ts-node --transpile-only scripts/reset-local-db.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.758.0",

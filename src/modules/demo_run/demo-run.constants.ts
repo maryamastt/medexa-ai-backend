@@ -1,0 +1,42 @@
+export const DEMO_RUN_TENANT_ID = '00000000-0000-4000-8000-000000000001';
+
+export const DEMO_RUN_FACILITY_ID = 'DHA-F-DEMO-0001';
+
+export const DEMO_RUN_PAYER_CODE = 'NEXTCARE-DEMO';
+
+export const DEMO_RUN_APP_USER_ID = '00000000-0000-4000-8000-000000000010';
+
+export function isDemoRunEnabled(): boolean {
+  return (
+    (process.env.DEMO_RUN_ENABLED ?? 'false').toLowerCase() === 'true' &&
+    (process.env.NODE_ENV ?? 'development') !== 'production'
+  );
+}
+
+export type DemoRunState = {
+  profileKey: string;
+  eraIteration: number;
+  lastRemittanceKnobIndex?: number;
+};
+
+export function parseDemoRunState(overrideReason: unknown): DemoRunState | null {
+  if (!overrideReason || typeof overrideReason !== 'object') return null;
+  const demoRun = (overrideReason as { demoRun?: DemoRunState }).demoRun;
+  if (!demoRun?.profileKey) return null;
+  return demoRun;
+}
+
+export function mergeDemoRunState(
+  overrideReason: unknown,
+  patch: Partial<DemoRunState>,
+): Record<string, unknown> {
+  const base =
+    overrideReason && typeof overrideReason === 'object'
+      ? { ...(overrideReason as Record<string, unknown>) }
+      : {};
+  const current = parseDemoRunState(base) ?? { profileKey: patch.profileKey ?? '', eraIteration: 0 };
+  return {
+    ...base,
+    demoRun: { ...current, ...patch },
+  };
+}

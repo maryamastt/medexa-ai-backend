@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { EligibilityController } from './eligibility.controller';
 import { EligibilityService } from './eligibility.service';
@@ -22,11 +22,13 @@ import { PayerAdapterFactory } from './adapters/payer-adapter.factory';
 import { EligibilityQaSeeder } from './qa/eligibility-qa-seeder.service';
 import { QueueModule } from '../../infrastructure/queue/queue.module';
 import { PrismaModule } from '../../infrastructure/database/prisma.module';
+import { DemoRunModule } from '../demo_run/demo-run.module';
 
 @Module({
   imports: [
     QueueModule,
     PrismaModule,
+    forwardRef(() => DemoRunModule),
     TypeOrmModule.forFeature([
       Facility, Patient, Payer, Coverage, Visit, EligibilityCheck, EligibilityCheckItem,
       EligibilityBenefit, EligibilityCandidate, EligibilityRoutingIntent, EligibilityBypass,

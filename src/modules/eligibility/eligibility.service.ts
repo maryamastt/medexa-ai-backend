@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Inject, Optional, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -31,6 +31,9 @@ import {
   EligibilityDownstreamHandoffResult,
   EligibilityDownstreamHandoffService,
 } from './services/eligibility-downstream-handoff.service';
+import { isDemoRunEnabled } from '../demo_run/demo-run.constants';
+import { resolveDemoPayerScenario } from '../demo_run/profiles/demo-patient-profiles';
+import { DemoRunService } from '../demo_run/demo-run.service';
 
 const QA_ENVIRONMENTS = new Set(['qa', 'demo', 'development', 'test']);
 
@@ -85,6 +88,7 @@ export class EligibilityService {
     @InjectRepository(EligibilityBypass) private readonly bypasses: Repository<EligibilityBypass>,
     @InjectRepository(EligibilityReview) private readonly reviews: Repository<EligibilityReview>,
     @Optional() private readonly downstreamHandoff?: EligibilityDownstreamHandoffService,
+    @Optional() @Inject(forwardRef(() => DemoRunService)) private readonly demoRun?: DemoRunService,
   ) {}
 
   status() {
@@ -98,6 +102,10 @@ export class EligibilityService {
   }
 
   scenarioAllowed(requested: string | undefined, visit: Visit): string {
+    if (isDemoRunEnabled()) {
+      const demoScenario = resolveDemoPayerScenario(visit.patient?.emiratesId);
+      if (demoScenario && MOCK_SCENARIOS.has(demoScenario)) return demoScenario;
+    }
     if (!this.qaScenariosEnabled()) return 'eligible';
     const marker = 'MEDEXA-QA-SCENARIO-';
     const planName = visit.coverage?.planName ?? '';
@@ -126,7 +134,9 @@ export class EligibilityService {
       return this.executeRun(manager, visit, actor, scenario, idempotencyKey ?? null);
     });
     await this.enqueueEdch(operation, tenantId, visitId);
-    return this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
+    const withHandoff = await this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
+    await this.runDemoBootstrap(tenantId, visitId, withHandoff);
+    return withHandoff;
   }
 
   async current(tenantId: string, visitId: string): Promise<EligibilityResultDto> {
@@ -248,7 +258,9 @@ export class EligibilityService {
       return operation;
     });
     await this.enqueueEdch(operation, tenantId, visitId);
-    return this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
+    const withHandoff = await this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
+    await this.runDemoBootstrap(tenantId, visitId, withHandoff);
+    return withHandoff;
   }
 
   async reviewerInbox(tenantId: string): Promise<Array<Record<string, unknown>>> {
@@ -448,6 +460,25 @@ export class EligibilityService {
     check.fhirProjection = response;
     check.fhirCoverageEligibilityResponseId = String(response.id);
     await manager.getRepository(EligibilityCheck).save(check);
+  }
+
+  private async runDemoBootstrap(
+    tenantId: string,
+    visitId: string,
+    result: EligibilityResultDto,
+  ): Promise<void> {
+    if (!this.demoRun?.enabled()) return;
+    const visit = await this.getVisit(tenantId, visitId);
+    const boot = await this.demoRun.onEligibilityCompleted({
+      tenantId,
+      visitId,
+      eligibilityCheckId: result.id,
+      outcome: result.outcome,
+      emiratesId: visit.patient?.emiratesId,
+    });
+    if (boot.caseId && !result.caseId) {
+      (result as EligibilityResultDto).caseId = boot.caseId;
+    }
   }
 
   private async attachDownstreamHandoff<T extends EligibilityResultDto>(
