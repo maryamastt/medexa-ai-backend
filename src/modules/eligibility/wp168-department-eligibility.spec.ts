@@ -19,6 +19,7 @@ import { EligibilityService } from './eligibility.service';
 import { AuthenticatedUser, EligibilityOutcome, NetworkStatus, VisitType, canProceed } from './eligibility.types';
 import { EligibilityRules } from './services/eligibility-rules';
 import { buildCaseEligibilityHandoff } from './services/eligibility-case-handoff';
+import { persistVisitEligibilityState, toApiEligibilityOutcome } from './services/eligibility-outcome-sync';
 
 /**
  * WP-168: Eligibility Verification at Check-In per Department.
@@ -103,9 +104,9 @@ describe('WP-168 department-scoped Eligibility', () => {
     await fixture.service.run('tenant-a', 'visit-ortho', fixture.user, 'timeout');
     const bypass = await fixture.service.bypass('tenant-a', 'visit-ortho', 'Trauma activation required now.', fixture.user);
     expect(bypass).toMatchObject({ visitId: 'visit-ortho' });
-    expect(fixture.orthoVisit.eligibilityState).toBe(EligibilityOutcome.BYPASSED);
+    expect(toApiEligibilityOutcome(fixture.orthoVisit.eligibilityState)).toBe(EligibilityOutcome.BYPASSED);
     expect(canProceed(EligibilityOutcome.BYPASSED)).toBe(true);
-    expect(fixture.physioVisit.eligibilityState).toBe(EligibilityOutcome.PENDING);
+    expect(toApiEligibilityOutcome(fixture.physioVisit.eligibilityState)).toBe(EligibilityOutcome.PENDING);
     const physio = await fixture.service.run('tenant-a', 'visit-physio', fixture.user, 'inactive_member');
     expect(physio.outcome).toBe(EligibilityOutcome.NOT_ELIGIBLE);
     expect(canProceed(physio.outcome)).toBe(false);
@@ -243,7 +244,7 @@ function setupDepartmentMatrix(options: { orthoVisitType?: VisitType } = {}) {
     visitType: options.orthoVisitType ?? VisitType.SCHEDULED, requestedCptCode: '99213',
     serviceDescription: 'Established patient visit', benefitCategory: 'Evaluation and Management',
     serviceContextSource: 'MANUAL', registeredOn: '2026-08-24', checkedInAt: new Date('2026-08-24T08:00:00Z'),
-    checkedInBy: 'user-a', eligibilityState: EligibilityOutcome.PENDING, eligibilityReference: null,
+    checkedInBy: 'user-a', eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome, eligibilityReference: null,
     bypassReason: null, bypassReconciledAt: null, closedAt: null, createdAt: new Date('2026-08-24T08:00:00Z'),
     updatedAt: new Date('2026-08-24T08:00:00Z'),
   });
@@ -253,7 +254,7 @@ function setupDepartmentMatrix(options: { orthoVisitType?: VisitType } = {}) {
     visitType: VisitType.SCHEDULED, requestedCptCode: '97110',
     serviceDescription: 'Therapeutic exercises', benefitCategory: 'Medicine',
     serviceContextSource: 'MANUAL', registeredOn: '2026-08-24', checkedInAt: new Date('2026-08-24T11:00:00Z'),
-    checkedInBy: 'user-a', eligibilityState: EligibilityOutcome.PENDING, eligibilityReference: null,
+    checkedInBy: 'user-a', eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome, eligibilityReference: null,
     bypassReason: null, bypassReconciledAt: null, closedAt: null, createdAt: new Date('2026-08-24T11:00:00Z'),
     updatedAt: new Date('2026-08-24T11:00:00Z'),
   });

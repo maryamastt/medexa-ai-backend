@@ -12,6 +12,9 @@ import {
 } from '../../patients/utils/emirates-id.util';
 import {
   DEMO_RUN_APP_USER_ID,
+  DEMO_RUN_CHECKIN_USER_ID,
+  DEMO_RUN_CHECKIN_USER_SUB,
+  DEMO_RUN_ELIGIBILITY_ROLE_ID,
   DEMO_RUN_FACILITY_ID,
   DEMO_RUN_PAYER_CODE,
   DEMO_RUN_TENANT_ID,
@@ -45,24 +48,150 @@ async function ensureTenant(): Promise<void> {
   `;
 }
 
-async function ensureAppUser(): Promise<void> {
+const ELIGIBILITY_SCOPES = JSON.stringify([
+  'eligibility:read',
+  'eligibility:run',
+  'eligibility:bypass',
+]);
+
+function stableUuid(seed: string): string {
+  const hex = seed.replace(/[^a-f0-9]/gi, '').padEnd(32, '0').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+async function ensureEligibilityRole(): Promise<string> {
+  const existing = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM role WHERE key = 'DEMO_RUN_ELIGIBILITY' LIMIT 1`,
+  );
+  if (existing[0]?.id) {
+    await prisma.$executeRaw`
+      UPDATE role SET scopes = ${ELIGIBILITY_SCOPES}::jsonb, name = 'Demo Run Eligibility'
+      WHERE id = ${existing[0].id}::uuid
+    `;
+    return existing[0].id;
+  }
+
   await prisma.$executeRaw`
-    INSERT INTO app_user (id, tenant_id, cognito_sub, email, display_name, status, created_at, updated_at)
+    INSERT INTO role (id, key, name, description, scopes, is_system)
     VALUES (
-      ${DEMO_RUN_APP_USER_ID}::uuid,
-      ${DEMO_RUN_TENANT_ID}::uuid,
-      'demo-run-seed-user',
-      'demo-run@medexa.local',
-      'Demo Run Operator',
-      'ACTIVE',
-      NOW(),
-      NOW()
+      ${DEMO_RUN_ELIGIBILITY_ROLE_ID}::uuid,
+      'DEMO_RUN_ELIGIBILITY',
+      'Demo Run Eligibility',
+      'Check-in and eligibility for demo-run tenant',
+      ${ELIGIBILITY_SCOPES}::jsonb,
+      true
     )
-    ON CONFLICT (id) DO UPDATE SET
-      email = EXCLUDED.email,
-      display_name = EXCLUDED.display_name,
-      updated_at = NOW()
   `;
+  return DEMO_RUN_ELIGIBILITY_ROLE_ID;
+}
+
+async function ensureCheckInReviewer(roleId: string): Promise<void> {
+  const existing = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM app_user WHERE cognito_sub = $1 LIMIT 1`,
+    DEMO_RUN_CHECKIN_USER_SUB,
+  );
+
+  let reviewerId = existing[0]?.id;
+  if (reviewerId) {
+    await prisma.$executeRaw`
+      UPDATE app_user SET
+        tenant_id = ${DEMO_RUN_TENANT_ID}::uuid,
+        email = 'eligibility.qa@medexa.local',
+        display_name = 'Eligibility Reviewer',
+        status = 'ACTIVE',
+        updated_at = NOW()
+      WHERE id = ${reviewerId}::uuid
+    `;
+  } else {
+    reviewerId = DEMO_RUN_CHECKIN_USER_ID;
+    await prisma.$executeRaw`
+      INSERT INTO app_user (id, tenant_id, cognito_sub, email, display_name, status, created_at, updated_at)
+      VALUES (
+        ${reviewerId}::uuid,
+        ${DEMO_RUN_TENANT_ID}::uuid,
+        ${DEMO_RUN_CHECKIN_USER_SUB},
+        'eligibility.qa@medexa.local',
+        'Eligibility Reviewer',
+        'ACTIVE',
+        NOW(),
+        NOW()
+      )
+    `;
+  }
+
+  const mapping = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM user_role
+     WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND role_id = $3::uuid LIMIT 1`,
+    DEMO_RUN_TENANT_ID,
+    reviewerId,
+    roleId,
+  );
+  if (!mapping[0]?.id) {
+    await prisma.$executeRaw`
+      INSERT INTO user_role (id, tenant_id, user_id, role_id, assigned_at)
+      VALUES (
+        ${stableUuid('demo-run-checkin-user-role')}::uuid,
+        ${DEMO_RUN_TENANT_ID}::uuid,
+        ${reviewerId}::uuid,
+        ${roleId}::uuid,
+        NOW()
+      )
+    `;
+  }
+}
+
+async function ensureAppUser(roleId: string): Promise<void> {
+  const existing = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM app_user WHERE cognito_sub = 'demo-run-seed-user' LIMIT 1`,
+  );
+
+  let operatorId = existing[0]?.id;
+  if (operatorId) {
+    await prisma.$executeRaw`
+      UPDATE app_user SET
+        tenant_id = ${DEMO_RUN_TENANT_ID}::uuid,
+        email = 'demo-run@medexa.local',
+        display_name = 'Demo Run Operator',
+        status = 'ACTIVE',
+        updated_at = NOW()
+      WHERE id = ${operatorId}::uuid
+    `;
+  } else {
+    operatorId = DEMO_RUN_APP_USER_ID;
+    await prisma.$executeRaw`
+      INSERT INTO app_user (id, tenant_id, cognito_sub, email, display_name, status, created_at, updated_at)
+      VALUES (
+        ${operatorId}::uuid,
+        ${DEMO_RUN_TENANT_ID}::uuid,
+        'demo-run-seed-user',
+        'demo-run@medexa.local',
+        'Demo Run Operator',
+        'ACTIVE',
+        NOW(),
+        NOW()
+      )
+    `;
+  }
+
+  const mapping = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM user_role
+     WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND role_id = $3::uuid LIMIT 1`,
+    DEMO_RUN_TENANT_ID,
+    operatorId,
+    roleId,
+  );
+  if (!mapping[0]?.id) {
+    await prisma.$executeRaw`
+      INSERT INTO user_role (id, tenant_id, user_id, role_id, assigned_at)
+      VALUES (
+        ${stableUuid('demo-run-app-user-role')}::uuid,
+        ${DEMO_RUN_TENANT_ID}::uuid,
+        ${operatorId}::uuid,
+        ${roleId}::uuid,
+        NOW()
+      )
+    `;
+  }
 }
 
 async function ensurePayer(): Promise<string> {
@@ -199,15 +328,40 @@ async function seedPatient(
   console.log(`  ${profile.key}: ${profile.patientName} (${profile.emiratesId})`);
 }
 
-function stableUuid(seed: string): string {
-  const hex = seed.replace(/[^a-f0-9]/gi, '').padEnd(32, '0').slice(0, 32);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+async function ensureFacility(): Promise<void> {
+  const existing = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM facility WHERE tenant_id = $1::uuid AND code = $2 LIMIT 1`,
+    DEMO_RUN_TENANT_ID,
+    DEMO_RUN_FACILITY_ID,
+  );
+  if (existing[0]?.id) {
+    await prisma.$executeRaw`
+      UPDATE facility SET name = 'Demo Run Clinic', active = true, updated_at = NOW()
+      WHERE id = ${existing[0].id}::uuid
+    `;
+    return;
+  }
+  await prisma.$executeRaw`
+    INSERT INTO facility (id, tenant_id, code, name, active, created_at, updated_at)
+    VALUES (
+      ${stableUuid('demo-run-facility')}::uuid,
+      ${DEMO_RUN_TENANT_ID}::uuid,
+      ${DEMO_RUN_FACILITY_ID},
+      'Demo Run Clinic',
+      true,
+      NOW(),
+      NOW()
+    )
+  `;
 }
 
 async function main(): Promise<void> {
   console.log('Demo-run seed (patients + coverage only)');
   await ensureTenant();
-  await ensureAppUser();
+  await ensureFacility();
+  const roleId = await ensureEligibilityRole();
+  await ensureCheckInReviewer(roleId);
+  await ensureAppUser(roleId);
   await ensureDictCodes();
   const payerId = await ensurePayer();
 

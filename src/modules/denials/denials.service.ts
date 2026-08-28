@@ -1,10 +1,7 @@
 import {
   BadRequestException,
-  Inject,
   Injectable,
   NotFoundException,
-  Optional,
-  forwardRef,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -21,7 +18,6 @@ import {
   DenialFePayload,
 } from './denials.helpers';
 import { isUuid, uuidFromSeed } from '../../common/tenancy/tenant-context';
-import { DemoRunService } from '../demo_run/demo-run.service';
 
 const denialListInclude = {
   case: { include: { patient: true } },
@@ -63,10 +59,7 @@ type DenialRow = {
 
 @Injectable()
 export class DenialsService {
-  constructor(
-    private readonly prisma: PrismaService,
-    @Optional() @Inject(forwardRef(() => DemoRunService)) private readonly demoRun?: DemoRunService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /** Underlying PrismaClient (throws if DB disabled). */
   private client(): any {
@@ -193,7 +186,7 @@ export class DenialsService {
           amountAed: variance.amountAed,
           deadlineAt,
           winnability: new Prisma.Decimal('55.00'),
-          status: AppealStatus.PENDING,
+          status: AppealStatus.DRAFT,
         },
       });
 
@@ -310,14 +303,6 @@ export class DenialsService {
         include: denialListInclude,
       });
     });
-
-    if (
-      newStatus === AppealStatus.PENDING &&
-      refreshed.caseId &&
-      refreshed.tenantId
-    ) {
-      await this.demoRun?.onAppealSubmitted(refreshed.caseId, refreshed.tenantId);
-    }
 
     return refreshed;
   }

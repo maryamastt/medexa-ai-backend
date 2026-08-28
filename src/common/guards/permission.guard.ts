@@ -61,6 +61,9 @@ implements CanActivate {
     const userPermissions =
       user.permissions || [];
 
+    if (userPermissions.includes('*')) {
+      return true;
+    }
 
     const hasPermission =
       requiredPermissions.every(

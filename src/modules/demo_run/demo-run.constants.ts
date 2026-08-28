@@ -6,6 +6,13 @@ export const DEMO_RUN_PAYER_CODE = 'NEXTCARE-DEMO';
 
 export const DEMO_RUN_APP_USER_ID = '00000000-0000-4000-8000-000000000010';
 
+/** Matches frontend ELIGIBILITY_MOCK_USER_SUB for check-in proxy. */
+export const DEMO_RUN_CHECKIN_USER_SUB = 'eligibility-qa-reviewer';
+
+export const DEMO_RUN_CHECKIN_USER_ID = '00000000-0000-4000-8000-000000000011';
+
+export const DEMO_RUN_ELIGIBILITY_ROLE_ID = '00000000-0000-4000-8000-000000000012';
+
 export function isDemoRunEnabled(): boolean {
   return (
     (process.env.DEMO_RUN_ENABLED ?? 'false').toLowerCase() === 'true' &&

@@ -1,4 +1,5 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { BeforeInsert, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { EligibilityOutcome, VisitType } from '../../eligibility/eligibility.types';
 import { Coverage } from './coverage.entity';
 import { Patient } from './patient.entity';
@@ -60,7 +61,7 @@ export class Visit {
   @Column({ name: 'checked_in_by', type: 'uuid' })
   checkedInBy: string;
 
-  @Column({ name: 'eligibility_state', length: 32, default: EligibilityOutcome.PENDING })
+  @Column({ name: 'eligibility_state', length: 32, default: 'Pending' })
   eligibilityState: EligibilityOutcome;
 
   @Column({ name: 'eligibility_reference', type: 'varchar', length: 128, nullable: true })
@@ -80,4 +81,12 @@ export class Visit {
 
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt: Date;
+
+  @BeforeInsert()
+  assignInsertDefaults(): void {
+    if (!this.id) this.id = randomUUID();
+    const now = new Date();
+    if (!this.createdAt) this.createdAt = now;
+    if (!this.updatedAt) this.updatedAt = now;
+  }
 }

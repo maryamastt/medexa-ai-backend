@@ -178,10 +178,12 @@ export class RulesPrismaSync implements OnModuleInit {
   async seedCategories(): Promise<void> {
     if (!this.live) return;
     for (const row of RESOLUTION_CATEGORIES) {
+      const id = uuidFromSeed(`resolution-category:${row.key}`);
+      // Upsert by PK: local DBs may lack UNIQUE on key (Prisma schema expects it).
       await this.prisma!.resolutionCategory.upsert({
-        where: { key: row.key },
+        where: { id },
         create: {
-          id: uuidFromSeed(`resolution-category:${row.key}`),
+          id,
           key: row.key,
           label: row.label,
           rulesEngineChange: row.rulesEngineChange,

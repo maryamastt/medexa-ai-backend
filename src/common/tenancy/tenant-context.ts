@@ -55,6 +55,17 @@ export function uuidFromSeed(seed: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** Prefer request ALS/header tenant over JWT user home tenant (check-in + patient lookup). */
+export function resolveRequestTenantId(opts: {
+  userTenantId?: string | null;
+  headerTenant?: string | null;
+}): string {
+  for (const candidate of [currentTenantId(), opts.headerTenant, opts.userTenantId]) {
+    if (candidate && isUuid(candidate)) return candidate.trim();
+  }
+  return DEV_TENANT_UUID;
+}
+
 export function isPublicApiPath(url: string): boolean {
   const path = (url.split('?')[0] || '/').replace(/\/+$/, '') || '/';
   if (path === '/') return true;

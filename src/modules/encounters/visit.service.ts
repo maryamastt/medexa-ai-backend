@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
-import { hashPhi } from '../../infrastructure/database/phi-crypto';
+import { findPatientRowByEmiratesId } from '../../modules/patients/utils/emirates-id-lookup.util';
+import { persistVisitEligibilityState, toApiEligibilityOutcome } from '../eligibility/services/eligibility-outcome-sync';
 import { EligibilityError } from '../eligibility/eligibility.error';
 import { EligibilityOutcome } from '../eligibility/eligibility.types';
 import { CreateVisitDto } from './dto/create-visit.dto';
@@ -44,7 +45,7 @@ export class VisitService {
     if (!department) throw new EligibilityError('INVALID_DEPARTMENT', 'Department is required.', 400);
     const facility = await this.facilities.findOne({ where: { tenantId, code: input.facilityId.trim(), active: true } });
     if (!facility) throw new EligibilityError('FACILITY_NOT_FOUND', 'The selected facility is not active for this tenant.', 404);
-    const patient = await this.patients.findOne({ where: { tenantId, emiratesIdHash: hashPhi(input.emiratesId.trim()) } });
+    const patient = await findPatientRowByEmiratesId(this.patients, tenantId, input.emiratesId);
     if (!patient) throw new EligibilityError('PATIENT_NOT_FOUND', 'No patient was found for the supplied Emirates ID.', 404);
     let coverage: Coverage | null = null;
     if (input.coverageId) {
@@ -79,8 +80,8 @@ export class VisitService {
       requestedCptCode: service.code, serviceDescription: service.description,
       benefitCategory: service.category, serviceContextSource: input.serviceContextSource,
       registeredOn, checkedInAt: new Date(), checkedInBy: userId,
-      eligibilityState: EligibilityOutcome.PENDING, eligibilityReference: null,
-      bypassReason: null, bypassReconciledAt: null, closedAt: null,
+      eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
+      eligibilityReference: null, bypassReason: null, bypassReconciledAt: null, closedAt: null,
     });
     return { visit: await this.visits.save(visit), reused: false };
   }
@@ -103,7 +104,7 @@ export function mapVisit(visit: Visit): Record<string, unknown> {
     facilityId: visit.facilityId, department: visit.department,
     requestedService: visit.requestedCptCode ? { cptCode: visit.requestedCptCode, serviceDescription: visit.serviceDescription, benefitCategory: visit.benefitCategory, source: visit.serviceContextSource } : null,
     visitType: visit.visitType, registeredAt: visit.checkedInAt.toISOString(), registeredOn: visit.registeredOn,
-    registeredBy: visit.checkedInBy, eligibilityState: visit.eligibilityState,
+    registeredBy: visit.checkedInBy, eligibilityState: toApiEligibilityOutcome(visit.eligibilityState),
     eligibilityReference: visit.eligibilityReference, closedAt: visit.closedAt?.toISOString() ?? null,
   };
 }

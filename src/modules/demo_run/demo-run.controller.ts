@@ -86,14 +86,54 @@ export class DemoRunController {
     return { status: 'ok' };
   }
 
-  @Post('cases/:caseId/appeal-submitted')
-  @ApiOperation({ summary: 'Workflow bridge after appeal submit — reopen Claim Room' })
-  async appealSubmitted(
+  @Get('cases/:caseId/denial-context')
+  @ApiOperation({ summary: 'Denial/appeal context for a demo case (if any)' })
+  async denialContext(
     @Param('caseId', ParseUUIDPipe) caseId: string,
     @Req() req: Request,
   ) {
     this.assertEnabled();
-    await this.service.onAppealSubmitted(caseId, this.tenantId(req));
+    return { data: await this.service.denialContext(caseId, this.tenantId(req)) };
+  }
+
+  @Post('variances/:varianceId/create-denial')
+  @ApiOperation({ summary: 'Persist denial + draft appeal from recon variance' })
+  async createDenial(
+    @Param('varianceId', ParseUUIDPipe) varianceId: string,
+    @Req() req: Request,
+  ) {
+    this.assertEnabled();
+    return this.service.createDenialFromVariance(varianceId, this.tenantId(req));
+  }
+
+  @Post('denials/:denialCaseId/run-pipeline')
+  @ApiOperation({ summary: 'AppealsAgent.runPipeline — draft/score only' })
+  async runPipeline(
+    @Param('denialCaseId', ParseUUIDPipe) denialCaseId: string,
+    @Req() req: Request,
+  ) {
+    this.assertEnabled();
+    return this.service.runAppealPipeline(denialCaseId, this.tenantId(req));
+  }
+
+  @Post('denials/:denialCaseId/submit-appeal')
+  @ApiOperation({ summary: 'Mock WP-91 submit — PENDING, no payer ACK' })
+  async submitAppeal(
+    @Param('denialCaseId', ParseUUIDPipe) denialCaseId: string,
+    @Req() req: Request,
+  ) {
+    this.assertEnabled();
+    return this.service.submitAppealMock(denialCaseId, this.tenantId(req));
+  }
+
+  @Post('cases/:caseId/prepare-claim-resubmit')
+  @ApiOperation({ summary: 'Explicit WP-78 loop prep — bump era iteration, reopen Claim Room' })
+  async prepareClaimResubmit(
+    @Param('caseId', ParseUUIDPipe) caseId: string,
+    @Req() req: Request,
+  ) {
+    this.assertEnabled();
+    await this.service.prepareClaimResubmit(caseId, this.tenantId(req));
     return { status: 'ok' };
   }
 }

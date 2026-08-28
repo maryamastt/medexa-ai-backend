@@ -23,7 +23,7 @@ import { PatientsService } from './patients.service';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { CheckInReadService } from '../encounters/check-in-read.service';
-import { currentTenantId } from '../../common/tenancy/tenant-context';
+import { currentTenantId, resolveRequestTenantId } from '../../common/tenancy/tenant-context';
 
 @ApiTags('patients')
 @ApiBearerAuth()
@@ -84,7 +84,10 @@ export class PatientsController {
     @CurrentTenant() tenant: { id: string } | undefined,
     @Headers('x-tenant-id') tenantHeader?: string,
   ) {
-    const tenantId = tenant?.id ?? currentTenantId() ?? tenantHeader ?? 'tenant-default';
+    const tenantId = resolveRequestTenantId({
+      userTenantId: tenant?.id,
+      headerTenant: tenantHeader,
+    });
     try {
       const patient = await this.service.lookupPatient(dto, tenantId);
       return {

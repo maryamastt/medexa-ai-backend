@@ -1,7 +1,8 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Headers, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
+import { resolveRequestTenantId } from '../../common/tenancy/tenant-context';
 import { CheckInReadService } from './check-in-read.service';
 import { CoverageListQueryDto, FacilityListQueryDto } from './dto/check-in-read.dto';
 
@@ -13,18 +14,22 @@ export class CheckInReadController {
 
   @Get('facilities')
   listFacilities(
-    @CurrentTenant() tenant: { id: string },
     @Query() query: FacilityListQueryDto,
+    @CurrentTenant() tenant: { id: string } | undefined,
+    @Headers('x-tenant-id') tenantHeader?: string,
   ) {
+    const tenantId = resolveRequestTenantId({ userTenantId: tenant?.id, headerTenant: tenantHeader });
     const active = query.active === undefined ? undefined : query.active === 'true';
-    return this.service.listFacilities(tenant.id, active);
+    return this.service.listFacilities(tenantId, active);
   }
 
   @Get('coverages')
   listCoverages(
-    @CurrentTenant() tenant: { id: string },
     @Query() query: CoverageListQueryDto,
+    @CurrentTenant() tenant: { id: string } | undefined,
+    @Headers('x-tenant-id') tenantHeader?: string,
   ) {
-    return this.service.listCoverages(tenant.id, query.patientId);
+    const tenantId = resolveRequestTenantId({ userTenantId: tenant?.id, headerTenant: tenantHeader });
+    return this.service.listCoverages(tenantId, query.patientId);
   }
 }

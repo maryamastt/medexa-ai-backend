@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { isDemoRunEnabled, parseDemoRunState } from './demo-run.constants';
 import { DEMO_PATIENT_PROFILES, findDemoProfileByKey } from './profiles/demo-patient-profiles';
+import { DemoDenialOrchestratorService } from './services/demo-denial-orchestrator.service';
 import { DemoAppealLoopService } from './services/demo-appeal-loop.service';
 import { DemoCaseBootstrapService } from './services/demo-case-bootstrap.service';
 import { DemoEraOrchestratorService } from './services/demo-era-orchestrator.service';
@@ -14,6 +15,7 @@ export class DemoRunService {
     private readonly bootstrap: DemoCaseBootstrapService,
     private readonly eraOrchestrator: DemoEraOrchestratorService,
     private readonly appealLoop: DemoAppealLoopService,
+    private readonly denialOrchestrator: DemoDenialOrchestratorService,
   ) {}
 
   enabled(): boolean {
@@ -92,8 +94,24 @@ export class DemoRunService {
     return this.eraOrchestrator.onClaimAcknowledged(caseId, tenantId);
   }
 
-  onAppealSubmitted(caseId: string, tenantId: string) {
-    return this.appealLoop.onAppealSubmitted(caseId, tenantId);
+  prepareClaimResubmit(caseId: string, tenantId: string) {
+    return this.appealLoop.prepareClaimResubmit(caseId, tenantId);
+  }
+
+  denialContext(caseId: string, tenantId: string) {
+    return this.denialOrchestrator.denialContextForCase(caseId, tenantId);
+  }
+
+  createDenialFromVariance(varianceId: string, tenantId: string) {
+    return this.denialOrchestrator.createFromVariance(varianceId, tenantId);
+  }
+
+  runAppealPipeline(denialCaseId: string, tenantId: string) {
+    return this.denialOrchestrator.runAppealPipeline(denialCaseId, tenantId);
+  }
+
+  submitAppealMock(denialCaseId: string, tenantId: string) {
+    return this.denialOrchestrator.submitAppealMock(denialCaseId, tenantId);
   }
 
   satisfyClinicalDocs(caseId: string, tenantId: string) {

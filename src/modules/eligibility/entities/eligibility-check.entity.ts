@@ -1,7 +1,8 @@
 import {
-  Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn,
+  BeforeInsert, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn,
   Unique, UpdateDateColumn,
 } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { Coverage } from '../../encounters/entities/coverage.entity';
 import { Visit } from '../../encounters/entities/visit.entity';
 import { EligibilityOutcome, EligibilityProcessingStatus, EligibilityScoreFactor, NetworkStatus } from '../eligibility.types';
@@ -126,7 +127,7 @@ export class EligibilityCheck {
   @Column({ name: 'is_current', default: true })
   isCurrent: boolean;
 
-  @Column({ name: 'resolved_by', type: 'uuid', nullable: true })
+  @Column({ name: 'resolved_by_id', type: 'uuid', nullable: true })
   resolvedBy: string | null;
 
   @Column({ name: 'resolution_note', type: 'text', default: '' })
@@ -143,4 +144,12 @@ export class EligibilityCheck {
 
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt: Date;
+
+  @BeforeInsert()
+  assignInsertDefaults(): void {
+    if (!this.id) this.id = randomUUID();
+    const now = new Date();
+    if (!this.createdAt) this.createdAt = now;
+    if (!this.updatedAt) this.updatedAt = now;
+  }
 }

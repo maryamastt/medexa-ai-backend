@@ -9,8 +9,8 @@ export class DemoAppealLoopService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Workflow bridge only — reopen Claim Room for resubmit after appeal submitted. */
-  async onAppealSubmitted(caseId: string, tenantId: string): Promise<void> {
+  /** Explicit bridge for WP-78 claim resubmit loop — not automatic on appeal PENDING. */
+  async prepareClaimResubmit(caseId: string, tenantId: string): Promise<void> {
     if (!isDemoRunEnabled()) return;
 
     const kase = await this.prisma.case.findFirst({ where: { id: caseId, tenantId } });
@@ -26,7 +26,7 @@ export class DemoAppealLoopService {
           eraIteration: state.eraIteration + 1,
         }) as Prisma.InputJsonValue,
         agentExplanation:
-          'Appeal submitted — resubmit corrected claim from Claim Room for next remittance cycle.',
+          'Prepared for WP-78 claim resubmit — next ERA uses the following remittance knob set.',
         updatedBy: 'demo_run',
       },
     });

@@ -1,36 +1,76 @@
 # Demo Run — Agent-Driven 4-Patient Journey
 
-Local interactive demo: four seeded patients, minimal facts, agents decide outcomes.
+## Principle (read this first)
+
+**Mock data supplies facts and external payer inputs only.** It never defines final agent outcomes.
+
+| Layer | Mock provides | Agents decide |
+|-------|---------------|---------------|
+| Eligibility | Payer mock scenario key per Emirates ID | Eligibility rules + agent → `EligibilityCheck.outcome` |
+| Preauth | Clinical facts (missing docs, auth required) | Preauth rules + agent → evaluation |
+| Submission | Assembled claim facts | BRVR scrub + submission pipeline |
+| ERA / remittance | Line `paymentAmountAed`, optional `denialCode` on ingest DTO | Reconciliation agent → classify lines, rollup, `nextAction` |
+| Denials | Variance amount/code from ERA facts | Appeals agent → draft/score; **resolve** simulates payer decision |
+
+Demo-run **never** writes `agentDecision`, recon rollup status, or preauth `payerDecision` directly.
 
 ## Prerequisites
-
-1. **Schema**: from `backend/`, run `npx prisma db push` (comment out `RagEmbedding` in `schema.prisma` if pgvector is missing locally).
-2. **Nest API** on port **8000** with password DB auth:
 
 ```env
 PORT=8000
 DB_AUTH_MODE=password
-DATABASE_URL=postgresql://medexa:medexa@localhost:5432/medexa
 PAYER_PROVIDER=mock
-DEPLOYMENT_ENVIRONMENT=development
 ELIGIBILITY_QA_MODE=true
 DEMO_RUN_ENABLED=true
+NEXT_PUBLIC_TENANT_ID=00000000-0000-4000-8000-000000000001
 ```
 
-3. **Frontend** (`frontend/.env.local`): `NEXT_PUBLIC_TENANT_ID=00000000-0000-4000-8000-000000000001`, Nest base URLs pointing to `:8000/api/v1`.
-4. **Seed demo patients**: `npm run seed:demo-run` (from `backend/`).
+```bash
+npm run seed:demo-run
+```
 
 ## Demo Emirates IDs
 
-| Profile | Emirates ID | Payer input | Remittance iterations |
-|---------|-------------|-------------|------------------------|
-| DEMO-1 | `784-1988-7100001-1` | eligible | 100% pay |
-| DEMO-2 | `784-1989-7100002-2` | auth_required | 85% → 100% |
-| DEMO-3 | `784-1990-7100003-3` | eligible | denial → 100% |
-| DEMO-4 | `784-1991-7100004-4` | eligible | 60% ×2 → 100% |
+| Profile | Emirates ID | ERA knob sequence (inputs) |
+|---------|-------------|----------------------------|
+| DEMO-1 | `784-1988-7100001-1` | 100% pay |
+| DEMO-2 | `784-1989-7100002-2` | 85% → 100% |
+| DEMO-3 | `784-1990-7100003-3` | 0% + PRCE-002 → 100% |
+| DEMO-4 | `784-1991-7100004-4` | 60% ×2 → 100% |
 
-## Flow
+## End-to-end flow
 
-Check-in → Inbox eligibility → Work Queue → Claim Room (scrub/submit/ACK) → auto ERA → Reconciliation agent → Denials/appeal → resubmit loop.
+1. Check-in → Inbox eligibility (eligibility agent)
+2. Work queue → preauth evaluate (preauth agent)
+3. Claim room: scrub → submit → ACK (submission agent)
+4. Auto ERA ingest → **reconciliation agent** decides POST_PAYMENT vs IN_DENIALS
+5. Denials path (if variance):
+   - `POST /demo-run/variances/:id/create-denial` (if not persisted)
+   - `POST /demo-run/denials/:id/run-pipeline` → appeals agent drafts letter
+   - `POST /demo-run/denials/:id/submit-appeal` → mock WP-91 → **PENDING** (no payer ACK)
+   - **`POST /denials/:id/resolve`** `{ won | lost }` → **this is the appeal “payer response”**
+   - Optional: `POST /demo-run/cases/:id/prepare-claim-resubmit` → WP-78 loop for next ERA knob
+6. Claim resubmit + ACK → next remittance input → recon agent again
 
-All stage outcomes come from agent pipelines; seed only provides patient/coverage/clinical facts and remittance payment knobs.
+## Denials — two different “responses”
+
+**A) Mock submit (`submitAppeal`)** — not a payer decision:
+- `transactionReference`, `eclaimPayloadId`, `submittedAt`, status `PENDING`
+- No XML, no `eclaim_payload`, no EDCH
+
+**B) Simulated payer decision (`POST /denials/:id/resolve`)** — the real outcome today:
+- `won` → variance RECOVERED, case may → PAID
+- `lost` → variance WRITTEN_OFF
+- Does **not** auto-trigger claim resubmit
+
+**WP-78 claim resubmit** is a separate explicit step when you need another ERA iteration.
+
+## UI
+
+- Claims page → **Demo run panel** on UUID case rows
+- Work queue → **Demo run queue (live)** tab
+- Inbox → **Open in Claims Work Queue** when `caseId` exists
+
+## Manual test guide
+
+See **[DEMO_TEST_GUIDE.md](./DEMO_TEST_GUIDE.md)** for step-by-step UI walkthrough, per-patient expectations, and troubleshooting.

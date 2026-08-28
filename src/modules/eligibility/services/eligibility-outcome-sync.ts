@@ -33,6 +33,10 @@ const PRISMA_TO_API: Record<string, ApiEligibilityOutcome> = {
   BYPASSED: ApiEligibilityOutcome.BYPASSED,
 };
 
+export function persistVisitEligibilityState(outcome: string): string {
+  return toPrismaVisitEligibilityState(outcome);
+}
+
 export function toPrismaVisitEligibilityState(
   outcome: string,
 ): PrismaEligibilityOutcome {

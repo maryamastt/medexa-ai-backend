@@ -10,6 +10,7 @@ import { PayerAdapterFactory } from './adapters/payer-adapter.factory';
 import { MOCK_SCENARIOS } from './adapters/mock-payer.adapter';
 import { PayerBenefitDetails, PayerLookupPayload } from './adapters/payer-adapter';
 import { EligibilityError } from './eligibility.error';
+import { persistVisitEligibilityState } from './services/eligibility-outcome-sync';
 import {
   AuthenticatedUser, ELIGIBILITY_CHECK_TYPES, EligibilityCheckDecision, EligibilityCheckResult,
   EligibilityCheckType, EligibilityOutcome, EligibilityProcessingStatus, NetworkStatus, VisitType,
@@ -176,7 +177,7 @@ export class EligibilityService {
         completedAt: new Date(), explanation: 'Reviewer selected the matching payer candidate; deterministic checks were re-evaluated.',
       });
       await manager.getRepository(EligibilityCheck).save(check);
-      visit.eligibilityState = EligibilityOutcome.ELIGIBLE;
+      visit.eligibilityState = persistVisitEligibilityState(EligibilityOutcome.ELIGIBLE) as EligibilityOutcome;
       visit.eligibilityReference = check.id;
       await manager.getRepository(Visit).save(visit);
       await manager.getRepository(EligibilityReview).update(
@@ -225,7 +226,7 @@ export class EligibilityService {
         reconciledAt: null, reconciliationCheckId: null, financialDisposition: '', financialNote: '',
       });
       await manager.getRepository(EligibilityBypass).save(bypass);
-      visit.eligibilityState = EligibilityOutcome.BYPASSED;
+      visit.eligibilityState = persistVisitEligibilityState(EligibilityOutcome.BYPASSED) as EligibilityOutcome;
       visit.bypassReason = justification.trim();
       // WP-168: Visit stores the EligibilityCheck id that authorized progression.
       visit.eligibilityReference = check.id;
@@ -375,7 +376,7 @@ export class EligibilityService {
       })));
     }
     await this.createRouting(manager, visit, check);
-    visit.eligibilityState = outcome;
+    visit.eligibilityState = persistVisitEligibilityState(outcome) as EligibilityOutcome;
     // WP-168: store the department-scoped EligibilityCheck id on the Visit for
     // audit and later Case/Claim handoff (not a payer cache key).
     visit.eligibilityReference = check.id;

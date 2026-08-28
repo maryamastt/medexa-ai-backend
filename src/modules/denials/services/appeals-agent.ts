@@ -327,13 +327,33 @@ export class AppealsAgent extends BaseAgent {
     }
   }
 
+  /** WP-91 — mock payer channel submit (no EDCH, no payer ACK). */
+  async submitAppealForCase(denialCaseId: string) {
+    await this.load(denialCaseId);
+    return this.submitAppeal();
+  }
+
   /** WP-91 — mock EDCH/DHPO submit */
-  async submitAppeal() {
+  async submitAppeal(): Promise<{
+    transactionReference: string;
+    eclaimPayloadId: string;
+    status: string;
+    message: string;
+  }> {
     const mockPayloadId = randomUUID();
     const mockTxn = `TXN-APPEAL-${this.denial.id}-${new Date()
       .toISOString()
       .slice(0, 10)
       .replace(/-/g, '')}`;
+
+    if (this.denial.status === AppealStatus.DRAFT) {
+      await this.denialsService.transitionState({
+        denialCaseId: this.denial.id,
+        newStatus: AppealStatus.SUBMITTED,
+        reason: 'Appeal package ready for payer submission.',
+      });
+      await this.refresh();
+    }
 
     this.appeal = await this.prisma.appeal.update({
       where: { id: this.appeal.id },
@@ -350,6 +370,13 @@ export class AppealsAgent extends BaseAgent {
       reason: 'Submitted to payer via Group E',
     });
     await this.refresh();
+
+    return {
+      transactionReference: mockTxn,
+      eclaimPayloadId: mockPayloadId,
+      status: AppealStatus.PENDING,
+      message: 'Submitted to payer via Group E',
+    };
   }
 
   /**
