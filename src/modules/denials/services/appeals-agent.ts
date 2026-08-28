@@ -29,7 +29,7 @@ type AppealRow = DenialForAgent['appeals'][number];
 
 /**
  * Group J — Denial Appeal & Recovery Agent.
- * Port of Django DenialAppealAgent; drafting uses Nest Tokenization → Bedrock.
+ * Denial appeal agent; drafting uses Nest Tokenization → Bedrock.
  */
 @Injectable()
 export class AppealsAgent extends BaseAgent {
@@ -100,7 +100,7 @@ export class AppealsAgent extends BaseAgent {
     });
   }
 
-  /** WP-88 — stub evidence items (same as Django). */
+  /** WP-88 — stub evidence items. */
   async assembleEvidence() {
     if (this.denial.evidenceItems.length === 0) {
       await this.prisma.evidenceItem.createMany({
@@ -142,7 +142,7 @@ export class AppealsAgent extends BaseAgent {
 
   /**
    * WP-89 — Appeal letter drafting via TokenizationService → BedrockGateway.
-   * Falls back to Django-style template letter when Bedrock returns stub/empty.
+   * Falls back to template letter when Bedrock returns stub/empty.
    */
   async draftAppeal() {
     const patientLabel = patientNameFromCase(this.denial.case) || 'the member';

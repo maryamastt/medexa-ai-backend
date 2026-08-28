@@ -2,7 +2,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
  * Eligibility migration that creates missing tables and additively upgrades the
- * legacy Django Eligibility tables when they already exist. It never drops or
+ * legacy Eligibility tables when they already exist. It never drops or
  * truncates data; only obsolete legacy foreign-key constraints on in-scope tables
  * are removed so those tables can use the existing Node Accounts identities.
  * The down migration is deliberately a no-op for healthcare audit-history safety.

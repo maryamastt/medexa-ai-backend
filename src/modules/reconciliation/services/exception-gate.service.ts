@@ -62,7 +62,7 @@ export class ExceptionGateService {
 
     // Dedup helper
     const isAlreadyTracked = (kind: ReconExceptionKind, activityId: string): boolean => {
-      // Django keys on (kind, activity_id) across ALL statuses so a resolved
+      // Idempotent dedup keys on (kind, activity_id) across ALL statuses so a resolved
       // finding is not resurrected on the next rollup.
       return existing.some((ex) => ex.kind === kind && ex.activityId === activityId);
     };
@@ -88,7 +88,7 @@ export class ExceptionGateService {
     }
 
     // 2. MissingRemitLine: billed activities the ERA never mentioned
-    // Django only opens these when the claim is already Acknowledged.
+    // Missing remit lines only when the claim is already Acknowledged.
     if (input.submissionStatus !== SubmissionStatus.ACKNOWLEDGED) {
       // skip missing-line scan
     } else {
@@ -185,8 +185,11 @@ export class ExceptionGateService {
   /**
    * Asserts the WP-86 investigation gate is cleared before allowing payment posting or variance flagging.
    */
-  assertGateCleared(reconciliation: ReconciliationEntity): void {
-    if (reconciliation.investigationStatus === InvestigationStatus.OPEN) {
+  assertGateCleared(reconciliation: ReconciliationEntity, openExceptionCount = 0): void {
+    if (
+      reconciliation.investigationStatus === InvestigationStatus.OPEN ||
+      openExceptionCount > 0
+    ) {
       throw new BadRequestException(
         `Action blocked by WP-86 Investigation Gate: Reconciliation ${reconciliation.id} has open unmatched exceptions.`,
       );

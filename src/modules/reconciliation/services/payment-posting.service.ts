@@ -8,6 +8,7 @@ export interface PostPaymentInput {
   caseRef: CaseReference;
   reviewerId?: string;
   note?: string;
+  openExceptionCount?: number;
 }
 
 export interface PostPaymentResult {
@@ -45,7 +46,10 @@ export class PaymentPostingService {
     }
 
     // 2. WP-86 Hard Investigation Gate
-    this.exceptionGate.assertGateCleared(input.reconciliation);
+    this.exceptionGate.assertGateCleared(
+      input.reconciliation,
+      input.openExceptionCount ?? 0,
+    );
 
     const now = new Date();
 

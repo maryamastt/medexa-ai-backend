@@ -51,6 +51,12 @@ export interface ReconAgentInput {
     lines: ReconAgentEraLineInput[];
   };
   openExceptionActivityIds: string[];
+  /** Full exception history for WP-86 idempotent scan (incl. resolved — no resurrection). */
+  existingExceptions?: Array<{
+    kind: ReconExceptionKind | string;
+    activityId: string;
+    status: ReconExceptionStatus | string;
+  }>;
   hasOpenVariance: boolean;
 }
 

@@ -1,5 +1,5 @@
 /**
- * Restricted condition DSL (Django conditions.py port).
+ * Restricted condition DSL (conditions.py port).
  * Validate walks every node. Evaluate may short-circuit.
  */
 

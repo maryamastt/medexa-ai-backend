@@ -10,7 +10,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// ─── Persistence enums (LLD / Django DB vocabulary — not API Spec) ───────────
+// ─── Persistence enums (LLD DB vocabulary — not API Spec) ───────────
 
 enum ClaimSubmissionStatus {
   Scrubbing
@@ -822,7 +822,7 @@ model ScrubFinding {
   id                String        @id @default(uuid()) @db.Uuid
   tenantId          String        @map("tenant_id") @db.Uuid
   claimSubmissionId String        @map("claim_submission_id") @db.Uuid
-  /// FK to BrvrRule.eclVrId (LLD / Django to_field=ecl_vr_id).
+  /// FK to BrvrRule.eclVrId (LLD to_field=ecl_vr_id).
   brvrRuleId        String        @map("brvr_rule_id")
   object            String
   element           String?

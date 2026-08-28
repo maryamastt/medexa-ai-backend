@@ -40,7 +40,9 @@ import {
   InvestigationStatus,
   PaymentStatus,
   ReconExceptionResolutionKind,
+  ReconExceptionStatus,
   ReconStatus,
+  RemitLineStatus,
   SubmissionStatus,
   VarianceReasonCode,
   VarianceStatus,
@@ -63,6 +65,10 @@ import {
   agentOutputToApiFields,
   eraMetaFromRemittance,
 } from './services/recon-agent-payload';
+import {
+  deriveReconNextAction,
+  mapAppealStatusToWorklist,
+} from './services/derive-recon-next-action';
 
 /**
  * Reconciliation Domain Facade Service:
@@ -81,6 +87,15 @@ export class ReconciliationService {
   private readonly submissions = new Map<string, ClaimSubmissionReference>();
   private readonly txRefs = new Set<string>();
   private readonly audits: Record<string, unknown>[] = [];
+  /** Populated during worklist load — variance id → persisted DenialCase id. */
+  private readonly denialCaseByVarianceId = new Map<string, string>();
+  /** Populated during worklist load — variance id → denial/appeal status for worklist. */
+  private readonly denialMetaByVarianceId = new Map<
+    string,
+    { denialStatus: string | null; appealStatus: string | null }
+  >();
+  /** WP-85 — routed variance where ensureDenialForVariance failed (surfaced on worklist). */
+  private readonly denialMaterializationFailed = new Map<string, string>();
 
   constructor(
     private readonly agent: ReconciliationAgent,
@@ -110,6 +125,18 @@ export class ReconciliationService {
       );
     }
     return ok;
+  }
+
+  private countOpenExceptions(reconciliationId: string): number {
+    return this.exceptionsForRecon(reconciliationId).filter(
+      (e) => e.status === ReconExceptionStatus.OPEN,
+    ).length;
+  }
+
+  private exceptionsForRecon(reconciliationId: string): ReconExceptionEntity[] {
+    return Array.from(this.exceptions.values()).filter(
+      (e) => e.reconciliationId === reconciliationId,
+    );
   }
 
   status() {
@@ -457,6 +484,7 @@ export class ReconciliationService {
         reasonCode: vc.reasonCode as VarianceReasonCode,
         status: VarianceStatus.INVESTIGATING,
         ownerId: null,
+        ownerDisplayName: 'system:reconciliation-agent',
         dueAt: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
         resolvedAed: null,
         resolvedAt: null,
@@ -466,6 +494,11 @@ export class ReconciliationService {
         updatedAt: now,
       };
       this.variances.set(variance.id, variance);
+      params.caseRef.paymentStatus =
+        params.reconciliation.paidAed > 0
+          ? PaymentStatus.PARTIALLY_PAID
+          : PaymentStatus.DENIED;
+      this.cases.set(params.caseRef.id, params.caseRef);
       if (this.repo.canPersist(params.tenantId) && isUuid(variance.id)) {
         await this.repo.upsertVariance(params.tenantId, variance);
       }
@@ -613,6 +646,7 @@ export class ReconciliationService {
       for (const c of ctx.cases) this.cases.set(c.id, c);
       for (const v of ctx.variances) this.variances.set(v.id, v);
       for (const e of ctx.exceptions) this.exceptions.set(e.id, e);
+      await this.materializeRoutedDenials(tenantId, ctx.variances);
       return this.attachWorklistContext(ctx.remittances, query);
     }
 
@@ -751,7 +785,7 @@ export class ReconciliationService {
             reason: varianceCase.reason,
             reason_code: varianceCase.reasonCode,
             status: varianceCase.status,
-            owner: varianceCase.ownerId,
+            owner: varianceCase.ownerDisplayName ?? varianceCase.ownerId,
             due_at: varianceCase.dueAt?.toISOString() ?? null,
             resolved_aed: varianceCase.resolvedAed,
             routed_to_appeal: varianceCase.routedToAppeal,
@@ -799,6 +833,7 @@ export class ReconciliationService {
     const mode = await this.resolveAgentMode(tenantId, recon.payerId);
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForRecon(recon.id);
+    const existingExceptions = this.exceptionsForRecon(recon.id);
 
     if (this.repo.canPersist(tenantId)) {
       // Prefer remittance reloaded from DB (same path as ingest)
@@ -816,6 +851,7 @@ export class ReconciliationService {
         reconciliation: recon,
         hasOpenVariance: Boolean(existingOpenVariance),
         existingOpenVariance,
+        existingExceptions,
         parseErrors: remittanceForAgent.eraMeta?.parseErrors,
       });
 
@@ -873,6 +909,8 @@ export class ReconciliationService {
       reconciliation: recon,
       hasOpenVariance: Boolean(existingOpenVariance),
       existingOpenVariance,
+      existingExceptions,
+      parseErrors: remittance.eraMeta?.parseErrors,
     });
 
     this.remittances.set(agentResult.remittance.id, agentResult.remittance);
@@ -931,6 +969,7 @@ export class ReconciliationService {
       caseRef,
       reviewerId,
       note: dto.note,
+      openExceptionCount: this.countOpenExceptions(recon.id),
     });
 
     this.reconciliations.set(recon.id, result.updatedReconciliation);
@@ -1005,7 +1044,7 @@ export class ReconciliationService {
       VarianceReasonCode.GENUINE_UNDERPAYMENT;
 
     const reasoning = dto.reasoning ?? '';
-    const dueDate = dto.dueDate ?? (dto as any).due_date;
+    const dueDate = dto.dueDate ?? dto.due_date;
 
     const result = this.varianceService.flagVariance({
       reconciliation: recon,
@@ -1015,8 +1054,10 @@ export class ReconciliationService {
       reasonCode,
       reasoning,
       ownerId: dto.ownerId,
+      ownerDisplayName: dto.ownerName ?? dto.owner_name,
       dueDate,
       existingOpenVariance,
+      openExceptionCount: this.countOpenExceptions(recon.id),
     });
 
     this.variances.set(result.variance.id, result.variance);
@@ -1056,7 +1097,7 @@ export class ReconciliationService {
         reason: result.variance.reason,
         reason_code: result.variance.reasonCode,
         status: result.variance.status,
-        owner: result.variance.ownerId,
+        owner: result.variance.ownerDisplayName ?? result.variance.ownerId,
         due_at: result.variance.dueAt?.toISOString() ?? null,
         resolved_aed: result.variance.resolvedAed,
         routed_to_appeal: result.variance.routedToAppeal,
@@ -1074,55 +1115,17 @@ export class ReconciliationService {
     };
 
     if (result.variance.routedToAppeal) {
-      // Single handoff path: DB create when UUID variance exists, else in-memory ingest
-      let handoffDenial: Record<string, unknown>;
-      if (this.repo.canPersist(tenantId) && isUuid(result.variance.id)) {
-        try {
-          const denial = await this.denialsService.createDenialFromVariance(result.variance.id);
-          result.variance.routedToAppeal = true;
-          result.variance.appealId =
-            (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id ?? result.variance.appealId;
-          this.variances.set(result.variance.id, result.variance);
-          await this.repo.upsertVariance(tenantId, result.variance);
-          handoffDenial = {
-            id: denial.id,
-            denial_id: denial.id,
-            denial_number: (denial as { denialNumber?: string }).denialNumber ?? `APL-${recon.claimId}`,
-            claimId: denial.claimId,
-            patientName: caseRef.patientName ?? '—',
-            payer: denial.payerId ?? recon.payerId,
-            amountAed: Number(denial.amountAed),
-            denialCode: denial.denialCodeId,
-            denialReason: result.variance.reason,
-            status: denial.status,
-            filedAt: new Date().toISOString(),
-          };
-        } catch (err) {
-          this.logger.warn(
-            `createDenialFromVariance failed on flag; using ingestReconHandoff: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          );
-          handoffDenial = (await this.denialsService.ingestReconHandoff({
-            claimId: recon.claimId,
-            caseId: recon.caseId,
-            payerId: recon.payerId,
-            amountAed: result.variance.amountAed,
-            denialCode: result.variance.denialCodeId ?? 'PRCE-002',
-            denialReason: result.variance.reason ?? 'Disputed shortfall',
-            reasonCode: String(result.variance.reasonCode),
-            remittanceId: remittance?.id ?? '',
-            tenantId,
-            varianceId: result.variance.id,
-            patientName: caseRef.patientName ?? '—',
-            payerName: caseRef.payerName ?? recon.payerId,
-          })) as unknown as Record<string, unknown>;
-          result.variance.routedToAppeal = true;
-          result.variance.appealId = String(handoffDenial.id ?? '');
-          this.variances.set(result.variance.id, result.variance);
-        }
-      } else {
-        handoffDenial = (await this.denialsService.ingestReconHandoff({
+      const denialCaseId = await this.ensureDenialForVariance(tenantId, result.variance);
+      if (denialCaseId) {
+        const serialized = this.denialsService.serializeDenial(
+          await this.denialsService.getById(denialCaseId),
+        );
+        payload.denial = serialized.fe_case;
+        payload.appeal_id = serialized.fe_case.appeal_id;
+        payload.appealId = serialized.fe_case.appeal_id;
+        payload.denial_routed = true;
+      } else if (!this.repo.canPersist(tenantId)) {
+        const handoffDenial = (await this.denialsService.ingestReconHandoff({
           claimId: recon.claimId,
           caseId: recon.caseId,
           payerId: recon.payerId,
@@ -1136,26 +1139,22 @@ export class ReconciliationService {
           patientName: caseRef.patientName ?? '—',
           payerName: caseRef.payerName ?? recon.payerId,
         })) as unknown as Record<string, unknown>;
-        result.variance.routedToAppeal = true;
-        result.variance.appealId = String(handoffDenial.id ?? '');
-        this.variances.set(result.variance.id, result.variance);
+        payload.denial = {
+          id: handoffDenial.denial_number ?? handoffDenial.id,
+          denial_id: handoffDenial.denial_id ?? handoffDenial.id,
+          denial_number: handoffDenial.denial_number,
+          claimId: handoffDenial.claimId,
+          patientName: handoffDenial.patientName,
+          payer: handoffDenial.payer,
+          amountAed: handoffDenial.amountAed,
+          denialCode: handoffDenial.denialCode,
+          denialReason: handoffDenial.denialReason,
+          status: handoffDenial.status,
+          filedAt: handoffDenial.filedAt,
+        };
+        payload.appeal_id = String(handoffDenial.id ?? '');
+        payload.appealId = String(handoffDenial.id ?? '');
       }
-      payload.denial = {
-        id: handoffDenial.id,
-        denial_id: handoffDenial.denial_id,
-        denial_number: handoffDenial.denial_number,
-        appeal_id: result.variance.appealId ?? handoffDenial.id,
-        claimId: handoffDenial.claimId,
-        patientName: handoffDenial.patientName,
-        payer: handoffDenial.payer,
-        amountAed: handoffDenial.amountAed,
-        denialCode: handoffDenial.denialCode,
-        denialReason: handoffDenial.denialReason,
-        status: handoffDenial.status,
-        filedAt: handoffDenial.filedAt,
-      };
-      payload.appeal_id = String(handoffDenial.id ?? '');
-      payload.appealId = String(handoffDenial.id ?? '');
     }
 
     return payload;
@@ -1221,6 +1220,15 @@ export class ReconciliationService {
     const variance = this.variances.get(varianceId);
     if (!variance || variance.tenantId !== tenantId) {
       throw new NotFoundException(`Variance ${varianceId} not found.`);
+    }
+
+    if (
+      variance.routedToAppeal &&
+      variance.status === VarianceStatus.INVESTIGATING
+    ) {
+      throw new BadRequestException(
+        'Variance is in the denials appeal workflow. Record Won/Lost on the Denials worklist (WP-93).',
+      );
     }
 
     const result = this.varianceService.resolveVariance({
@@ -1370,13 +1378,13 @@ export class ReconciliationService {
 
     const { isDivergenceCategory } = await import('./divergence-categories');
     if (rejected) {
-      const cat = String(dto.reasonCategory ?? '').trim();
+      const cat = String(dto.reasonCategory ?? dto.reason_category ?? '').trim();
       if (!isDivergenceCategory(cat)) {
         throw new BadRequestException(
           'reject/override requires reasonCategory (one of eight WP-111 categories). Free-text alone is not enough.',
         );
       }
-      if (!String(dto.overrideReason ?? '').trim()) {
+      if (!String(dto.overrideReason ?? dto.rejection_reason ?? '').trim()) {
         throw new BadRequestException(
           'reject/override requires overrideReason notes with the category.',
         );
@@ -1655,6 +1663,72 @@ export class ReconciliationService {
   /**
    * Attaches worklist aggregation context
    */
+  private async materializeRoutedDenials(
+    tenantId: string,
+    variances: VarianceEntity[],
+  ): Promise<void> {
+    this.denialCaseByVarianceId.clear();
+    this.denialMetaByVarianceId.clear();
+    this.denialMaterializationFailed.clear();
+    for (const v of variances) {
+      if (!v.routedToAppeal) continue;
+      const denialCaseId = await this.ensureDenialForVariance(tenantId, v);
+      if (!denialCaseId) {
+        if (this.repo.canPersist(tenantId)) {
+          this.denialMaterializationFailed.set(
+            v.id,
+            'Denial case could not be created — retry from Denials or contact support',
+          );
+        }
+        continue;
+      }
+      this.denialCaseByVarianceId.set(v.id, denialCaseId);
+      try {
+        const denial = await this.denialsService.getById(denialCaseId);
+        const appealStatus = denial.appeals?.[0]?.status ?? null;
+        const denialStatus = mapAppealStatusToWorklist(denial.status, appealStatus);
+        this.denialMetaByVarianceId.set(v.id, {
+          denialStatus,
+          appealStatus: appealStatus ? String(appealStatus) : null,
+        });
+      } catch (err) {
+        this.logger.warn(
+          `denialMeta ${denialCaseId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+  }
+
+  /** Idempotent DenialCase + Appeal for routed variances (recon → denials handoff). */
+  private async ensureDenialForVariance(
+    tenantId: string,
+    variance: VarianceEntity,
+  ): Promise<string | null> {
+    if (!variance.routedToAppeal || !this.repo.canPersist(tenantId) || !isUuid(variance.id)) {
+      return null;
+    }
+    try {
+      const denial = await this.denialsService.createDenialFromVariance(variance.id);
+      const appealId = (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id;
+      if (appealId) {
+        variance.appealId = appealId;
+        variance.routedToAppeal = true;
+        this.variances.set(variance.id, variance);
+        await this.repo.upsertVariance(tenantId, variance);
+      }
+      return String((denial as { id: string }).id);
+    } catch (err) {
+      this.logger.warn(
+        `ensureDenialForVariance ${variance.id}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return null;
+    }
+  }
+
   private attachWorklistContext(
     remittances: RemittanceEntity[],
     query?: RemittanceWorklistQueryDto,
@@ -1670,8 +1744,18 @@ export class ReconciliationService {
         ? Array.from(this.variances.values()).find((v) => v.reconciliationId === recon.id)
         : null;
       const exceptionsForRecon = recon
-        ? Array.from(this.exceptions.values()).filter((e) => e.reconciliationId === recon.id && e.status === 'OPEN')
+        ? Array.from(this.exceptions.values()).filter(
+            (e) =>
+              e.reconciliationId === recon.id &&
+              e.status === ReconExceptionStatus.OPEN,
+          )
         : [];
+
+      const hasShortfallLines = (rem.lines ?? []).some(
+        (l) =>
+          l.status === RemitLineStatus.UNDERPAID ||
+          l.status === RemitLineStatus.SHORT_PAID,
+      );
 
       // Filter evaluation
       if (query?.status && status !== query.status) continue;
@@ -1711,18 +1795,44 @@ export class ReconciliationService {
         ? 'Reconciled'
         : caseRef?.status ?? (status === ReconStatus.MATCHED ? 'Approved' : 'Adjudicated');
 
-      const isUnderpaid =
-        status === ReconStatus.UNDERPAID || Boolean(varianceCase?.routedToAppeal);
-      const isWrittenOff = varianceCase?.status === VarianceStatus.WRITTEN_OFF;
-      const isRecovered = varianceCase?.status === VarianceStatus.RECOVERED;
-
-      const denialStatus = isWrittenOff
-        ? 'written_off'
-        : isRecovered
-        ? 'won'
-        : isUnderpaid
-        ? 'in_appeal'
+      const denialCaseId = varianceCase
+        ? this.denialCaseByVarianceId.get(varianceCase.id) ?? null
         : null;
+
+      const denialMeta = varianceCase
+        ? this.denialMetaByVarianceId.get(varianceCase.id)
+        : null;
+
+      const denialStatus =
+        denialMeta?.denialStatus ??
+        (varianceCase?.status === VarianceStatus.WRITTEN_OFF
+          ? 'written_off'
+          : varianceCase?.status === VarianceStatus.RECOVERED
+            ? 'won'
+            : null);
+
+      const appealStatus =
+        denialMeta?.appealStatus ??
+        (denialCaseId && varianceCase?.routedToAppeal ? 'PENDING' : null);
+
+      const nextAction = deriveReconNextAction({
+        postedAt: recon?.postedAt,
+        openExceptionCount: exceptionsForRecon.length,
+        investigationStatus,
+        rollupStatus: status,
+        varianceStatus: varianceCase?.status ?? null,
+        denialStatus,
+        denialCaseId,
+        routedToAppeal: varianceCase?.routedToAppeal,
+        hasShortfallLines,
+      });
+
+      const canPost =
+        !recon?.postedAt &&
+        exceptionsForRecon.length === 0 &&
+        (nextAction === 'POST_PAYMENT' ||
+          (Boolean(recon?.paidAed && recon.paidAed > 0) &&
+            varianceCase?.status === VarianceStatus.INVESTIGATING));
 
       const formattedInvestigationStatus =
         investigationStatus === InvestigationStatus.OPEN ||
@@ -1734,14 +1844,11 @@ export class ReconciliationService {
           ? 'Resolved'
           : 'None';
 
-      const denialNumber =
-        varianceCase?.appealId
-          ? recon?.claimId?.startsWith('APL-')
-            ? recon.claimId
-            : `APL-${recon?.claimId?.replace(/^(CLM|clm)[-_]?/, '')}`
-          : varianceCase?.routedToAppeal
-          ? `APL-${recon?.claimId?.replace(/^(CLM|clm)[-_]?/, '')}`
-          : null;
+      const denialNumber = denialCaseId
+        ? recon?.claimId?.startsWith('APL-')
+          ? recon.claimId
+          : `APL-${recon?.claimId?.replace(/^(CLM|clm)[-_]?/, '') ?? '—'}`
+        : null;
 
       const agentRecommendation = toAgentRecommendation({
         decision: recon?.decision,
@@ -1790,12 +1897,27 @@ export class ReconciliationService {
             : recon?.humanDecision === 'reject' || recon?.humanDecision === 'rejected'
               ? 'rejected'
               : null),
-        denial_id:
-          varianceCase?.appealId ??
-          (varianceCase?.routedToAppeal ? varianceCase.id : null),
+        denial_id: denialCaseId,
         denial_number: denialNumber,
         denial_status: denialStatus,
-        appeal_status: varianceCase?.routedToAppeal ? 'OPEN' : null,
+        appeal_status: appealStatus,
+        denial_materialization_pending: Boolean(
+          varianceCase?.routedToAppeal && !denialCaseId,
+        ),
+        denialMaterializationPending: Boolean(
+          varianceCase?.routedToAppeal && !denialCaseId,
+        ),
+        denial_materialization_error: varianceCase
+          ? this.denialMaterializationFailed.get(varianceCase.id) ?? null
+          : null,
+        denialMaterializationError: varianceCase
+          ? this.denialMaterializationFailed.get(varianceCase.id) ?? null
+          : null,
+        next_action: nextAction,
+        has_shortfall_lines: hasShortfallLines,
+        hasShortfallLines,
+        can_post: canPost,
+        canPost,
         investigation_status: formattedInvestigationStatus,
         investigationStatus: formattedInvestigationStatus,
         open_exception_count: exceptionsForRecon.length,
@@ -1814,7 +1936,7 @@ export class ReconciliationService {
               reason: varianceCase.reason,
               reason_code: varianceCase.reasonCode,
               status: varianceCase.status,
-              owner: varianceCase.ownerId,
+              owner: varianceCase.ownerDisplayName ?? varianceCase.ownerId,
               due_at: varianceCase.dueAt?.toISOString() ?? null,
               resolved_aed: varianceCase.resolvedAed,
               routed_to_appeal: varianceCase.routedToAppeal,

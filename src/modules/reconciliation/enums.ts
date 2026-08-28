@@ -59,7 +59,7 @@ export enum PaymentStatus {
   PAID = 'PAID',
   PARTIALLY_PAID = 'PARTIALLY_PAID',
   DENIED = 'DENIED',
-  /** Django: write-off close of a variance (Axis 5). */
+  /** Legacy write-off close of a variance (Axis 5). */
   RECONCILED = 'RECONCILED',
 }
 

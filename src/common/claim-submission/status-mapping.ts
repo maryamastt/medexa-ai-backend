@@ -27,7 +27,7 @@ export enum SubmissionApiStatus {
   RESUBMITTED = 'RESUBMITTED',
 }
 
-/** Inputs for one-way DB → API mapping (mirrors Django map_db_status_to_api). */
+/** Inputs for one-way DB → API mapping (map_db_status_to_api). */
 export type ClaimSubmissionStatusSource = {
   status: ClaimSubmissionStatus;
   /** True when any Blocker scrub finding exists (pre-submit scrub). */

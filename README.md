@@ -51,9 +51,9 @@ npm install
 npm run start:dev
 ```
 
-- API: `http://localhost:3000/api/v1`
-- Health: `http://localhost:3000/api/v1/health/ready`
-- Swagger: `http://localhost:3000/api/docs`
+- API: `http://localhost:8000/api/v1`
+- Health: `http://localhost:8000/api/v1/health/ready`
+- Swagger: `http://localhost:8000/api/docs`
 
 Optional Docker (Postgres + Redis + API):
 

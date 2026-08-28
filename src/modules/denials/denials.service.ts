@@ -17,7 +17,7 @@ import {
   denialFePayload,
   DenialFePayload,
 } from './denials.helpers';
-import { isUuid } from '../../common/tenancy/tenant-context';
+import { isUuid, uuidFromSeed } from '../../common/tenancy/tenant-context';
 
 const denialListInclude = {
   case: { include: { patient: true } },
@@ -66,6 +66,29 @@ export class DenialsService {
     return (this.prisma as any).raw;
   }
 
+  private async resolvePayerDbId(tx: any, payerIdOrCode: string): Promise<string> {
+    if (isUuid(payerIdOrCode)) return payerIdOrCode;
+    const payer = await tx.payer.upsert({
+      where: { payerCode: payerIdOrCode },
+      create: {
+        id: uuidFromSeed(`payer:${payerIdOrCode}`),
+        payerCode: payerIdOrCode,
+        name: payerIdOrCode,
+      },
+      update: {},
+    });
+    return payer.id;
+  }
+
+  private async ensureDenialCode(tx: any, code: string): Promise<void> {
+    if (!code) return;
+    await tx.denialCode.upsert({
+      where: { code },
+      create: { code, description: code, family: 'CODE' },
+      update: {},
+    });
+  }
+
   status() {
     return {
       module: 'denials',
@@ -101,7 +124,7 @@ export class DenialsService {
 
   /**
    * Materialize DenialCase + draft Appeal from a recon variance.
-   * Port of Django create_denial_from_variance.
+   * Materialize DenialCase + Appeal from a recon variance.
    */
   async createDenialFromVariance(varianceId: string) {
     return this.client().$transaction(async (tx: any) => {
@@ -118,7 +141,7 @@ export class DenialsService {
         throw new BadRequestException('Variance has no reconciliation');
       }
 
-      if (variance.appealId) {
+      if (variance.appealId && isUuid(String(variance.appealId))) {
         const existing = await tx.denialCase.findFirst({
           where: { appeals: { some: { id: variance.appealId } } },
           include: denialListInclude,
@@ -126,7 +149,29 @@ export class DenialsService {
         if (existing) return existing;
       }
 
+      const existingByClaim = await tx.denialCase.findFirst({
+        where: {
+          tenantId: variance.tenantId,
+          claimId: variance.reconciliation.claimId,
+          deletedAt: null,
+        },
+        include: denialListInclude,
+        orderBy: { createdAt: 'desc' },
+      });
+      if (existingByClaim) {
+        await tx.variance.update({
+          where: { id: variance.id },
+          data: {
+            routedToAppeal: true,
+            appealId: existingByClaim.appeals?.[0]?.id ?? variance.appealId,
+          },
+        });
+        return existingByClaim;
+      }
+
       const denialCode = variance.denialCodeId || 'PRCE-002';
+      await this.ensureDenialCode(tx, denialCode);
+      const payerDbId = await this.resolvePayerDbId(tx, variance.reconciliation.payerId);
       const rootCause = categoryForCode(denialCode);
       const deadlineAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
 
@@ -135,7 +180,7 @@ export class DenialsService {
           tenantId: variance.tenantId,
           caseId: variance.reconciliation.caseId,
           claimId: variance.reconciliation.claimId,
-          payerId: variance.reconciliation.payerId,
+          payerId: payerDbId,
           denialCodeId: denialCode,
           rootCause,
           amountAed: variance.amountAed,
@@ -262,7 +307,7 @@ export class DenialsService {
 
   /**
    * Mark denial/appeal Won|Lost and close linked variance when possible.
-   * Port of Django resolve_denial (recon resolve_variance stubbed inline).
+   * Resolve denial and close linked variance when appeal outcome is recorded.
    */
   async resolveDenial(params: {
     denialId: string;
@@ -343,7 +388,7 @@ export class DenialsService {
         if (remittance) {
           remittanceId = remittance.id;
           // Nest reconciliation.resolve_variance not implemented yet —
-          // apply minimal variance close matching Django outcomes.
+          // apply minimal variance close matching denial resolve outcomes.
           const updatedVar = await tx.variance.update({
             where: { id: variance.id },
             data: {
@@ -477,24 +522,24 @@ export class DenialsService {
     if (
       isUuid(input.tenantId) &&
       isUuid(input.caseId) &&
-      isUuid(input.payerId) &&
       input.varianceId &&
       isUuid(input.varianceId)
     ) {
       try {
         const created = await this.createDenialFromVariance(input.varianceId);
+        const fe = denialFePayload(created);
         return {
-          id: created.id,
-          denial_id: input.varianceId,
-          denial_number: display,
+          id: fe.id,
+          denial_id: created.id,
+          denial_number: fe.denial_number,
           claimId: created.claimId,
-          patientName: input.patientName ?? '—',
-          payer: input.payerName ?? input.payerId,
-          amountAed: Number(created.amountAed),
-          denialCode: created.denialCodeId,
-          denialReason: input.denialReason,
-          status: created.status,
-          filedAt: new Date().toISOString(),
+          patientName: (fe.patientName || input.patientName) ?? '—',
+          payer: (fe.payer || input.payerName) ?? input.payerId,
+          amountAed: fe.amountAed,
+          denialCode: fe.denialCode,
+          denialReason: fe.denialReason || input.denialReason,
+          status: fe.status,
+          filedAt: fe.filedAt,
           tenantId: input.tenantId,
           payerId: input.payerId,
           caseId: input.caseId,

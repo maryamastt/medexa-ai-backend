@@ -1,6 +1,6 @@
-# Group H ‚Äî Mock Data Ledger (NestJS)
+# Group H ó Mock Data Ledger (NestJS)
 
-Mirrors Django `MOCK-DATA-LEDGER.md` swap points for the Nest port.
+Swap points for mock ? production integrations.
 
 | # | Component | Nest location | Swap point |
 |---|-----------|---------------|------------|
@@ -8,23 +8,23 @@ Mirrors Django `MOCK-DATA-LEDGER.md` swap points for the Nest port.
 | 2 | BRVR register (WP-72) | `brvr.constants.ts`, `brvr-scrub.service.ts`, migration seed | Import real register; add check fn per rule id |
 | 3 | registerVersion | `MOCK_REGISTER_VERSION` in `brvr.constants.ts` | Real register version tag on import |
 | 4 | Draft XSD (WP-73) | `xsd/ClaimSubmission_Medexa_Draft.xsd`, structural validator in `claim-submission-xml.service.ts` | Official DHA/eClaimLink XSD + libxml validator |
-| 5 | Mock PKI signer (WP-74) | `claim-signing.service.ts`, `MOCK_SIGNING_ALGORITHM` | KMS-backed signer (LLD ¬ß9.5) |
-| 6 | Mock EDCH transport (WP-75) | `services/edch-transport.ts` ‚Äî always accepts, always acks/rejects | Real DHPO SOAP/EDCH adapter |
-| 7 | Mock rejection fixture (WP-77) | `edch-transport.pollRejection` ‚Äî always returns ECL-VR-014 FAILED_UPLOAD | Real DHPO inbound stream |
+| 5 | Mock PKI signer (WP-74) | `claim-signing.service.ts`, `MOCK_SIGNING_ALGORITHM` | KMS-backed signer (LLD ß9.5) |
+| 6 | Mock EDCH transport (WP-75) | `services/edch-transport.ts` ó always accepts, always acks/rejects | Real DHPO SOAP/EDCH adapter |
+| 7 | Mock rejection fixture (WP-77) | `edch-transport.pollRejection` ó always returns ECL-VR-014 FAILED_UPLOAD | Real DHPO inbound stream |
 | 8 | `attachment_s3_key` (WP-78) | Random UUID key, no object-store write | Real S3 + virus-scan |
 
-Mock data enters via DB rows (`local=true`) or constants file ‚Äî never inline in service logic.
+Mock data enters via DB rows (`local=true`) or constants file ó never inline in service logic.
 
 
-## WP-75/76/77/78 ó Submit, ACK, Reject, Resubmit ó NestJS port (2026-08-24)
+## WP-75/76/77/78 ù Submit, ACK, Reject, Resubmit ù NestJS port (2026-08-24)
 
 **Status:** all four implemented and tested.
 
 **New files:**
-- `services/claim-pipeline.service.ts` ó full WP-75?78 pipeline (submit, captureAcknowledgement, captureRejection, resubmitClaimSubmission, escalation)
-- `services/edch-transport.ts` ó mock DHPO EDCH adapter (upload / ack / reject)
-- `serializers/submission.serializer.ts` ó `Submission` + `SubmissionAttempts` shapes
-- `exceptions/transport-unavailable.exception.ts` ó 503 DEPENDENCY_UNAVAILABLE
+- `services/claim-pipeline.service.ts` ù full WP-75?78 pipeline (submit, captureAcknowledgement, captureRejection, resubmitClaimSubmission, escalation)
+- `services/edch-transport.ts` ù mock DHPO EDCH adapter (upload / ack / reject)
+- `serializers/submission.serializer.ts` ù `Submission` + `SubmissionAttempts` shapes
+- `exceptions/transport-unavailable.exception.ts` ù 503 DEPENDENCY_UNAVAILABLE
 
 **Controller routes added:**
 - `GET  /api/v1/cases/:caseId/submission`
@@ -32,7 +32,7 @@ Mock data enters via DB rows (`local=true`) or constants file ‚Äî never inline i
 - `POST /api/v1/cases/:caseId/submission/resubmit` ? 202 OperationStatus
 - `GET  /api/v1/cases/:caseId/submission/attempts`
 
-**Behavior parity (Django ? Nest):**
+**Behavior parity:**
 - WP-75: assemble (idempotent) ? scrub ? render+sign ? eclaim_payload ? status=Submitted
 - WP-76: Submitted ? Acknowledged (idempotent; operates on latest resubmission)
 - WP-77: Submitted ? Rejected; writes rejection-sourced scrub_finding rows

@@ -533,6 +533,21 @@ export class ReconciliationRepository {
     });
   }
 
+  /** mapRecon exposes payerCode on entity.payerId — Prisma FK needs UUID. */
+  private async resolvePayerDbId(db: DbClient, payerIdOrCode: string): Promise<string> {
+    if (isUuid(payerIdOrCode)) return payerIdOrCode;
+    const payer = await db.payer.upsert({
+      where: { payerCode: payerIdOrCode },
+      create: {
+        id: uuidFromSeed(`payer:${payerIdOrCode}`),
+        payerCode: payerIdOrCode,
+        name: payerIdOrCode === 'INS026' ? 'Daman Insurance' : payerIdOrCode,
+      },
+      update: {},
+    });
+    return payer.id;
+  }
+
   async hasTransactionReference(
     tenantId: string,
     transactionReference: string,
@@ -700,6 +715,8 @@ export class ReconciliationRepository {
         });
       }
 
+      const payerDbId = await this.resolvePayerDbId(db, reconciliation.payerId);
+
       if (agentOutput) {
         const decisionId = agentDecisionId && isUuid(agentDecisionId)
           ? agentDecisionId
@@ -750,7 +767,7 @@ export class ReconciliationRepository {
           tenantId,
           caseId: reconciliation.caseId,
           claimId: reconciliation.claimId,
-          payerId: reconciliation.payerId,
+          payerId: payerDbId,
           billedAed: reconciliation.billedAed,
           paidAed: reconciliation.paidAed,
           varianceAed: reconciliation.varianceAed,
@@ -911,6 +928,8 @@ export class ReconciliationRepository {
           resolvedAt: variance.resolvedAt ?? null,
           routedToAppeal: variance.routedToAppeal,
           appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          createdBy: (variance.ownerDisplayName ?? '').slice(0, 128),
+          updatedBy: (variance.ownerDisplayName ?? '').slice(0, 128),
         },
         update: {
           status: variance.status,
@@ -922,6 +941,9 @@ export class ReconciliationRepository {
           amountAed: variance.amountAed,
           denialCodeId: variance.denialCodeId ?? null,
           appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          ...(variance.ownerDisplayName
+            ? { createdBy: variance.ownerDisplayName.slice(0, 128), updatedBy: variance.ownerDisplayName.slice(0, 128) }
+            : {}),
         },
       });
     });
@@ -1063,6 +1085,7 @@ export class ReconciliationRepository {
           payer: true,
           variances: true,
           exceptions: true,
+          agentDecision: true,
         },
       });
       const remittances = remRows.map((r) => this.mapRemittance(r));
@@ -1281,6 +1304,7 @@ export class ReconciliationRepository {
     resolvedAt: Date | null;
     routedToAppeal: boolean;
     appealId: string | null;
+    createdBy: string;
     createdAt: Date;
     updatedAt: Date;
   }): VarianceEntity {
@@ -1296,11 +1320,12 @@ export class ReconciliationRepository {
       reasonCode: v.reasonCode as VarianceReasonCode,
       status: v.status as VarianceStatus,
       ownerId: v.ownerId,
+      ownerDisplayName: v.createdBy || null,
       dueAt: v.dueAt ?? undefined,
       resolvedAed: v.resolvedAed != null ? num(v.resolvedAed) : null,
       resolvedAt: v.resolvedAt,
       routedToAppeal: v.routedToAppeal,
-      appealId: v.appealId ?? (v.routedToAppeal ? `appeal-${v.id}` : null),
+      appealId: v.appealId && isUuid(String(v.appealId)) ? v.appealId : null,
       createdAt: v.createdAt,
       updatedAt: v.updatedAt,
     };

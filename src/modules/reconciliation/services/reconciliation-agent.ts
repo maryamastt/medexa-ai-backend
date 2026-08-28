@@ -182,32 +182,52 @@ export class ReconciliationAgent extends BaseAgent {
       }),
     );
 
+    const existingForScan: ReconExceptionEntity[] =
+      input.existingExceptions && input.existingExceptions.length > 0
+        ? input.existingExceptions.map((e, idx) => ({
+            id: `existing-${idx}-${e.activityId}`,
+            tenantId: 'agent',
+            reconciliationId: baseRecon.id,
+            kind: e.kind as ReconExceptionKind,
+            activityId: e.activityId,
+            serviceLineId: null,
+            remitLineId: null,
+            status: e.status as ReconExceptionStatus,
+            resolutionKind: null,
+            resolutionNotes: null,
+            resolvedById: null,
+            resolvedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          }))
+        : priorOpen;
+
     const scan = this.exceptionGate.scanExceptions({
       reconciliation: baseRecon,
       remitLines: classified.classifiedLines,
       submittedServiceLines: serviceLines,
-      existingExceptions: priorOpen,
+      existingExceptions: existingForScan,
       parseErrors: input.era.parseErrors ?? [],
       submissionStatus: SubmissionStatus.ACKNOWLEDGED,
     });
 
     const investigationStatus = scan.investigationStatus;
     const status = rollup.status;
+    const gateClear =
+      investigationStatus !== InvestigationStatus.OPEN && scan.totalOpenCount === 0;
     // WP-86: same gate as post — no variance/denial intents while investigation OPEN
     const varianceCase =
-      investigationStatus === InvestigationStatus.OPEN
-        ? null
-        : this.buildVarianceCase(
+      gateClear
+        ? this.buildVarianceCase(
             input,
             classified.classifiedLines,
             rollup.varianceAed,
             status,
-          );
+          )
+        : null;
     const denialHandoff = this.buildDenialHandoff(input, varianceCase);
     const shouldPost =
-      status === ReconStatus.MATCHED &&
-      investigationStatus === InvestigationStatus.NONE &&
-      !input.hasOpenVariance;
+      status === ReconStatus.MATCHED && gateClear && !input.hasOpenVariance;
 
     const decision = this.decisionLabel(status, investigationStatus, varianceCase);
     const recommendedAction = this.recommendedAction(
@@ -296,7 +316,9 @@ export class ReconciliationAgent extends BaseAgent {
         .filter((e) => e.status === ReconExceptionStatus.OPEN)
         .map((e) => e.activityId)
         .filter((id): id is string => Boolean(id)),
+      existingExceptions: input.existingExceptions,
       hasOpenVariance: input.hasOpenVariance ?? false,
+      eraMeta: input.remittance.eraMeta ?? null,
     });
 
     const agentOutput = this.evaluate(agentInput);

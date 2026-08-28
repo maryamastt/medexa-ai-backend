@@ -10,7 +10,7 @@ export class FlagVarianceDto {
   remittanceId?: string;
 
   @ApiPropertyOptional({
-    description: 'Variance reason code (Nest enum or Django ContractualWriteOff / GenuineUnderpayment / PayerError)',
+    description: 'Variance reason code (Nest enum or legacy ContractualWriteOff / GenuineUnderpayment / PayerError)',
     example: 'GENUINE_UNDERPAYMENT',
   })
   @TransformReasonCode()
@@ -42,10 +42,20 @@ export class FlagVarianceDto {
   @IsOptional()
   ownerName?: string;
 
+  /** FE snake_case alias for ownerName */
+  @IsString()
+  @IsOptional()
+  owner_name?: string;
+
   @ApiPropertyOptional({ description: 'Regulatory appeal resolution due date', example: '2026-09-04' })
   @IsDateString()
   @IsOptional()
   dueDate?: string;
+
+  /** FE snake_case alias for dueDate */
+  @IsDateString()
+  @IsOptional()
+  due_date?: string;
 
   @IsOptional()
   remittance_id?: string;

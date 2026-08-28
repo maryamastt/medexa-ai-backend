@@ -132,6 +132,8 @@ export interface VarianceEntity {
   reasonCode: VarianceReasonCode;
   status: VarianceStatus;
   ownerId?: string | null;
+  /** Display name persisted in Variance.createdBy when no AppUser UUID owner. */
+  ownerDisplayName?: string | null;
   dueAt?: Date | null;
   resolvedAed?: number | null;
   resolvedAt?: Date | null;

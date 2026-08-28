@@ -26,4 +26,37 @@ export class ReviewAgentDecisionDto {
   @IsString()
   @IsOptional()
   overrideReason?: string;
+
+  /** FE snake_case aliases (ignored by handler; whitelisted for forbidNonWhitelisted). */
+  @IsString()
+  @IsOptional()
+  remittanceId?: string;
+
+  @IsString()
+  @IsOptional()
+  remittance_id?: string;
+
+  @IsString()
+  @IsOptional()
+  owner_name?: string;
+
+  @IsString()
+  @IsOptional()
+  due_date?: string;
+
+  @IsString()
+  @IsOptional()
+  rejection_reason?: string;
+
+  @IsString()
+  @IsOptional()
+  human_decision?: string;
+
+  @IsString()
+  @IsOptional()
+  action?: string;
+
+  @IsString()
+  @IsOptional()
+  reason_category?: string;
 }

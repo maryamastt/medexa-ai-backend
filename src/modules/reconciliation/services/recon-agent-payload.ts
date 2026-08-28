@@ -82,6 +82,7 @@ export function buildAgentInput(args: {
   remittance: RemittanceEntity;
   parseErrors?: string[];
   openExceptionActivityIds?: string[];
+  existingExceptions?: ReconExceptionEntity[];
   hasOpenVariance?: boolean;
   eraMeta?: EraMetaStored | null;
 }): ReconAgentInput {
@@ -128,6 +129,11 @@ export function buildAgentInput(args: {
       })),
     },
     openExceptionActivityIds: args.openExceptionActivityIds ?? [],
+    existingExceptions: (args.existingExceptions ?? []).map((e) => ({
+      kind: e.kind,
+      activityId: e.activityId,
+      status: e.status,
+    })),
     hasOpenVariance: args.hasOpenVariance ?? false,
   };
 }
@@ -228,29 +234,40 @@ export function parseAgentOutput(args: {
     remittance: updatedRemittance,
   };
 
-  const exceptions: ReconExceptionEntity[] = [
-    ...(args.existingExceptions ?? []).filter(
-      (e) => e.reconciliationId === reconciliation.id,
-    ),
-    ...agentOutput.exceptions.map(
-      (ex, idx): ReconExceptionEntity => ({
-        id: `ex-${reconciliation.id}-${idx}-${ex.activityId ?? 'x'}`,
-        tenantId,
-        reconciliationId: reconciliation.id,
-        kind: ex.kind as ReconExceptionKind,
-        activityId: ex.activityId ?? '',
-        serviceLineId: null,
-        remitLineId: null,
-        status: (ex.status as ReconExceptionStatus) || ReconExceptionStatus.OPEN,
-        resolutionKind: null,
-        resolutionNotes: null,
-        resolvedById: null,
-        resolvedAt: null,
-        createdAt: now,
-        updatedAt: now,
-      }),
-    ),
-  ];
+  const existingForRecon = (args.existingExceptions ?? []).filter(
+    (e) => e.reconciliationId === reconciliation.id,
+  );
+  const existingByKey = new Map(
+    existingForRecon.map((e) => [
+      `${e.kind}:${e.activityId ?? ''}`,
+      e,
+    ]),
+  );
+
+  const newFromAgent: ReconExceptionEntity[] = [];
+  for (const ex of agentOutput.exceptions) {
+    const key = `${ex.kind}:${ex.activityId ?? ''}`;
+    const prior = existingByKey.get(key);
+    if (prior) continue;
+    newFromAgent.push({
+      id: `ex-${reconciliation.id}-${ex.kind}-${ex.activityId ?? 'x'}`,
+      tenantId,
+      reconciliationId: reconciliation.id,
+      kind: ex.kind as ReconExceptionKind,
+      activityId: ex.activityId ?? '',
+      serviceLineId: null,
+      remitLineId: null,
+      status: (ex.status as ReconExceptionStatus) || ReconExceptionStatus.OPEN,
+      resolutionKind: null,
+      resolutionNotes: null,
+      resolvedById: null,
+      resolvedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  const exceptions: ReconExceptionEntity[] = [...existingForRecon, ...newFromAgent];
 
   let variance: VarianceEntity | null = null;
   const vc = agentOutput.actions.varianceCase;
@@ -268,6 +285,7 @@ export function parseAgentOutput(args: {
       reasonCode: vc.reasonCode as VarianceReasonCode,
       status: VarianceStatus.INVESTIGATING,
       ownerId: existing?.ownerId ?? null,
+      ownerDisplayName: existing?.ownerDisplayName ?? 'system:reconciliation-agent',
       dueAt: existing?.dueAt ?? new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
       resolvedAed: null,
       resolvedAt: null,

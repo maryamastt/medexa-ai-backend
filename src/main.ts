@@ -9,6 +9,17 @@ async function bootstrap() {
   const config = app.get(ConfigService);
 
   const prefix = config.get<string>('API_PREFIX', 'api/v1');
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    prefix !== 'api/v1' &&
+    !process.env.API_PREFIX_WARNED
+  ) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[Medexa] API_PREFIX="${prefix}" — frontend expects http://127.0.0.1:8000/api/v1. Set API_PREFIX=api/v1 in backend/.env`,
+    );
+    process.env.API_PREFIX_WARNED = '1';
+  }
   app.setGlobalPrefix(prefix, {
     exclude: [
       { path: '/', method: RequestMethod.GET },
@@ -79,7 +90,7 @@ async function bootstrap() {
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
 
-  const port = config.get<number>('PORT', 3000);
+  const port = config.get<number>('PORT', 8000);
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`Medexa API listening on http://localhost:${port}/${prefix}`);

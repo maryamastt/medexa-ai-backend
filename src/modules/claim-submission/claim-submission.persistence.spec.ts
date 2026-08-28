@@ -27,7 +27,7 @@ const prisma = new PrismaClient({
 });
 
 async function nestPrismaSchemaReady(): Promise<boolean> {
-  // Skip shared TypeORM/Django DBs that lack Nest claim-submission enums/tables.
+  // Skip shared legacy DBs that lack Nest claim-submission enums/tables.
   const rows = await prisma.$queryRaw<Array<{ ok: boolean }>>`
     SELECT EXISTS (
       SELECT 1

@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * Completes compatibility with a pre-existing Django eligibility_bypass table.
+ * Completes compatibility with a pre-existing eligibility_bypass table.
  * No data is rewritten; TypeORM's create-date DEFAULT now has a database value.
  */
 export class EligibilityLegacyCompatibilityFix1787558400001 implements MigrationInterface {

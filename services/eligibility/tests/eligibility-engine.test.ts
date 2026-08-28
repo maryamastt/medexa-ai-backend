@@ -32,7 +32,7 @@ function oneRecord(overrides: Partial<PayerEligibilityRecord>): PayerEligibility
   return payer({records: [{...record, ...overrides}]});
 }
 
-describe("EligibilityEngine parity with Django", () => {
+describe("EligibilityEngine parity", () => {
   it("all pass -> ELIGIBLE / 100", () => {
     const evaluated = EligibilityEngine.evaluate(visit, payer());
     expect(evaluated.outcome).toBe("ELIGIBLE");

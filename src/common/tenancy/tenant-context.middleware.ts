@@ -5,7 +5,7 @@ import { TenancyService } from './tenancy.service';
 
 /**
  * Sets app.currentTenant for the request (AsyncLocalStorage + optional Postgres GUC).
- * Mirrors Django TenantContextMiddleware / set_tenant_context.
+ * Mirrors tenant context middleware / set_tenant_context.
  */
 @Injectable()
 export class TenantContextMiddleware implements NestMiddleware {

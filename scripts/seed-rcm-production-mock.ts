@@ -529,9 +529,14 @@ async function main() {
   const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
   const byModel = collectRows(fixture);
 
+  const useSsl =
+    !databaseUrl.includes('localhost') &&
+    !databaseUrl.includes('127.0.0.1') &&
+    !databaseUrl.includes('sslmode=disable');
+
   const pool = new Pool({
     connectionString: databaseUrl,
-    ssl: { rejectUnauthorized: false },
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     max: 1,
   });
   const client = await pool.connect();

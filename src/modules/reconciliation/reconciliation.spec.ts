@@ -5,12 +5,15 @@ import {
   InvestigationStatus,
   PaymentStatus,
   ReconExceptionKind,
+  ReconExceptionResolutionKind,
+  ReconExceptionStatus,
   ReconStatus,
   RemitLineStatus,
   SubmissionStatus,
   VarianceReasonCode,
   VarianceStatus,
 } from './enums';
+import { ReconExceptionEntity } from './entities/reconciliation.types';
 import { ReconciliationRepository } from './reconciliation.repository';
 import { ReconciliationService } from './reconciliation.service';
 import { AppealScoringService } from './services/appeal-scoring.service';
@@ -514,6 +517,125 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       await expect(reconService.postPayment('CLM-EX', {}, 'tenant-1')).rejects.toThrow(
         /Investigation Gate/,
       );
+    });
+
+    it('blocks recon resolve when variance was routed to denials (WP-93 boundary)', async () => {
+      const ingested = await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-ROUTE',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-ROUTE',
+          submittedActivities: [{ activityId: 'A1', code: '99213', netAed: 300 }],
+          lines: [
+            { activityId: 'A1', code: '99213', netAed: 300, paymentAmountAed: 100, denialCode: 'CO-151' },
+          ],
+        },
+        'tenant-1',
+      );
+      expect(ingested.denialRouted).toBe(true);
+      const detail = await reconService.getCaseReconciliation('CLM-ROUTE', 'tenant-1');
+      const varianceId = detail.variance_case?.id;
+      expect(varianceId).toBeTruthy();
+      await expect(
+        reconService.resolveVariance(
+          String(varianceId),
+          { resolution: VarianceStatus.RECOVERED, resolvedAed: 200 },
+          'tenant-1',
+        ),
+      ).rejects.toThrow(/denials appeal workflow/);
+    });
+  });
+
+  describe('WP-86 exception idempotency (Recon-Life)', () => {
+    it('does not resurrect resolved exceptions on agent re-evaluate', () => {
+      const recon = {
+        id: 'recon-idem',
+        tenantId: 'tenant-1',
+        caseId: 'case-idem',
+        claimId: 'CLM-IDEM',
+        payerId: 'INS026',
+        billedAed: 200,
+        paidAed: 100,
+        varianceAed: 100,
+        status: ReconStatus.UNMATCHED,
+        investigationStatus: InvestigationStatus.RESOLVED,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      const remitLine = {
+        id: 'l-idem',
+        tenantId: 'tenant-1',
+        remittanceId: 'rem-idem',
+        activityId: 'EXTRA-1',
+        code: '99213',
+        netAed: 50,
+        paymentAmountAed: 50,
+        varianceAed: 0,
+        serviceLineId: null,
+        status: RemitLineStatus.UNMATCHED,
+        createdAt: new Date(),
+      };
+      const resolvedExtra: ReconExceptionEntity = {
+        id: 'ex-resolved',
+        tenantId: 'tenant-1',
+        reconciliationId: recon.id,
+        kind: ReconExceptionKind.EXTRA_REMIT_LINE,
+        activityId: 'EXTRA-1',
+        serviceLineId: null,
+        remitLineId: remitLine.id,
+        status: ReconExceptionStatus.RESOLVED,
+        resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY,
+        resolutionNotes: 'checked portal',
+        resolvedById: null,
+        resolvedAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      const scan = exceptionGate.scanExceptions({
+        reconciliation: recon,
+        remitLines: [remitLine],
+        submittedServiceLines: [],
+        existingExceptions: [resolvedExtra],
+        submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+      });
+
+      expect(scan.newExceptions).toHaveLength(0);
+      expect(scan.totalOpenCount).toBe(0);
+      expect(scan.investigationStatus).toBe(InvestigationStatus.RESOLVED);
+    });
+  });
+
+  describe('WP-86 gate open-exception count', () => {
+    it('blocks post when openExceptionCount > 0 even if investigationStatus is not OPEN', () => {
+      expect(() =>
+        paymentPosting.postPayment({
+          reconciliation: {
+            id: 'recon-gate',
+            tenantId: 'tenant-1',
+            caseId: 'case-gate',
+            claimId: 'CLM-GATE',
+            payerId: 'INS026',
+            billedAed: 100,
+            paidAed: 50,
+            varianceAed: 50,
+            status: ReconStatus.UNMATCHED,
+            investigationStatus: InvestigationStatus.RESOLVED,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+          caseRef: {
+            id: 'case-gate',
+            caseRef: 'CLM-GATE',
+            tenantId: 'tenant-1',
+            payerId: 'INS026',
+            paymentStatus: PaymentStatus.NOT_DUE,
+            status: 'PENDING',
+            submissionStatus: SubmissionStatus.ACKNOWLEDGED,
+          },
+          openExceptionCount: 1,
+        }),
+      ).toThrow(/Investigation Gate/);
     });
   });
 

@@ -1,6 +1,6 @@
 /**
  * Seed demo Claim Submission cases for FE integration (CLM-1009 / 1020 / 1024).
- * Compatible with shared Django-shaped tenant table (requires `slug`).
+ * Compatible with shared tenant table (requires `slug`).
  *
  * Run: npx ts-node --transpile-only scripts/seed-fe-demo-cases.ts
  */

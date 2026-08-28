@@ -10,7 +10,7 @@ export function categoryForCode(code: string | null | undefined): DenialFamily {
 
 /**
  * Format a clean display ID for an appeal (e.g. APL-1003) instead of a raw UUID.
- * Port of Django format_appeal_display_id.
+ * Formats appeal display id for UI.
  */
 export function formatAppealDisplayId(
   denialOrId: { id?: string; claimId?: string } | string,
