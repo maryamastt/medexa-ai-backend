@@ -25,6 +25,7 @@ import {
   ResolveVarianceResponseDto,
 } from './dto/resolve-variance.dto';
 import { ReviewAgentDecisionDto } from './dto/review-agent-decision.dto';
+import { isDemoRunEnabled } from '../demo_run/demo-run.constants';
 import { isDivergenceCategory } from './divergence-categories';
 import {
   CaseReference,
@@ -549,6 +550,7 @@ export class ReconciliationService {
     tenantId: string,
     payerId: string,
   ): Promise<AgentMode> {
+    if (isDemoRunEnabled()) return AgentMode.AUTONOMOUS;
     return this.graduation.resolveAgentMode(tenantId, payerId);
   }
 
@@ -570,7 +572,10 @@ export class ReconciliationService {
   ): Promise<Record<string, unknown>> {
     if (this.repo.canPersist(tenantId) && isUuid(variance.id)) {
       try {
-        const denial = await this.denialsService.createDenialFromVariance(variance.id);
+        const denial = await this.repo.withTenantDb(tenantId, async (db) => {
+          await this.repo.upsertVarianceOnDb(db, tenantId, variance);
+          return this.denialsService.createDenialFromVariance(variance.id, tenantId, db);
+        });
         variance.routedToAppeal = true;
         variance.appealId =
           (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id ?? variance.appealId;
@@ -1710,7 +1715,10 @@ export class ReconciliationService {
       return null;
     }
     try {
-      const denial = await this.denialsService.createDenialFromVariance(variance.id);
+      const denial = await this.denialsService.createDenialFromVariance(
+        variance.id,
+        tenantId,
+      );
       const appealId = (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id;
       if (appealId) {
         variance.appealId = appealId;

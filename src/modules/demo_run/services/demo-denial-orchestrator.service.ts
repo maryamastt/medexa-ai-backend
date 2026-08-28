@@ -54,7 +54,7 @@ export class DemoDenialOrchestratorService {
 
   async createFromVariance(varianceId: string, tenantId: string) {
     this.assertEnabled();
-    const denial = await this.denials.createDenialFromVariance(varianceId);
+    const denial = await this.denials.createDenialFromVariance(varianceId, tenantId);
     if (denial.tenantId !== tenantId) {
       throw new NotFoundException(`Variance ${varianceId} not found`);
     }

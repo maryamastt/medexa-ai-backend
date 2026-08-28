@@ -1,8 +1,7 @@
 import {
-  BeforeInsert, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn,
+  Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn,
   Unique, UpdateDateColumn,
 } from 'typeorm';
-import { randomUUID } from 'crypto';
 import { Coverage } from '../../encounters/entities/coverage.entity';
 import { Visit } from '../../encounters/entities/visit.entity';
 import { EligibilityOutcome, EligibilityProcessingStatus, EligibilityScoreFactor, NetworkStatus } from '../eligibility.types';
@@ -144,12 +143,4 @@ export class EligibilityCheck {
 
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt: Date;
-
-  @BeforeInsert()
-  assignInsertDefaults(): void {
-    if (!this.id) this.id = randomUUID();
-    const now = new Date();
-    if (!this.createdAt) this.createdAt = now;
-    if (!this.updatedAt) this.updatedAt = now;
-  }
 }

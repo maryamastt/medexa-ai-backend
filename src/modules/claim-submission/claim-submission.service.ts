@@ -55,12 +55,9 @@ export class ClaimSubmissionService {
   }
 
   async runScrub(caseId: string, actor = 'system', tenantId?: string): Promise<ScrubResultDto> {
-    const submission = await this.assembly.latestSubmission(caseId, tenantId);
-    if (!submission) {
-      throw notFoundError(
-        'No claim submission for this case yet. Assemble it first (POST .../submission).',
-      );
-    }
+    const existing = await this.assembly.latestSubmission(caseId, tenantId);
+    const submission =
+      existing ?? (await this.assembly.assembleClaimSubmission(caseId, actor, tenantId));
 
     const caseRow = await this.assembly.loadCaseContext(caseId, tenantId);
     const queryBlockers = openDocumentationQueryBlockers(caseRow);

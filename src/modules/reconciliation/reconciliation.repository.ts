@@ -904,10 +904,19 @@ export class ReconciliationRepository {
 
   async upsertVariance(tenantId: string, variance: VarianceEntity): Promise<void> {
     await this.withTenantDb(tenantId, async (db) => {
-      if (variance.denialCodeId) {
-        await this.ensureDenialCode(db, variance.denialCodeId);
-      }
-      await db.variance.upsert({
+      await this.upsertVarianceOnDb(db, tenantId, variance);
+    });
+  }
+
+  async upsertVarianceOnDb(
+    db: DbClient,
+    tenantId: string,
+    variance: VarianceEntity,
+  ): Promise<void> {
+    if (variance.denialCodeId) {
+      await this.ensureDenialCode(db, variance.denialCodeId);
+    }
+    await db.variance.upsert({
         where: { id: variance.id },
         create: {
           id: variance.id,
@@ -946,7 +955,6 @@ export class ReconciliationRepository {
             : {}),
         },
       });
-    });
   }
 
   async upsertException(

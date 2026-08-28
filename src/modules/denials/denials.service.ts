@@ -124,11 +124,15 @@ export class DenialsService {
 
   /**
    * Materialize DenialCase + draft Appeal from a recon variance.
-   * Materialize DenialCase + Appeal from a recon variance.
+   * Pass tenantId when RLS is enabled (recon handoff always has it).
    */
-  async createDenialFromVariance(varianceId: string) {
-    return this.client().$transaction(async (tx: any) => {
-      const variance = await tx.variance.findUnique({
+  async createDenialFromVariance(
+    varianceId: string,
+    tenantId?: string,
+    tx?: unknown,
+  ) {
+    const work = async (client: any) => {
+      const variance = await client.variance.findUnique({
         where: { id: varianceId },
         include: {
           reconciliation: true,
@@ -142,14 +146,14 @@ export class DenialsService {
       }
 
       if (variance.appealId && isUuid(String(variance.appealId))) {
-        const existing = await tx.denialCase.findFirst({
+        const existing = await client.denialCase.findFirst({
           where: { appeals: { some: { id: variance.appealId } } },
           include: denialListInclude,
         });
         if (existing) return existing;
       }
 
-      const existingByClaim = await tx.denialCase.findFirst({
+      const existingByClaim = await client.denialCase.findFirst({
         where: {
           tenantId: variance.tenantId,
           claimId: variance.reconciliation.claimId,
@@ -159,7 +163,7 @@ export class DenialsService {
         orderBy: { createdAt: 'desc' },
       });
       if (existingByClaim) {
-        await tx.variance.update({
+        await client.variance.update({
           where: { id: variance.id },
           data: {
             routedToAppeal: true,
@@ -170,12 +174,12 @@ export class DenialsService {
       }
 
       const denialCode = variance.denialCodeId || 'PRCE-002';
-      await this.ensureDenialCode(tx, denialCode);
-      const payerDbId = await this.resolvePayerDbId(tx, variance.reconciliation.payerId);
+      await this.ensureDenialCode(client, denialCode);
+      const payerDbId = await this.resolvePayerDbId(client, variance.reconciliation.payerId);
       const rootCause = categoryForCode(denialCode);
       const deadlineAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
 
-      const denial = await tx.denialCase.create({
+      const denial = await client.denialCase.create({
         data: {
           tenantId: variance.tenantId,
           caseId: variance.reconciliation.caseId,
@@ -190,7 +194,7 @@ export class DenialsService {
         },
       });
 
-      const appeal = await tx.appeal.create({
+      const appeal = await client.appeal.create({
         data: {
           tenantId: variance.tenantId,
           denialCaseId: denial.id,
@@ -204,7 +208,7 @@ export class DenialsService {
         },
       });
 
-      await tx.variance.update({
+      await client.variance.update({
         where: { id: variance.id },
         data: {
           routedToAppeal: true,
@@ -212,11 +216,17 @@ export class DenialsService {
         },
       });
 
-      return tx.denialCase.findUniqueOrThrow({
+      return client.denialCase.findUniqueOrThrow({
         where: { id: denial.id },
         include: denialListInclude,
       });
-    });
+    };
+
+    if (tx) return work(tx);
+    if (tenantId && isUuid(tenantId)) {
+      return this.prisma.runWithTenant({ tenantId }, async () => work(this.prisma.db));
+    }
+    return this.client().$transaction(work);
   }
 
   /**
@@ -528,7 +538,10 @@ export class DenialsService {
       isUuid(input.varianceId)
     ) {
       try {
-        const created = await this.createDenialFromVariance(input.varianceId);
+        const created = await this.createDenialFromVariance(
+          input.varianceId,
+          input.tenantId,
+        );
         const fe = denialFePayload(created);
         return {
           id: fe.id,

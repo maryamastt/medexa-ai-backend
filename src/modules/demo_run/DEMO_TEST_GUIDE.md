@@ -36,6 +36,29 @@ cd backend
 npm run dev
 ```
 
+### Sandbox on port 8001 (E2E / avoid clashing with :8000 dev)
+
+Keep your normal dev server on **8000**; run a second instance for automated smoke tests:
+
+```powershell
+cd backend
+npm run build
+$env:PORT='8001'
+$env:DEMO_RUN_ENABLED='true'
+$env:PAYER_PROVIDER='mock'
+$env:DB_AUTH_MODE='password'
+node dist/main.js
+```
+
+E2E (defaults to `http://127.0.0.1:8001/api/v1`):
+
+```powershell
+$env:DEMO_RUN_ENABLED='true'
+npm run demo-run:e2e
+```
+
+Override base URL: `DEMO_E2E_BASE_URL=http://127.0.0.1:8001/api/v1`.
+
 ### 3. Frontend env (`frontend/.env.local`)
 
 Already aligned if you use the repo defaults:
@@ -43,8 +66,10 @@ Already aligned if you use the repo defaults:
 ```env
 NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000/api/v1
 NEXT_PUBLIC_TENANT_ID=00000000-0000-4000-8000-000000000001
+NEXT_PUBLIC_DEMO_RUN_ENABLED=true
 NEXT_PUBLIC_NEST_USER_SUB=local:recon-demo-reviewer
 ELIGIBILITY_PROXY_MODE=local-qa
+ELIGIBILITY_MOCK_USER_SUB=eligibility-qa-reviewer
 ```
 
 Start Next:
@@ -248,6 +273,7 @@ Or use **Receive different ERA** with manual **pay ratio** / **denial code** to 
 | No case after eligibility | Outcome must be ELIGIBLE/BYPASSED; patient must be one of the four demo EIDs |
 | No auto ERA after ACK | `DEMO_RUN_ENABLED=true`; case has `demoRun.profileKey` in overrideReason |
 | “No denial case yet” | Recon has not created/persisted denial — check `/reconciliation` for variance; underpay may not always route to appeal depending on agent |
+| **No Eligibility result exists for this Visit** | Set `NEXT_PUBLIC_DEMO_RUN_ENABLED=true` and restart Next (routes check-in through demo-run register, which re-runs eligibility on orphan visits). Re-run check-in with the same Emirates ID — no DB cleanup needed. |
 | Demo-run API 403 | `DEMO_RUN_ENABLED` not true or `NODE_ENV=production` (demo run disabled in prod) |
 | Wrong tenant | Frontend `NEXT_PUBLIC_TENANT_ID` must be `00000000-0000-4000-8000-000000000001` |
 

@@ -1,12 +1,16 @@
 import 'dotenv/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { buildDatabaseUrl } from '../../config/configuration';
+import { isDemoRunEnabled } from '../../modules/demo_run/demo-run.constants';
 import { createDatabasePoolConfig } from '../prisma/database-pool-config';
+import { TypeormUuidSubscriber } from './typeorm-uuid.subscriber';
 
 export function databaseConfig(): TypeOrmModuleOptions {
   const common: TypeOrmModuleOptions = {
     type: 'postgres',
     autoLoadEntities: true,
+    // ponytail: TypeORM+Prisma dual-store needs explicit PK/timestamps on insert during demo-run only.
+    subscribers: isDemoRunEnabled() ? [TypeormUuidSubscriber] : [],
     // Schema changes are explicit migrations in every environment.
     synchronize: false,
     migrations: [__dirname + '/migrations/[0-9]*{.ts,.js}'],

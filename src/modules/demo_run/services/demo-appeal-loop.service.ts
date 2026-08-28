@@ -1,5 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { CaseSubmissionStatus, Prisma } from '@prisma/client';
+import {
+  CaseSubmissionStatus,
+  ClaimSubmissionStatus,
+  Prisma,
+  ResubmissionStatus,
+} from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { isDemoRunEnabled, mergeDemoRunState, parseDemoRunState } from '../demo-run.constants';
 
@@ -29,6 +34,26 @@ export class DemoAppealLoopService {
           'Prepared for WP-78 claim resubmit — next ERA uses the following remittance knob set.',
         updatedBy: 'demo_run',
       },
+    });
+
+    // ponytail: demo-only — flip Acknowledged → Rejected so WP-78 resubmit path accepts the claim.
+    await this.prisma.claimSubmission.updateMany({
+      where: {
+        caseId,
+        tenantId,
+        status: ClaimSubmissionStatus.Acknowledged,
+      },
+      data: { status: ClaimSubmissionStatus.Rejected, updatedBy: 'demo_run' },
+    });
+
+    // ponytail: WP-78 resubmit gate checks latest resubmission, not only claimSubmission.status
+    await this.prisma.resubmission.updateMany({
+      where: {
+        tenantId,
+        claimSubmission: { caseId, tenantId },
+        status: ResubmissionStatus.Acknowledged,
+      },
+      data: { status: ResubmissionStatus.Rejected, updatedBy: 'demo_run' },
     });
 
     this.logger.log(`Reopened Claim Room for demo case ${caseId} (eraIteration=${state.eraIteration + 1})`);

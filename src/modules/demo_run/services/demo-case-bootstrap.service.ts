@@ -16,6 +16,7 @@ import {
   findDemoProfileByEmiratesId,
   type DemoPatientProfile,
 } from '../profiles/demo-patient-profiles';
+import { DemoAgentOrchestratorService } from './demo-agent-orchestrator.service';
 
 const ELIGIBLE_OUTCOMES = new Set(['ELIGIBLE', 'Eligible', 'BYPASSED', 'Bypassed']);
 
@@ -23,7 +24,10 @@ const ELIGIBLE_OUTCOMES = new Set(['ELIGIBLE', 'Eligible', 'BYPASSED', 'Bypassed
 export class DemoCaseBootstrapService {
   private readonly logger = new Logger(DemoCaseBootstrapService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly agentOrchestrator: DemoAgentOrchestratorService,
+  ) {}
 
   async onEligibilityCompleted(params: {
     tenantId: string;
@@ -64,6 +68,13 @@ export class DemoCaseBootstrapService {
       profile,
       department: visit.department,
       requestedCptCode: visit.requestedCptCode,
+    });
+
+    await this.agentOrchestrator.onCaseBootstrapped({
+      tenantId: params.tenantId,
+      caseId,
+      visitId: params.visitId,
+      eligibilityCheckId: params.eligibilityCheckId,
     });
 
     return { caseId, created: true };

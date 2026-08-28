@@ -7,9 +7,9 @@ import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import {
-  encryptField,
   hashValue,
 } from '../../patients/utils/emirates-id.util';
+import { encryptPhi } from '../../../infrastructure/database/phi-crypto';
 import {
   DEMO_RUN_APP_USER_ID,
   DEMO_RUN_CHECKIN_USER_ID,
@@ -234,10 +234,10 @@ async function seedPatient(
   coverageId: string,
 ): Promise<void> {
   const emiratesHash = hashValue(profile.emiratesId);
-  const emiratesEnc = encryptField(profile.emiratesId);
-  const nameEnc = encryptField(profile.patientName);
+  const emiratesEnc = encryptPhi(profile.emiratesId);
+  const nameEnc = encryptPhi(profile.patientName);
   const memberHash = hashValue(profile.memberId);
-  const memberEnc = encryptField(profile.memberId);
+  const memberEnc = encryptPhi(profile.memberId);
 
   const existingPatient = await prisma.$queryRawUnsafe<{ id: string }[]>(
     `SELECT id::text AS id FROM patient WHERE tenant_id = $1::uuid AND emirates_id_hash = $2 LIMIT 1`,
@@ -250,26 +250,32 @@ async function seedPatient(
     await prisma.$executeRaw`
       UPDATE patient SET
         mrn = ${profile.mrn},
+        emirates_id = ${profile.emiratesId},
+        full_name = ${profile.patientName},
         emirates_id_enc = ${emiratesEnc},
         full_name_enc = ${nameEnc},
         gender = ${profile.gender},
+        date_of_birth = ${profile.dateOfBirth}::date,
         updated_at = NOW()
       WHERE id = ${resolvedPatientId}::uuid
     `;
   } else {
     await prisma.$executeRaw`
       INSERT INTO patient (
-        id, tenant_id, mrn, emirates_id_enc, emirates_id_hash, full_name_enc,
-        gender, nationality, source, created_by, updated_by, created_at, updated_at
+        id, tenant_id, mrn, emirates_id, full_name, emirates_id_enc, emirates_id_hash, full_name_enc,
+        gender, date_of_birth, nationality, source, created_by, updated_by, created_at, updated_at
       )
       VALUES (
         ${patientId}::uuid,
         ${DEMO_RUN_TENANT_ID}::uuid,
         ${profile.mrn},
+        ${profile.emiratesId},
+        ${profile.patientName},
         ${emiratesEnc},
         ${emiratesHash},
         ${nameEnc},
         ${profile.gender},
+        ${profile.dateOfBirth}::date,
         'AE',
         'DEMO_RUN',
         'seed',
@@ -293,6 +299,7 @@ async function seedPatient(
     await prisma.$executeRaw`
       UPDATE coverage SET
         patient_id = ${resolvedPatientId}::uuid,
+        member_id = ${profile.memberId},
         member_id_enc = ${memberEnc},
         plan_name = ${'DEMO-' + profile.key},
         updated_at = NOW()
@@ -301,7 +308,7 @@ async function seedPatient(
   } else {
     await prisma.$executeRaw`
       INSERT INTO coverage (
-        id, tenant_id, payer_id, patient_id, member_id_enc, member_id_hash,
+        id, tenant_id, payer_id, patient_id, member_id, member_id_enc, member_id_hash,
         plan_name, network_status, status, effective_from, effective_to,
         created_by, updated_by, created_at, updated_at
       )
@@ -310,6 +317,7 @@ async function seedPatient(
         ${DEMO_RUN_TENANT_ID}::uuid,
         ${payerId}::uuid,
         ${resolvedPatientId}::uuid,
+        ${profile.memberId},
         ${memberEnc},
         ${memberHash},
         ${'DEMO-' + profile.key},

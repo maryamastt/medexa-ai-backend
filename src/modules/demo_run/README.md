@@ -12,7 +12,7 @@
 | ERA / remittance | Line `paymentAmountAed`, optional `denialCode` on ingest DTO | Reconciliation agent → classify lines, rollup, `nextAction` |
 | Denials | Variance amount/code from ERA facts | Appeals agent → draft/score; **resolve** simulates payer decision |
 
-Demo-run **never** writes `agentDecision`, recon rollup status, or preauth `payerDecision` directly.
+Demo-run **never pre-seeds** agent outcomes. Agents run through real pipelines; `DemoAgentOrchestratorService` persists `AgentDecision` rows and applies each agent's side effects (same pattern as reconciliation ingest).
 
 ## Prerequisites
 
@@ -71,6 +71,14 @@ npm run seed:demo-run
 - Work queue → **Demo run queue (live)** tab
 - Inbox → **Open in Claims Work Queue** when `caseId` exists
 
-## Manual test guide
+## Scope boundary
+
+All demo-run behaviour lives under `backend/src/modules/demo_run/` plus:
+
+- `DEMO_RUN_ENABLED=true` gates the TypeORM UUID subscriber (check-in/eligibility inserts during local demo only).
+- One existing hook in `ClaimSubmissionService.captureAcknowledgement` → `onClaimAcknowledged` (ERA auto-ingest).
+- Eligibility bootstrap hook (`runDemoBootstrap`) when demo is enabled.
+
+No other production modules are modified for agent timelines or submission recording — use the **Demo run panel** APIs instead.
 
 See **[DEMO_TEST_GUIDE.md](./DEMO_TEST_GUIDE.md)** for step-by-step UI walkthrough, per-patient expectations, and troubleshooting.

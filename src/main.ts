@@ -90,6 +90,8 @@ async function bootstrap() {
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
 
+  app.enableShutdownHooks();
+
   const port = config.get<number>('PORT', 8000);
   await app.listen(port);
   // eslint-disable-next-line no-console
