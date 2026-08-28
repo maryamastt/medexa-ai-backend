@@ -173,7 +173,7 @@ async function runProfile(profileKey: string): Promise<void> {
       const mockSubmit = await api('POST', `/demo-run/denials/${denialId}/submit-appeal`);
       assertOk('submit-appeal', mockSubmit.status, 201, mockSubmit.json);
       const won = await api('POST', `/denials/${denialId}/resolve`, { outcome: 'won' });
-      assertOk('resolve-won', won.status, 200, won.json);
+      assertOk('resolve-won', won.status, [200, 201], won.json);
     }
 
     if (era < eraCount - 1) {

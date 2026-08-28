@@ -37,4 +37,7 @@ STRUCTURE_GUIDE.md
 ARCHITECTURE_AND_RECONCILIATION_ANALYSIS.md
 Medexa-Proposed-Architecture-Diagram-V3.png
 
-src/modules/demo_run/
+# Demo run (local-only module + seeds — do not commit)
+# src/modules/demo_run/
+# scripts/demo-run-e2e.ts
+# scripts/seed-fe-demo-cases.ts
