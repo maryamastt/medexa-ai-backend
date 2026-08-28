@@ -73,7 +73,8 @@ describe('OpsController', () => {
     (metrics.getSummary as MockedMethod).mockResolvedValue({ live: true });
 
     await expect(controller.live(query)).resolves.toEqual({ live: true });
-    expect(metrics.getSummary).toHaveBeenCalledWith(15);
+    expect(metrics.getSummary).toHaveBeenCalledWith(120);
+    expect(query.windowMinutes).toBe(120);
     expect(query.limit).toBe(100);
   });
 
