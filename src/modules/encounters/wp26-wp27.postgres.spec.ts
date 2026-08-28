@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { ConfigService } from '@nestjs/config';
 import { EncounterType } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { FhirR4ValidationService } from '../../fhir/services/fhir-r4-validation.service';
@@ -32,7 +33,12 @@ const describePostgres = enabled ? describe : describe.skip;
 describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
   jest.setTimeout(60_000);
 
-  const db = new PrismaService();
+  const db = new PrismaService({
+    get: (key: string) =>
+      key === 'database'
+        ? { authMode: 'password', url: process.env.DATABASE_URL }
+        : undefined,
+  } as ConfigService);
   const tag = randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
   let tenantId: string;
   const otherTenantId = randomUUID();

@@ -48,9 +48,12 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
   let agent: ReconciliationAgent;
   let service: ReconciliationService;
   let prevAgentMode: string | undefined;
+  let prevDemoRun: string | undefined;
 
   beforeAll(async () => {
     prevAgentMode = process.env.RECON_DEFAULT_AGENT_MODE;
+    prevDemoRun = process.env.DEMO_RUN_ENABLED;
+    delete process.env.DEMO_RUN_ENABLED;
     process.env.RECON_DEFAULT_AGENT_MODE = 'AUTONOMOUS';
     const moduleRef = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true })],
@@ -121,13 +124,20 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
         GraduationService,
       ],
     }).compile();
+    delete process.env.DEMO_RUN_ENABLED;
     agent = moduleRef.get(ReconciliationAgent);
     service = moduleRef.get(ReconciliationService);
+  });
+
+  beforeEach(() => {
+    delete process.env.DEMO_RUN_ENABLED;
   });
 
   afterAll(() => {
     if (prevAgentMode === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
     else process.env.RECON_DEFAULT_AGENT_MODE = prevAgentMode;
+    if (prevDemoRun === undefined) delete process.env.DEMO_RUN_ENABLED;
+    else process.env.DEMO_RUN_ENABLED = prevDemoRun;
   });
 
   const baseInput = (over: Partial<ReconAgentInput> = {}): ReconAgentInput => ({

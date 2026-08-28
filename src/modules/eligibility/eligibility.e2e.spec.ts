@@ -48,6 +48,7 @@ describe('Eligibility HTTP contract (e2e)', () => {
   };
 
   beforeAll(async () => {
+    process.env.AUTH_REQUIRED = 'true';
     const module = await Test.createTestingModule({
       controllers: [EligibilityController],
       providers: [
@@ -80,7 +81,10 @@ describe('Eligibility HTTP contract (e2e)', () => {
     httpBaseUrl = `http://127.0.0.1:${address.port}/api/v1`;
   });
 
-  afterAll(async () => app.close());
+  afterAll(async () => {
+    delete process.env.AUTH_REQUIRED;
+    await app.close();
+  });
 
   beforeEach(() => {
     auditLog.mockClear();

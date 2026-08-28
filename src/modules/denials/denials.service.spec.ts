@@ -113,7 +113,7 @@ describe('DenialsService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DenialsService,
-        { provide: PrismaService, useValue: prismaMock },
+        { provide: PrismaService, useValue: { raw: prismaMock } },
       ],
     }).compile();
     service = module.get(DenialsService);
