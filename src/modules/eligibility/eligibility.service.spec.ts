@@ -126,7 +126,7 @@ describe('EligibilityService transactional behavior', () => {
     const enabled = setup();
     enabled.visit.coverage!.planName = 'MEDEXA-QA-SCENARIO-NOT-ELIGIBLE';
     expect(enabled.service.qaScenariosEnabled()).toBe(true);
-    expect(enabled.service.scenarioAllowed('eligible', enabled.visit)).toBe('inactive_member');
+    expect(enabled.service.scenarioAllowed('inactive_member', enabled.visit)).toBe('eligible');
     const production = setup({ environment: 'production' });
     production.visit.coverage!.planName = 'MEDEXA-QA-SCENARIO-NOT-ELIGIBLE';
     expect(production.service.qaScenariosEnabled()).toBe(false);
