@@ -2,6 +2,7 @@ export type OpsListQuery = {
   windowMinutes: number;
   search?: string;
   status?: number;
+  minStatus?: number;
   activityStatus?: string;
   limit: number;
   cursor?: string;

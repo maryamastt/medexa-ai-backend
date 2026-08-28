@@ -71,7 +71,7 @@ function createDashboardHarness(): DashboardHarness {
   for (const key of ['api', 'agents', 'users', 'logins']) {
     elements[`${key}-content`] = new FakeNode();
     elements[`${key}-pager`] = new FakeNode();
-    elements[`${key}-window`] = Object.assign(new FakeNode(), { value: '15' });
+    elements[`${key}-window`] = Object.assign(new FakeNode(), { value: '120' });
     elements[`${key}-limit`] = Object.assign(new FakeNode(), { value: '50' });
     elements[`${key}-search`] = Object.assign(new FakeNode(), { value: '' });
     elements[`${key}-status`] = Object.assign(new FakeNode(), { value: '' });
@@ -87,7 +87,9 @@ function createDashboardHarness(): DashboardHarness {
   ]) {
     elements[id] = new FakeNode();
   }
-  elements['live-window'] = Object.assign(new FakeNode(), { value: '15' });
+  elements['live-window'] = Object.assign(new FakeNode(), { value: '120' });
+  elements['api-rate'] = Object.assign(new FakeNode(), { value: '10000' });
+  elements['ops-logout'] = new FakeNode();
   elements['connection-state'] = new FakeNode();
 
   const fetchMock = jest.fn();
@@ -186,7 +188,18 @@ describe('operations dashboard shell', () => {
 
   it('shows a near-live sanitized server error stream', () => {
     expect(OPS_DASHBOARD_HTML).toContain('id="live-errors"');
-    expect(OPS_DASHBOARD_HTML).toContain("status=500&limit=10");
+    expect(OPS_DASHBOARD_HTML).toContain('minStatus=500&limit=25');
+    expect(OPS_DASHBOARD_HTML).toContain('Sanitized HTTP 5xx events');
+  });
+
+  it('includes logout control and long date-range windows', () => {
+    expect(OPS_DASHBOARD_HTML).toContain('id="ops-logout"');
+    expect(OPS_DASHBOARD_HTML).toContain('>2 hours</option>');
+    expect(OPS_DASHBOARD_HTML).toContain('value="2880">2 days</option>');
+    expect(OPS_DASHBOARD_HTML).toContain('value="10080">7 days</option>');
+    expect(OPS_DASHBOARD_HTML).toContain('value="20160">14 days</option>');
+    expect(OPS_DASHBOARD_HTML).toContain('value="43200">30 days</option>');
+    expect(OPS_DASHBOARD_HTML).toContain('value="129600">3 months</option>');
   });
 
   it('renders API values with DOM text nodes and never interpolates them into HTML', () => {

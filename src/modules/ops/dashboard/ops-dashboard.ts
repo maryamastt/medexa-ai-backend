@@ -11,7 +11,7 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
     button,input,select{font:inherit}button{cursor:pointer}.app{min-height:100%;display:grid;grid-template-columns:264px minmax(0,1fr)}
     .sidebar{position:fixed;inset:0 auto 0 0;width:264px;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:30;transition:width .2s ease}
     .brand{height:72px;display:flex;align-items:center;gap:11px;padding:0 20px;border-bottom:1px solid #f0f2f5}.brand-mark{width:36px;height:36px;border-radius:11px;background:linear-gradient(145deg,#16b8a6,var(--teal-dark));color:#fff;display:grid;place-items:center;font-weight:800;box-shadow:0 7px 16px rgba(13,148,136,.25)}.brand-copy strong{display:block;font-size:15px}.brand-copy span{font-size:12px;color:var(--muted)}
-    .collapse{margin-left:auto;border:0;background:#f2f4f7;color:#475467;width:30px;height:30px;border-radius:8px}.nav{padding:18px 12px;display:grid;gap:5px}.nav button{border:0;background:transparent;color:#475467;border-radius:9px;padding:11px 12px;display:flex;align-items:center;gap:12px;text-align:left;font-weight:600}.nav button:hover{background:#f7faf9;color:var(--teal-dark)}.nav button.active{background:var(--teal-soft);color:var(--teal-dark)}.nav-icon{width:20px;text-align:center;font-size:16px}.sidebar-foot{margin-top:auto;padding:18px 20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}.secure{display:flex;align-items:center;gap:7px;color:var(--success);font-weight:700;margin-bottom:4px}
+    .collapse{margin-left:auto;border:0;background:#f2f4f7;color:#475467;width:30px;height:30px;border-radius:8px}.nav{padding:18px 12px;display:grid;gap:5px}.nav button{border:0;background:transparent;color:#475467;border-radius:9px;padding:11px 12px;display:flex;align-items:center;gap:12px;text-align:left;font-weight:600}.nav button:hover{background:#f7faf9;color:var(--teal-dark)}.nav button.active{background:var(--teal-soft);color:var(--teal-dark)}.nav-icon{width:20px;text-align:center;font-size:16px}.sidebar-foot{margin-top:auto;padding:18px 20px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}.secure{display:flex;align-items:center;gap:7px;color:var(--success);font-weight:700;margin-bottom:4px}.logout{width:100%;margin-top:12px;border-color:#fecdca;color:var(--danger)}.logout:hover{background:var(--danger-soft)}
     .main{grid-column:2;min-width:0;padding:28px 32px 44px}.topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;margin-bottom:24px}.eyebrow{color:var(--teal-dark);text-transform:uppercase;font-weight:800;font-size:11px;letter-spacing:.09em}.topbar h1{margin:3px 0 3px;font-size:27px;line-height:1.2;letter-spacing:-.025em}.subtitle{color:var(--muted)}.live-chip{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);padding:9px 12px;border-radius:999px;color:#344054;box-shadow:0 2px 6px rgba(16,24,40,.04)}.pulse{width:8px;height:8px;border-radius:50%;background:#12b76a;box-shadow:0 0 0 4px #d1fadf}
     .view{display:none}.view.active{display:block}.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 5px rgba(16,24,40,.03)}.toolbar{padding:14px 16px;display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--line)}.field{display:grid;gap:5px}.field label{font-size:11px;color:var(--muted);font-weight:700}.field.grow{flex:1;min-width:180px}.control{height:38px;border:1px solid #d0d5dd;background:#fff;color:#344054;border-radius:8px;padding:0 11px;outline:none}.control:focus{border-color:#5ccfc2;box-shadow:0 0 0 3px rgba(13,148,136,.12)}.search{width:100%}.btn{height:38px;border:1px solid #d0d5dd;border-radius:8px;background:#fff;color:#344054;padding:0 13px;font-weight:700}.btn:hover{background:#f9fafb}.btn.primary{background:var(--teal);border-color:var(--teal);color:#fff}.btn.primary:hover{background:var(--teal-dark)}.btn:disabled{opacity:.45;cursor:not-allowed}
     .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:16px}.stat{padding:18px}.stat-top{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px}.stat strong{display:block;font-size:27px;margin-top:8px;letter-spacing:-.03em}.stat small{color:var(--muted)}.stat-icon{width:34px;height:34px;border-radius:9px;background:var(--teal-soft);color:var(--teal-dark);display:grid;place-items:center}
@@ -37,7 +37,7 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
         <button data-view="login-activity"><span class="nav-icon">⇥</span><span class="nav-label">Login Activity</span></button>
         <button data-view="environment-details"><span class="nav-icon">◇</span><span class="nav-label">Environment Details</span></button>
       </nav>
-      <div class="sidebar-foot"><div class="secure"><span>●</span> Basic Auth protected</div><div>Sanitized operations data only</div></div>
+      <div class="sidebar-foot"><div class="secure"><span>●</span> Basic Auth protected</div><div>Sanitized operations data only</div><button class="btn logout" id="ops-logout" type="button">Logout</button></div>
     </aside>
     <main class="main">
       <header class="topbar">
@@ -48,19 +48,19 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
 
       <section class="view active" id="view-live-monitoring" data-refresh-policy="live-5000">
         <div class="toolbar panel">
-          <div class="field"><label for="live-window">Time window</label><select class="control" id="live-window"><option value="15">15 minutes</option><option value="60">1 hour</option><option value="360">6 hours</option></select></div>
+          <div class="field"><label for="live-window">Time window</label><select class="control" id="live-window"><option value="120" selected>2 hours</option><option value="2880">2 days</option><option value="10080">7 days</option><option value="20160">14 days</option><option value="43200">30 days</option><option value="129600">3 months</option></select></div>
           <button class="btn primary" id="live-refresh">Refresh now</button><span class="updated" id="live-updated">Waiting for data</span>
         </div>
         <div style="height:14px"></div>
         <div class="cards" id="live-cards"></div>
         <div class="panel"><div class="runtime" id="live-runtime"></div><div id="live-state"></div></div>
         <div style="height:14px"></div>
-        <div class="panel"><div class="toolbar"><strong>Near-live server errors</strong><span class="updated">Sanitized HTTP 500 events</span></div><div id="live-errors"></div></div>
+        <div class="panel"><div class="toolbar"><strong>Near-live server errors</strong><span class="updated">Sanitized HTTP 5xx events</span></div><div id="live-errors"></div></div>
       </section>
 
       <section class="view" id="view-api-general-logs" data-refresh-policy="configurable-10000">
         <div class="panel"><div class="toolbar">
-          <div class="field"><label for="api-window">Time window</label><select class="control" id="api-window"><option value="15">15 minutes</option><option value="60">1 hour</option><option value="360">6 hours</option></select></div>
+          <div class="field"><label for="api-window">Time window</label><select class="control" id="api-window"><option value="120" selected>2 hours</option><option value="2880">2 days</option><option value="10080">7 days</option><option value="20160">14 days</option><option value="43200">30 days</option><option value="129600">3 months</option></select></div>
           <div class="field grow"><label for="api-search">Search</label><input class="control search" id="api-search" maxlength="120" placeholder="Route, request ID, client…"></div>
           <div class="field"><label for="api-status">Status</label><select class="control" id="api-status"><option value="">All</option><option value="200">200</option><option value="400">400</option><option value="401">401</option><option value="403">403</option><option value="404">404</option><option value="500">500</option><option value="502">502</option><option value="503">503</option></select></div>
           <div class="field"><label for="api-limit">Limit</label><select class="control" id="api-limit"><option>25</option><option selected>50</option><option>100</option><option>200</option></select></div>
@@ -71,7 +71,7 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
 
       <section class="view" id="view-my-agents" data-refresh-policy="manual">
         <div class="panel"><div class="toolbar">
-          <div class="field"><label for="agents-window">Time window</label><select class="control" id="agents-window"><option value="15">15 minutes</option><option value="60">1 hour</option><option value="1440">24 hours</option></select></div>
+          <div class="field"><label for="agents-window">Time window</label><select class="control" id="agents-window"><option value="120" selected>2 hours</option><option value="2880">2 days</option><option value="10080">7 days</option><option value="20160">14 days</option><option value="43200">30 days</option><option value="129600">3 months</option></select></div>
           <div class="field grow"><label for="agents-search">Search</label><input class="control search" id="agents-search" maxlength="120" placeholder="Agent, status, provider…"></div>
           <div class="field"><label for="agents-status">Status</label><select class="control" id="agents-status"><option value="">All</option><option>Pending</option><option>Running</option><option>Completed</option><option>Failed</option><option>Cancelled</option></select></div>
           <div class="field"><label for="agents-limit">Limit</label><select class="control" id="agents-limit"><option>25</option><option selected>50</option><option>100</option></select></div>
@@ -81,7 +81,7 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
 
       <section class="view" id="view-user-activity" data-refresh-policy="manual">
         <div class="panel"><div class="toolbar">
-          <div class="field"><label for="users-window">Time window</label><select class="control" id="users-window"><option value="60">1 hour</option><option value="1440">24 hours</option><option value="10080">7 days</option></select></div>
+          <div class="field"><label for="users-window">Time window</label><select class="control" id="users-window"><option value="120" selected>2 hours</option><option value="2880">2 days</option><option value="10080">7 days</option><option value="20160">14 days</option><option value="43200">30 days</option><option value="129600">3 months</option></select></div>
           <div class="field grow"><label for="users-search">Search</label><input class="control search" id="users-search" maxlength="120" placeholder="Actor, action, category…"></div>
           <div class="field"><label for="users-status">Action</label><select class="control" id="users-status"><option value="">All</option><option>Approve</option><option>Override</option><option>Escalate</option><option>Claim Submitted</option><option>Payment Posted</option></select></div>
           <div class="field"><label for="users-limit">Limit</label><select class="control" id="users-limit"><option>25</option><option selected>50</option><option>100</option></select></div>
@@ -91,7 +91,7 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
 
       <section class="view" id="view-login-activity" data-refresh-policy="manual">
         <div class="panel"><div class="toolbar">
-          <div class="field"><label for="logins-window">Time window</label><select class="control" id="logins-window"><option value="60">1 hour</option><option value="1440">24 hours</option><option value="10080">7 days</option></select></div>
+          <div class="field"><label for="logins-window">Time window</label><select class="control" id="logins-window"><option value="120" selected>2 hours</option><option value="2880">2 days</option><option value="10080">7 days</option><option value="20160">14 days</option><option value="43200">30 days</option><option value="129600">3 months</option></select></div>
           <div class="field grow"><label for="logins-search">Search</label><input class="control search" id="logins-search" maxlength="120" placeholder="Event or masked email…"></div>
           <div class="field"><label for="logins-status">Event</label><select class="control" id="logins-status"><option value="">All</option><option>Login succeeded</option><option>Login failed</option><option>Logout</option><option>Account locked</option><option>MFA challenge</option></select></div>
           <div class="field"><label for="logins-limit">Limit</label><select class="control" id="logins-limit"><option>25</option><option selected>50</option><option>100</option></select></div>
@@ -323,7 +323,7 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
         runtime.appendChild(runtimeItem('Aurora capacity',formatNumber(metrics.auroraCapacity,1)+' ACU'));
         text('live-updated','Updated '+formatDate(data.generatedAt)+' · every 5 seconds');text('connection-state','Live');
       }).catch(function(error){if(generation!==liveRequest.requestGeneration)return;message(root,'Live metrics unavailable',error.message,loadLive);text('connection-state','Data source issue');});
-      fetchJson(endpoints.api+'?windowMinutes='+windowMinutes+'&status=500&limit=10',{signal:liveRequest.controller.signal}).then(function(data){
+      fetchJson(endpoints.api+'?windowMinutes='+windowMinutes+'&minStatus=500&limit=25',{signal:liveRequest.controller.signal}).then(function(data){
         if(generation!==liveRequest.requestGeneration) return;
         table(errorRoot,columns.api,Array.isArray(data.events)?data.events:[],'api');
       }).catch(function(error){if(generation!==liveRequest.requestGeneration)return;message(errorRoot,'Error stream unavailable',error.message,loadLive);});
@@ -408,6 +408,14 @@ export const OPS_DASHBOARD_HTML = `<!doctype html>
     document.addEventListener('keydown',function(event){if(event.key==='Escape')closeDrawer();});
     byId('sidebar-collapse').addEventListener('click',function(){byId('sidebar').classList.toggle('collapsed');byId('app').classList.toggle('collapsed');});
     byId('mobile-menu').addEventListener('click',function(){byId('sidebar').classList.toggle('mobile-open');});
+    byId('ops-logout').addEventListener('click',function(){
+      var target=location.pathname+(location.search||'');
+      var request=new XMLHttpRequest();
+      request.open('GET',target,true,'logout','logout');
+      request.onload=function(){location.replace(target);};
+      request.onerror=function(){location.replace(target);};
+      try{request.send();}catch(_error){location.replace(target);}
+    });
     var initial=location.hash.slice(1);navigate(views[initial]?initial:'live-monitoring');
     liveTimer=setInterval(function(){if(activeView==='live-monitoring')loadLive();},5000);
     resetApiTimer();

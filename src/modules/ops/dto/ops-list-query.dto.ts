@@ -12,8 +12,8 @@ export class OpsListQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(10_080)
-  windowMinutes = 15;
+  @Max(129_600)
+  windowMinutes = 120;
 
   @IsOptional()
   @IsString()
@@ -26,6 +26,13 @@ export class OpsListQueryDto {
   @Min(100)
   @Max(599)
   status?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(100)
+  @Max(599)
+  minStatus?: number;
 
   @IsOptional()
   @IsString()

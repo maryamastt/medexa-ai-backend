@@ -43,10 +43,55 @@ describe('OpsApiLogsService', () => {
         nextToken: 'cloudwatch-current-token',
       }),
     );
+    expect(commands[0].input.filterPattern).toBeUndefined();
     expect(commands[0].input.startTime).toBeGreaterThan(
       Date.now() - 31 * 60_000,
     );
-    expect(result.nextCursor).toBe('cloudwatch-next-token');
+    expect(result.events).toEqual([]);
+    expect(result.nextCursor).toBeUndefined();
+  });
+
+  it('pushes status filters into CloudWatch and drops health/ops noise', async () => {
+    const commands: FilterLogEventsCommand[] = [];
+    const makeEvent = (
+      status: number,
+      routeKey: string,
+      method = 'GET',
+    ) => ({
+      timestamp: Date.now(),
+      message: JSON.stringify({
+        method,
+        routeKey,
+        status,
+        requestId: '123e4567-e89b-12d3-a456-426614174000',
+      }),
+    });
+    const client = {
+      send: async (command: FilterLogEventsCommand) => {
+        commands.push(command);
+        return {
+          events: [
+            makeEvent(500, 'GET /api/v1/health'),
+            makeEvent(500, 'GET /api/v1/ops/live'),
+            makeEvent(500, 'OPTIONS /patients', 'OPTIONS'),
+            makeEvent(502, 'GET /patients'),
+            makeEvent(503, 'POST /claims'),
+          ],
+        };
+      },
+    };
+
+    const result = await new OpsApiLogsService(client as never).list({
+      windowMinutes: 120,
+      limit: 10,
+      minStatus: 500,
+    });
+
+    expect(commands[0].input.filterPattern).toBe('{ $.status >= 500 }');
+    expect(result.events).toEqual([
+      expect.objectContaining({ route: '/patients', status: 502 }),
+      expect.objectContaining({ route: '/claims', status: 503 }),
+    ]);
   });
 
   it('normalizes only allowlisted fields, masks IPs, and removes query strings', async () => {
@@ -132,7 +177,7 @@ describe('OpsApiLogsService', () => {
       send: async () => ({
         events: [validRequestId, ...rejectedRequestIds].map((requestId) => ({
           timestamp: Date.now(),
-          message: JSON.stringify({ routeKey: 'GET /health', requestId }),
+          message: JSON.stringify({ routeKey: 'GET /patients', requestId }),
         })),
       }),
     };
@@ -239,7 +284,7 @@ describe('OpsApiLogsService', () => {
           {
             timestamp: Date.now(),
             message: JSON.stringify({
-              routeKey: 'GET /health',
+              routeKey: 'GET /patients',
               userAgent:
                 'Client password="very secret", email="quoted.user@example.com", Cookie: "session=abc 123; auth=other-secret"',
               integrationError:
@@ -273,7 +318,7 @@ describe('OpsApiLogsService', () => {
           {
             timestamp: Date.now(),
             message: JSON.stringify({
-              routeKey: 'GET /health',
+              routeKey: 'GET /patients',
               userAgent: `Mozilla Chrome/140.0 Jane Doe DOB 1990-01-02 ${jwt} ${awsKey}`,
               integrationError: `Upstream timed out for Jane Doe DOB 1990-01-02 ${jwt} ${awsKey}`,
             }),
@@ -281,7 +326,7 @@ describe('OpsApiLogsService', () => {
           {
             timestamp: Date.now(),
             message: JSON.stringify({
-              routeKey: 'GET /health',
+              routeKey: 'GET /patients',
               userAgent: `PrivateClient Jane Doe DOB 1990-01-02 ${jwt}`,
               integrationError: `Unhandled Jane Doe DOB 1990-01-02 ${awsKey}`,
             }),
@@ -328,7 +373,7 @@ describe('OpsApiLogsService', () => {
         events: [
           {
             timestamp: Date.now(),
-            message: JSON.stringify({ routeKey: 'GET /health', userAgent }),
+            message: JSON.stringify({ routeKey: 'GET /patients', userAgent }),
           },
         ],
       }),
@@ -448,14 +493,18 @@ describe('OpsApiLogsService', () => {
         requestId,
       }),
     });
+    const commands: FilterLogEventsCommand[] = [];
     const client = {
-      send: async () => ({
-        events: [
-          makeEvent(200, '/health', 'one'),
-          makeEvent(404, '/patients', 'request-match'),
-          makeEvent(404, '/claims', 'three'),
-        ],
-      }),
+      send: async (command: FilterLogEventsCommand) => {
+        commands.push(command);
+        return {
+          events: [
+            makeEvent(200, '/visits', 'one'),
+            makeEvent(404, '/patients', 'request-match'),
+            makeEvent(404, '/claims', 'three'),
+          ],
+        };
+      },
     };
 
     const result = await new OpsApiLogsService(client as never).list({
@@ -465,6 +514,7 @@ describe('OpsApiLogsService', () => {
       search: 'PATIENT',
     });
 
+    expect(commands[0].input.filterPattern).toBe('{ $.status = 404 }');
     expect(result.events).toHaveLength(1);
     expect(result.events[0]).toEqual(
       expect.objectContaining({ route: '/patients', status: 404 }),
@@ -475,9 +525,10 @@ describe('OpsApiLogsService', () => {
 describe('OpsListQueryDto', () => {
   it('accepts and transforms bounded list query values', async () => {
     const dto = plainToInstance(OpsListQueryDto, {
-      windowMinutes: '10080',
-      search: 'health',
+      windowMinutes: '129600',
+      search: 'patients',
       status: '503',
+      minStatus: '500',
       activityStatus: 'Completed',
       limit: '200',
       cursor: 'cloudwatch-token',
@@ -486,8 +537,9 @@ describe('OpsListQueryDto', () => {
     await expect(validate(dto)).resolves.toEqual([]);
     expect(dto).toEqual(
       expect.objectContaining({
-        windowMinutes: 10080,
+        windowMinutes: 129600,
         status: 503,
+        minStatus: 500,
         activityStatus: 'Completed',
         limit: 200,
       }),
@@ -496,10 +548,11 @@ describe('OpsListQueryDto', () => {
 
   it.each([
     [{ windowMinutes: '0' }, 'window'],
-    [{ windowMinutes: '10081' }, 'window'],
+    [{ windowMinutes: '129601' }, 'window'],
     [{ search: 'x'.repeat(121) }, 'search'],
     [{ status: '99' }, 'status'],
     [{ status: '600' }, 'status'],
+    [{ minStatus: '99' }, 'min status'],
     [{ activityStatus: 'x'.repeat(33) }, 'activity status'],
     [{ limit: '0' }, 'limit'],
     [{ limit: '201' }, 'limit'],

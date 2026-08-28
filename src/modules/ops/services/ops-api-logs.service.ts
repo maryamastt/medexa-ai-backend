@@ -17,6 +17,8 @@ import {
 
 const DEFAULT_LOG_GROUP = '/medexa/dev/api-gateway';
 const MAX_CURSOR_LENGTH = 2048;
+const MAX_WINDOW_MINUTES = 129_600;
+const MAX_CLOUDWATCH_PAGES = 5;
 const ALLOWED_HTTP_METHODS = new Set([
   'CONNECT',
   'DELETE',
@@ -68,50 +70,118 @@ export class OpsApiLogsService {
   ) {}
 
   async list(query: OpsListQuery): Promise<OpsApiLogPage> {
-    const windowMinutes = boundedInteger(query.windowMinutes, 1, 10_080, 15);
-    const limit = boundedInteger(query.limit, 1, 200, 100);
-    const cursor =
-      typeof query.cursor === 'string' &&
-      query.cursor.length > 0 &&
-      query.cursor.length <= MAX_CURSOR_LENGTH
-        ? query.cursor
-        : undefined;
-    const response = await this.logs.send(
-      new FilterLogEventsCommand({
-        logGroupName:
-          process.env.OPS_API_ACCESS_LOG_GROUP ?? DEFAULT_LOG_GROUP,
-        startTime: Date.now() - windowMinutes * 60_000,
-        limit,
-        interleaved: true,
-        nextToken: cursor,
-      }),
+    const windowMinutes = boundedInteger(
+      query.windowMinutes,
+      1,
+      MAX_WINDOW_MINUTES,
+      120,
     );
-
+    const limit = boundedInteger(query.limit, 1, 200, 100);
     const search = sanitizeText(query.search, 120)?.toLocaleLowerCase();
     const status =
       query.status !== undefined
         ? boundedInteger(query.status, 100, 599, -1)
         : undefined;
-    const events = (response.events ?? [])
-      .map(normalizeEvent)
-      .filter((event): event is OpsApiLogEvent => event !== null)
-      .filter((event) => status === undefined || event.status === status)
-      .filter((event) => !search || matchesSearch(event, search))
-      .slice(0, limit);
-    const nextCursor =
-      typeof response.nextToken === 'string' &&
-      response.nextToken.length > 0 &&
-      response.nextToken.length <= MAX_CURSOR_LENGTH
-        ? response.nextToken
+    const minStatus =
+      query.minStatus !== undefined
+        ? boundedInteger(query.minStatus, 100, 599, -1)
         : undefined;
+    const startTime = Date.now() - windowMinutes * 60_000;
+    const logGroupName =
+      process.env.OPS_API_ACCESS_LOG_GROUP ?? DEFAULT_LOG_GROUP;
+    const filterPattern =
+      status !== undefined && status !== -1
+        ? `{ $.status = ${status} }`
+        : minStatus !== undefined && minStatus !== -1
+          ? `{ $.status >= ${minStatus} }`
+          : undefined;
+
+    let cursor =
+      typeof query.cursor === 'string' &&
+      query.cursor.length > 0 &&
+      query.cursor.length <= MAX_CURSOR_LENGTH
+        ? query.cursor
+        : undefined;
+    const events: OpsApiLogEvent[] = [];
+    let nextCursor: string | undefined;
+
+    for (let page = 0; page < MAX_CLOUDWATCH_PAGES; page += 1) {
+      const response = await this.logs.send(
+        new FilterLogEventsCommand({
+          logGroupName,
+          startTime,
+          limit,
+          interleaved: true,
+          nextToken: cursor,
+          ...(filterPattern ? { filterPattern } : {}),
+        }),
+      );
+
+      const rawEvents = response.events ?? [];
+      const pageEvents = rawEvents
+        .map(normalizeEvent)
+        .filter((event): event is OpsApiLogEvent => event !== null)
+        .filter((event) => !isNoiseApiEvent(event))
+        .filter((event) => status === undefined || event.status === status)
+        .filter(
+          (event) =>
+            minStatus === undefined ||
+            (event.status !== null && event.status >= minStatus),
+        )
+        .filter((event) => !search || matchesSearch(event, search));
+
+      for (const event of pageEvents) {
+        events.push(event);
+        if (events.length >= limit) break;
+      }
+
+      const token =
+        typeof response.nextToken === 'string' &&
+        response.nextToken.length > 0 &&
+        response.nextToken.length <= MAX_CURSOR_LENGTH
+          ? response.nextToken
+          : undefined;
+
+      if (events.length >= limit) {
+        nextCursor = token;
+        break;
+      }
+      if (!token || rawEvents.length === 0) {
+        nextCursor = undefined;
+        break;
+      }
+      cursor = token;
+      nextCursor = token;
+    }
 
     return {
       generatedAt: new Date().toISOString(),
       windowMinutes,
-      events,
+      events: events.slice(0, limit),
       ...(nextCursor ? { nextCursor } : {}),
     };
   }
+}
+
+function isNoiseApiEvent(event: OpsApiLogEvent): boolean {
+  const method = event.method?.toUpperCase();
+  if (method === 'OPTIONS' || method === 'HEAD') return true;
+
+  const route = (event.route ?? '').toLowerCase();
+  if (!route) return false;
+  if (route === '/ops' || route.startsWith('/ops/') || route.includes('/ops/')) {
+    return true;
+  }
+  if (
+    route === '/health' ||
+    route.endsWith('/health') ||
+    route.includes('/health/') ||
+    route === '/ready' ||
+    route.endsWith('/ready')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function normalizeEvent(event: FilteredLogEvent): OpsApiLogEvent | null {

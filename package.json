@@ -26,7 +26,16 @@
     "seed:rcm-eligibility-mock": "ts-node --transpile-only src/modules/eligibility/qa/seed-rcm-eligibility-mock.ts",
     "seed:wp26-wp27-local": "ts-node --transpile-only scripts/seed-wp26-wp27-local-qa.ts",
     "verify:wp26-wp27-local": "ts-node --transpile-only scripts/verify-wp26-wp27-db-regression.ts",
-    "seed": "ts-node prisma/seed.ts"
+    "seed": "ts-node prisma/seed.ts",
+    "db:up": "docker compose up postgres redis -d",
+    "db:down": "docker compose stop postgres redis",
+    "db:push": "node scripts/run-with-local-db.js \"npx prisma db push --accept-data-loss\"",
+    "db:studio": "node scripts/run-with-local-db.js \"npx prisma studio\"",
+    "db:migrate": "node scripts/run-with-local-db.js \"npm run migration:run\"",
+    "db:seed": "node scripts/run-with-local-db.js \"npm run seed\"",
+    "db:init": "docker compose exec -T postgres psql -U medexa -d medexa -c \"CREATE EXTENSION IF NOT EXISTS vector;\"",
+    "db:setup": "npm run db:up && node scripts/wait-for-postgres.js && npm run db:init && npm run db:push && npm run db:migrate",
+    "db:local": "powershell -ExecutionPolicy Bypass -File scripts/dev-db.ps1"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.758.0",

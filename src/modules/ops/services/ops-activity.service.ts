@@ -9,7 +9,7 @@ import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { type OpsListQuery } from '../ops.types';
 import { classifyClient, maskIp } from './ops-api-logs.service';
 
-const MAX_WINDOW_MINUTES = 10_080;
+const MAX_WINDOW_MINUTES = 129_600;
 const MAX_LIMIT = 200;
 const MAX_SEARCH_LENGTH = 120;
 const MAX_ACTIVITY_STATUS_LENGTH = 32;
