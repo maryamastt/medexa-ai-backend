@@ -739,7 +739,7 @@ model Provenance {
   resourceId        String   @map("resource_id") @db.Uuid
   source            String
   agent             String?
-  modelInvocationId String?  @map("model_invocation_id")
+  modelInvocationId String?  @map("model_invocation_id") @db.Uuid
   ruleIds           String[] @default([]) @map("rule_ids")
   createdAt         DateTime @default(now()) @map("created_at")
 

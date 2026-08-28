@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -17,6 +18,48 @@ export class S3ClientService {
 
   private bucket(): string | undefined {
     return this.config.get<string>('s3.documentsBucket') || undefined;
+  }
+
+  documentsBucket(): string | undefined {
+    return this.bucket();
+  }
+
+  canUseCloudStorage(): boolean {
+    return Boolean(this.bucket()) && !this.useLocalUpload();
+  }
+
+  buildS3Uri(bucket: string, key: string): string {
+    return `s3://${bucket}/${key}`;
+  }
+
+  async listObjectKeys(prefix: string): Promise<string[]> {
+    const Bucket = this.bucket();
+    if (!Bucket) return [];
+    try {
+      const keys: string[] = [];
+      let continuationToken: string | undefined;
+      do {
+        const response = await this.sdk().send(
+          new ListObjectsV2Command({
+            Bucket,
+            Prefix: prefix,
+            ContinuationToken: continuationToken,
+          }),
+        );
+        for (const object of response.Contents ?? []) {
+          if (object.Key) keys.push(object.Key);
+        }
+        continuationToken = response.IsTruncated
+          ? response.NextContinuationToken
+          : undefined;
+      } while (continuationToken);
+      return keys;
+    } catch (err) {
+      this.logger.warn(
+        `S3 ListObjects failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return [];
+    }
   }
 
   private sdk(): S3Client {
@@ -133,12 +176,15 @@ export class S3ClientService {
       return { stub: true, key };
     }
     try {
+      const kmsKeyId = this.config.get<string>('s3.kmsKeyId') || undefined;
       await this.sdk().send(
         new PutObjectCommand({
           Bucket,
           Key: key,
           Body: body,
           ContentType: contentType,
+          ServerSideEncryption: kmsKeyId ? 'aws:kms' : undefined,
+          SSEKMSKeyId: kmsKeyId,
         }),
       );
       return { stub: false, key, bucket: Bucket };
