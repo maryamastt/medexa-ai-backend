@@ -72,6 +72,9 @@ export default () => ({
       10,
     ),
   },
+  transcribe: {
+    dataAccessRoleArn: process.env.TRANSCRIBE_DATA_ACCESS_ROLE_ARN,
+  },
   eventBridge: {
     busName: process.env.EVENT_BUS_NAME,
   },
