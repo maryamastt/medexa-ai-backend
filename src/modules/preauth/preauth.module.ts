@@ -1,14 +1,91 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
+import { AgentsModule } from '../agents/agents.module';
+import { CacheModule } from '../../infrastructure/cache/cache.module';
+import { OrchestrationModule } from '../../infrastructure/orchestration/orchestration.module';
+import { QueueModule } from '../../infrastructure/queue/queue.module';
 import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
-import { EligibilityModule } from '../eligibility/eligibility.module';
+import { PrismaModule } from '../../infrastructure/prisma/prisma.module';
+import { StorageModule } from '../../infrastructure/storage/storage.module';
 import { PreauthController } from './preauth.controller';
 import { PreauthService } from './preauth.service';
+import { AgentRunService } from './services/agent-run.service';
+import { AssessmentService } from './services/assessment.service';
+import { CitationPersistenceService } from './services/citation-persistence.service';
+import { ClinicalContextTool } from './services/clinical-context.tool';
+import { ClinicalFactsService } from './services/clinical-facts.service';
+import { DecisionService } from './services/decision.service';
+import { DocumentGapService } from './services/document-gap.service';
+import { FhirPacketService } from './services/fhir-packet.service';
+import { HandoffService } from './services/handoff.service';
+import { MedicalNecessityService } from './services/medical-necessity.service';
+import { NarrativeCriticService } from './services/narrative-critic.service';
+import { NarrativeDraftService } from './services/narrative-draft.service';
+import { NarrativeSemanticCache } from './services/narrative-semantic-cache.service';
+import { CalibrationService } from './services/calibration.service';
+import { OutboxPublisher } from './services/outbox-publisher.service';
+import { PlaybookRetrievalService } from './services/playbook-retrieval.service';
+import { PolicyLookupService } from './services/policy-lookup.service';
+import { PreauthActivityWorker } from './services/preauth-activity.worker';
+import { PreauthReviewService } from './services/preauth-review.service';
 import { PreauthAgent } from './services/preauth-agent';
+import { PriorRequestXmlService } from './services/prior-request-xml.service';
+import { RegulatoryLayerService } from './services/regulatory-layer.service';
+import { ReleaseGateService } from './services/release-gate.service';
+import { ShadowGraduationService } from './services/shadow-graduation.service';
+import { SubmissionService } from './services/submission.service';
 
+/**
+ * Pre-Auth domain module — WP-173 / API §5.6.
+ * Functional core in domain/; Nest services = imperative shell / SFN activities.
+ */
 @Module({
-  imports: [RulesEngineModule, forwardRef(() => EligibilityModule)],
+  imports: [
+    PrismaModule,
+    RulesEngineModule,
+    AgentsModule,
+    StorageModule,
+    CacheModule,
+    OrchestrationModule,
+    QueueModule,
+  ],
   controllers: [PreauthController],
-  providers: [PreauthService, PreauthAgent],
-  exports: [PreauthService, PreauthAgent],
+  providers: [
+    PreauthService,
+    PreauthAgent,
+    PreauthActivityWorker,
+    PreauthReviewService,
+    ClinicalFactsService,
+    ClinicalContextTool,
+    PolicyLookupService,
+    RegulatoryLayerService,
+    MedicalNecessityService,
+    DocumentGapService,
+    CitationPersistenceService,
+    ReleaseGateService,
+    AssessmentService,
+    PlaybookRetrievalService,
+    NarrativeSemanticCache,
+    NarrativeCriticService,
+    NarrativeDraftService,
+    AgentRunService,
+    FhirPacketService,
+    PriorRequestXmlService,
+    SubmissionService,
+    DecisionService,
+    HandoffService,
+    ShadowGraduationService,
+    OutboxPublisher,
+    CalibrationService,
+  ],
+  exports: [
+    PreauthService,
+    PreauthAgent,
+    PreauthActivityWorker,
+    PreauthReviewService,
+    AssessmentService,
+    HandoffService,
+    OutboxPublisher,
+    CalibrationService,
+  ],
 })
 export class PreauthModule {}

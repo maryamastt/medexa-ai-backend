@@ -1,174 +1,203 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsArray,
-  IsBoolean,
-  IsIn,
+  IsDateString,
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 
-export class PublishRuleDto {
+export class RuleSelectorDto {
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  code!: string;
+  payerId?: string;
 
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  procedureCodes?: string[];
+
+  @ApiProperty({ example: 'Pre-Authorization' })
   @IsString()
   workflowStep!: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
-  handling!: string;
+  encounterClass?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  facilityId?: string;
+}
+
+export class CreateRuleDto {
+  @ApiProperty({ example: 'PA-133' })
+  @IsString()
+  @MaxLength(64)
+  code!: string;
+
+  @ApiPropertyOptional({ enum: ['Medexa', 'Learned'], default: 'Medexa' })
+  @IsOptional()
+  @IsString()
+  source?: string;
+
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   scope?: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   condition?: string;
 
-  @IsOptional()
+  @ApiProperty({ example: 'Require imaging report' })
   @IsString()
-  payer?: string;
+  handling!: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   provenance?: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
+  @IsDateString()
   effectiveFrom?: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
+  @IsDateString()
   effectiveTo?: string;
 
+  @ApiPropertyOptional({ enum: ['Pass', 'Fail', 'Warning'], default: 'Fail' })
   @IsOptional()
-  @IsIn(['Pass', 'Fail', 'Warning'])
-  outcome?: 'Pass' | 'Fail' | 'Warning';
+  @IsString()
+  outcome?: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   reasonCode?: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  source?: string;
+  text?: string;
+
+  @ApiProperty({ type: RuleSelectorDto })
+  @ValidateNested()
+  @Type(() => RuleSelectorDto)
+  selector!: RuleSelectorDto;
 }
 
-export class EvaluateRulesDto {
-  @IsOptional()
-  @IsString()
-  workflowStep?: string;
-
-  @IsOptional()
-  @IsString()
-  ruleSetKey?: string;
-
-  @IsOptional()
-  @IsString()
-  payer?: string;
-
-  @IsOptional()
-  @IsString()
-  asOf?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  includeAdmission?: boolean;
-
-  @IsOptional()
-  @IsObject()
-  facts?: Record<string, unknown>;
-
-  @IsOptional()
-  @IsString()
-  caseId?: string;
-}
-
-export class LearnedDraftDto {
-  @IsString()
-  code!: string;
-
-  @IsString()
-  workflowStep!: string;
-
-  @IsString()
-  handling!: string;
-
-  @IsOptional()
-  @IsString()
-  scope?: string;
-
+export class PublishVersionDto {
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   condition?: string;
 
+  @ApiProperty({ enum: ['Pass', 'Fail', 'Warning'] })
+  @IsString()
+  outcome!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reasonCode?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  text?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  handling?: string;
+
+  @ApiProperty()
+  @IsDateString()
+  effectiveFrom!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  effectiveTo?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  rulesetVersion?: string;
+}
+
+export class RetireRuleDto {
+  @ApiProperty()
+  @IsDateString()
+  effectiveTo!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class EvaluateRulesDto {
+  @ApiProperty({ example: 'Pre-Authorization' })
+  @IsString()
+  workflowStep!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  tenantId?: string;
+
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   payer?: string;
 
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  effectiveFrom?: string;
+  procedureCode?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  encounterClass?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  facilityId?: string;
+
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true })
+  @IsOptional()
+  @IsObject()
+  facts?: Record<string, unknown>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  asOfDate?: string;
 }
 
-export class PromoteLearnedDto {
-  @IsString()
-  resolutionId!: string;
+export class PromoteLearnedRuleDto {
+  @ApiProperty()
+  @IsUUID()
+  divergenceResolutionId!: string;
 
+  @ApiProperty({ type: CreateRuleDto })
   @ValidateNested()
-  @Type(() => LearnedDraftDto)
-  draft!: LearnedDraftDto;
-}
-
-export class ImportBrvrEntryDto {
-  @IsString()
-  eclVrId!: string;
-
-  @IsString()
-  object!: string;
-
-  @IsString()
-  element!: string;
-
-  @IsString()
-  rule!: string;
-
-  @IsArray()
-  @IsString({ each: true })
-  transactions!: string[];
-
-  @IsOptional()
-  @IsBoolean()
-  local?: boolean;
-}
-
-export class ImportBrvrDto {
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ImportBrvrEntryDto)
-  entries!: ImportBrvrEntryDto[];
-}
-
-export class ResolveDivergenceDto {
-  @IsString()
-  tenantId!: string;
-
-  @IsString()
-  agent!: string;
-
-  @IsString()
-  payer!: string;
-
-  @IsString()
-  categoryKey!: string;
-
-  @IsOptional()
-  @IsString()
-  caseId?: string;
-
-  @IsOptional()
-  @IsString()
-  notes?: string;
+  @Type(() => CreateRuleDto)
+  draft!: CreateRuleDto;
 }

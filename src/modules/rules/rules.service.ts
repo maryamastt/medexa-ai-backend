@@ -1,345 +1,496 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { Inject } from '@nestjs/common';
-import { randomUUID } from 'crypto';
-import { RULES_CATALOG, type RulesCatalog, newRuleId } from '../../infrastructure/rules-engine/catalog';
-import { assertValidCondition } from '../../infrastructure/rules-engine/conditions';
-import { auditRuleset, describeConflict, RuleConflictError, validateNoConflicts } from '../../infrastructure/rules-engine/conflicts';
-import {
-  activateLearnedRule,
-  DraftInvalid,
-  NotRulesEngineChange,
-  promoteDivergenceResolution,
-  PromotionError,
-} from '../../infrastructure/rules-engine/learned';
-import { RulesPrismaSync } from '../../infrastructure/rules-engine/prisma-sync';
+import { RuleConflictError } from '../../infrastructure/rules-engine/conflict-detector';
 import { RulesEvaluator } from '../../infrastructure/rules-engine/rules.evaluator';
+import type { ScoreableRule } from '../../infrastructure/rules-engine/types';
+import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import {
-  LAYER_OUTCOME,
-  RULE_SOURCES,
-  RULE_STATUS,
-  normalizeWorkflowStep,
-  toDateOnly,
-  type ExecutableRule,
-} from '../../infrastructure/rules-engine/types';
-import type {
+  RuleLayerOutcome,
+  RuleSource,
+  RuleStatus,
+} from './constants/rule-enums';
+import { isRulesEngineChangeCategory } from './constants/resolution-categories';
+import {
+  CreateRuleDto,
   EvaluateRulesDto,
-  ImportBrvrDto,
-  PromoteLearnedDto,
-  PublishRuleDto,
-  ResolveDivergenceDto,
+  PromoteLearnedRuleDto,
+  PublishVersionDto,
+  RetireRuleDto,
 } from './dto/rules.dto';
-
-function outcomeFromHandling(handling: string, explicit?: string): string {
-  if (explicit) return explicit;
-  const h = handling.toLowerCase();
-  if (/\b(fail|deny|block|reject)\b/.test(h)) return LAYER_OUTCOME.FAIL;
-  if (/\b(warn|flag|review)\b/.test(h)) return LAYER_OUTCOME.WARNING;
-  return LAYER_OUTCOME.PASS;
-}
-
-function yesterday(iso: string): string {
-  const d = new Date(`${iso}T00:00:00.000Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
-}
+import { serializeBrvr, serializeRule } from './serializers/rule.serializer';
 
 @Injectable()
 export class RulesService {
   constructor(
-    @Inject(RULES_CATALOG) private readonly catalog: RulesCatalog,
     private readonly evaluator: RulesEvaluator,
-    private readonly sync: RulesPrismaSync,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   status() {
     return {
       module: 'rules',
       status: 'ready',
-      registers: {
-        executable: ['rule (Medexa|Learned)', 'admission_rule'],
-        citation: ['regulatory_rule', 'brvr_rule'],
-      },
-      workflowSteps: ['Eligibility', 'Pre-Authorization'],
-      recon: 'WP-79–86 arithmetic only — Group K evaluate is not used for line status',
+      group: 'K',
+      capabilities: [
+        'list',
+        'get',
+        'create',
+        'publishVersion',
+        'retire',
+        'evaluate',
+        'conflicts',
+        'brvr',
+        'promoteLearned',
+      ],
     };
   }
 
-  list(tenantId?: string | null, workflowStep?: string) {
-    const step = normalizeWorkflowStep(workflowStep) ?? workflowStep;
-    return this.catalog.listRules({ tenantId: tenantId ?? undefined, workflowStep: step }).map(this.toDto);
-  }
-
-  get(id: string) {
-    const rule = this.catalog.getRule(id);
-    if (!rule) throw new NotFoundException('Rule not found');
-    return this.toDto(rule);
-  }
-
-  versions(id: string) {
-    this.get(id);
-    return this.catalog.listVersions(id);
-  }
-
-  async publish(dto: PublishRuleDto, tenantId: string | null, actor: string) {
-    if (dto.source && dto.source.toUpperCase() === 'BRVR') {
-      throw new UnprocessableEntityException('source BRVR cannot be authored here; use GET/POST /v1/brvr import');
+  private requireDb(): PrismaService {
+    if (!this.prisma?.enabled) {
+      throw new BadRequestException('Database is not configured');
     }
+    return this.prisma;
+  }
+
+  async list(filters: {
+    status?: string;
+    source?: string;
+    workflowStep?: string;
+    payer?: string;
+    q?: string;
+  }) {
+    const db = this.requireDb();
+    const rows = await db.raw.rule.findMany({
+      where: {
+        deletedAt: null,
+        ...(filters.status ? { status: filters.status } : {}),
+        ...(filters.source ? { source: filters.source } : {}),
+        ...(filters.workflowStep ? { workflowStep: filters.workflowStep } : {}),
+        ...(filters.payer
+          ? { OR: [{ payer: filters.payer }, { payer: null }, { payer: '' }] }
+          : {}),
+        ...(filters.q
+          ? {
+              OR: [
+                { code: { contains: filters.q, mode: 'insensitive' } },
+                { scope: { contains: filters.q, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+      orderBy: { code: 'asc' },
+      take: 200,
+    });
+    return rows.map(serializeRule);
+  }
+
+  async get(ruleId: string) {
+    const db = this.requireDb();
+    const row = await db.raw.rule.findFirst({
+      where: { id: ruleId, deletedAt: null },
+      include: { versions: { orderBy: { version: 'desc' } } },
+    });
+    if (!row) throw new NotFoundException(`Rule ${ruleId} not found`);
+    return serializeRule(row);
+  }
+
+  async versions(ruleId: string) {
+    const db = this.requireDb();
+    const rows = await db.raw.ruleVersion.findMany({
+      where: { ruleId },
+      orderBy: { version: 'desc' },
+    });
+    return rows;
+  }
+
+  async create(dto: CreateRuleDto, actor: string, tenantId?: string | null) {
+    const db = this.requireDb();
+    const source = dto.source === RuleSource.LEARNED ? RuleSource.LEARNED : RuleSource.MEDEXA;
+    if (source === RuleSource.LEARNED) {
+      throw new UnprocessableEntityException(
+        'Learned rules must be created via promote from a divergence resolution',
+      );
+    }
+
     try {
-      assertValidCondition(dto.condition ?? '');
+      this.evaluator.validate(dto.condition ?? '');
     } catch (err) {
-      throw new UnprocessableEntityException(err instanceof Error ? err.message : String(err));
+      throw new BadRequestException((err as Error).message);
     }
-    const step = normalizeWorkflowStep(dto.workflowStep) ?? dto.workflowStep;
-    const existing = this.catalog.findRuleByCode(tenantId, dto.code);
-    const rule: ExecutableRule = existing
-      ? { ...existing }
-      : {
-          id: newRuleId(),
-          tenantId,
-          code: dto.code,
-          kind: 'rule',
-          source: RULE_SOURCES.MEDEXA,
-          payer: dto.payer || null,
-          workflowStep: step,
-          scope: dto.scope ?? '',
-          condition: dto.condition ?? '',
-          handling: dto.handling,
-          provenance: dto.provenance || 'Medexa business rule',
-          status: RULE_STATUS.ACTIVE,
-          addedFrom: null,
-          effectiveFrom: dto.effectiveFrom ?? toDateOnly(new Date()),
-          effectiveTo: dto.effectiveTo ?? null,
-          deletedAt: null,
+
+    const proposed = this.toScoreable({
+      id: '00000000-0000-0000-0000-000000000000',
+      code: dto.code,
+      source,
+      tenantId: tenantId ?? null,
+      payer: dto.selector.payerId ?? null,
+      workflowStep: dto.selector.workflowStep,
+      scope: dto.scope ?? dto.code,
+      condition: dto.condition ?? '',
+      handling: dto.handling,
+      status: RuleStatus.ACTIVE,
+      procedureCodes: dto.selector.procedureCodes ?? [],
+      encounterClass: dto.selector.encounterClass ?? null,
+      facilityId: dto.selector.facilityId ?? null,
+      effectiveFrom: dto.effectiveFrom ? new Date(dto.effectiveFrom) : null,
+      effectiveTo: dto.effectiveTo ? new Date(dto.effectiveTo) : null,
+    });
+
+    await this.assertNoConflicts(proposed);
+
+    const created = await db.raw.rule.create({
+      data: {
+        tenantId: tenantId ?? null,
+        code: dto.code,
+        source,
+        payer: dto.selector.payerId || null,
+        workflowStep: dto.selector.workflowStep,
+        scope: dto.scope ?? dto.code,
+        condition: dto.condition ?? '',
+        handling: dto.handling,
+        provenance: dto.provenance ?? 'Medexa business rule',
+        status: RuleStatus.ACTIVE,
+        procedureCodes: dto.selector.procedureCodes ?? [],
+        encounterClass: dto.selector.encounterClass ?? null,
+        facilityId: dto.selector.facilityId ?? null,
+        effectiveFrom: dto.effectiveFrom ? new Date(dto.effectiveFrom) : null,
+        effectiveTo: dto.effectiveTo ? new Date(dto.effectiveTo) : null,
+        createdBy: actor,
+        updatedBy: actor,
+        versions: {
+          create: {
+            version: 1,
+            rulesetVersion: `rs-${new Date().toISOString().slice(0, 10)}`,
+            effectiveDate: dto.effectiveFrom
+              ? new Date(dto.effectiveFrom)
+              : new Date(),
+            effectiveTo: dto.effectiveTo ? new Date(dto.effectiveTo) : null,
+            condition: dto.condition ?? '',
+            outcome: dto.outcome ?? RuleLayerOutcome.FAIL,
+            reasonCode: dto.reasonCode ?? dto.code,
+            text: dto.text ?? dto.handling,
+            publishedBy: actor,
+          },
+        },
+      },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+    });
+
+    return serializeRule(created);
+  }
+
+  async publishVersion(ruleId: string, dto: PublishVersionDto, actor: string) {
+    const db = this.requireDb();
+    const rule = await db.raw.rule.findFirst({
+      where: { id: ruleId, deletedAt: null },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+    });
+    if (!rule) throw new NotFoundException(`Rule ${ruleId} not found`);
+    if (rule.status === RuleStatus.RETIRED) {
+      throw new UnprocessableEntityException('Cannot version a retired rule');
+    }
+
+    const condition = dto.condition ?? rule.condition;
+    try {
+      this.evaluator.validate(condition);
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+
+    const nextVersion = (rule.versions[0]?.version ?? 0) + 1;
+    const effectiveFrom = new Date(dto.effectiveFrom);
+
+    // Close previous version at the new effectiveFrom (append-only edit path).
+    if (rule.versions[0] && !rule.versions[0].effectiveTo) {
+      await db.raw.ruleVersion.update({
+        where: { id: rule.versions[0].id },
+        data: { effectiveTo: effectiveFrom },
+      });
+    }
+
+    await db.raw.rule.update({
+      where: { id: ruleId },
+      data: {
+        condition,
+        handling: dto.handling ?? rule.handling,
+        updatedBy: actor,
+      },
+    });
+
+    const version = await db.raw.ruleVersion.create({
+      data: {
+        ruleId,
+        version: nextVersion,
+        rulesetVersion: dto.rulesetVersion ?? `rs-${effectiveFrom.toISOString().slice(0, 10)}`,
+        effectiveDate: effectiveFrom,
+        effectiveTo: dto.effectiveTo ? new Date(dto.effectiveTo) : null,
+        condition,
+        outcome: dto.outcome,
+        reasonCode: dto.reasonCode ?? rule.code,
+        text: dto.text ?? rule.handling,
+        publishedBy: actor,
+      },
+    });
+
+    return version;
+  }
+
+  async retire(ruleId: string, dto: RetireRuleDto, actor: string) {
+    const db = this.requireDb();
+    const rule = await db.raw.rule.findFirst({ where: { id: ruleId, deletedAt: null } });
+    if (!rule) throw new NotFoundException(`Rule ${ruleId} not found`);
+
+    const updated = await db.raw.rule.update({
+      where: { id: ruleId },
+      data: {
+        status: RuleStatus.RETIRED,
+        effectiveTo: new Date(dto.effectiveTo),
+        updatedBy: actor,
+        provenance: dto.reason
+          ? `${rule.provenance}\nRetired: ${dto.reason}`
+          : rule.provenance,
+      },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+    });
+    return serializeRule(updated);
+  }
+
+  async evaluate(dto: EvaluateRulesDto) {
+    const result = await this.evaluator.evaluate({
+      workflowStep: dto.workflowStep,
+      tenantId: dto.tenantId,
+      payer: dto.payer,
+      procedureCode: dto.procedureCode,
+      encounterClass: dto.encounterClass,
+      facilityId: dto.facilityId,
+      facts: dto.facts ?? {},
+      asOf: dto.asOfDate ? new Date(dto.asOfDate) : new Date(),
+    });
+    return {
+      outcome: result.outcome,
+      asOf: result.asOf,
+      needsEscalation: result.needsEscalation,
+      decisions: result.decisions,
+      conflicts: result.conflicts,
+      skipped: result.skipped,
+      matches: result.matches.map((m) => ({
+        code: m.rule.code,
+        specificity: m.specificity,
+        outcome: m.outcome,
+        handling: m.rule.handling,
+        source: m.rule.source,
+      })),
+    };
+  }
+
+  async listConflicts(workflowStep?: string) {
+    const db = this.requireDb();
+    const rows = await db.raw.rule.findMany({
+      where: {
+        status: RuleStatus.ACTIVE,
+        deletedAt: null,
+        ...(workflowStep ? { workflowStep } : {}),
+      },
+    });
+    const scoreable = rows.map((r) => this.toScoreable(r));
+    return this.evaluator.auditConflicts(scoreable);
+  }
+
+  async listBrvr() {
+    const db = this.requireDb();
+    const rows = await db.raw.brvrRule.findMany({ orderBy: { eclVrId: 'asc' } });
+    return rows.map(serializeBrvr);
+  }
+
+  /**
+   * WP-106 — mint a Learned rule in UNDER_REVIEW quarantine.
+   * Only agent-gap / new-payer-rule categories may mint.
+   */
+  async promoteLearned(dto: PromoteLearnedRuleDto, actor: string) {
+    const db = this.requireDb();
+    const resolution = await db.raw.divergenceResolution.findUnique({
+      where: { id: dto.divergenceResolutionId },
+      include: { resolutionCategory: true, divergence: true },
+    });
+    if (!resolution) {
+      throw new NotFoundException('Divergence resolution not found');
+    }
+    if (resolution.createdRuleId) {
+      const existing = await this.get(resolution.createdRuleId);
+      return { created: false, rule: existing };
+    }
+    const categoryKey = resolution.resolutionCategory.key;
+    if (
+      !resolution.resolutionCategory.rulesEngineChange &&
+      !isRulesEngineChangeCategory(categoryKey)
+    ) {
+      throw new UnprocessableEntityException(
+        `category '${categoryKey}' is not flagged rules_engine_change`,
+      );
+    }
+
+    const draft = dto.draft;
+    try {
+      this.evaluator.validate(draft.condition ?? '');
+    } catch (err) {
+      throw new BadRequestException((err as Error).message);
+    }
+
+    const proposed = this.toScoreable({
+      id: '00000000-0000-0000-0000-000000000000',
+      code: draft.code,
+      source: RuleSource.LEARNED,
+      tenantId: resolution.tenantId,
+      payer: draft.selector.payerId ?? resolution.divergence.payer,
+      workflowStep: draft.selector.workflowStep,
+      scope: draft.scope ?? draft.code,
+      condition: draft.condition ?? '',
+      handling: draft.handling,
+      status: RuleStatus.UNDER_REVIEW,
+      procedureCodes: draft.selector.procedureCodes ?? [],
+      encounterClass: draft.selector.encounterClass ?? null,
+      facilityId: draft.selector.facilityId ?? null,
+      effectiveFrom: draft.effectiveFrom ? new Date(draft.effectiveFrom) : null,
+      effectiveTo: draft.effectiveTo ? new Date(draft.effectiveTo) : null,
+    });
+
+    // Conflict check against Active rules — quarantine still must not contradict them.
+    await this.assertNoConflicts({ ...proposed, status: RuleStatus.ACTIVE });
+
+    const created = await db.raw.$transaction(async (tx) => {
+      const rule = await tx.rule.create({
+        data: {
+          tenantId: resolution.tenantId,
+          code: draft.code,
+          source: RuleSource.LEARNED,
+          payer: draft.selector.payerId ?? resolution.divergence.payer,
+          workflowStep: draft.selector.workflowStep,
+          scope: draft.scope ?? draft.code,
+          condition: draft.condition ?? '',
+          handling: draft.handling,
+          provenance: `WP-106 learned. divergence=${resolution.divergenceId} resolution=${resolution.id}`,
+          status: RuleStatus.UNDER_REVIEW,
+          addedFrom: String(resolution.divergenceId),
+          procedureCodes: draft.selector.procedureCodes ?? [],
+          encounterClass: draft.selector.encounterClass ?? null,
+          facilityId: draft.selector.facilityId ?? null,
+          effectiveFrom: draft.effectiveFrom ? new Date(draft.effectiveFrom) : null,
           createdBy: actor,
           updatedBy: actor,
-        };
-    rule.workflowStep = step;
-    rule.scope = dto.scope ?? rule.scope;
-    rule.condition = dto.condition ?? '';
-    rule.handling = dto.handling;
-    rule.payer = dto.payer || null;
-    rule.provenance = dto.provenance || rule.provenance || 'Medexa business rule';
-    rule.source = RULE_SOURCES.MEDEXA;
-    rule.status = RULE_STATUS.ACTIVE;
-    rule.effectiveFrom = dto.effectiveFrom ?? rule.effectiveFrom ?? toDateOnly(new Date());
-    rule.effectiveTo = dto.effectiveTo ?? rule.effectiveTo;
-    rule.updatedBy = actor;
-    try {
-      validateNoConflicts(rule, this.catalog.snapshot().executable);
-    } catch (err) {
-      if (err instanceof RuleConflictError) {
-        throw new ConflictException({
-          message: err.message,
-          conflicts: err.conflicts.map(describeConflict),
-        });
-      }
-      throw err;
-    }
-    this.catalog.saveRule(rule);
-    await this.sync.persistRule(rule);
-
-    const prior = this.catalog.listVersions(rule.id);
-    const nextVersion = (prior[0]?.version ?? 0) + 1;
-    const effectiveDate = rule.effectiveFrom || toDateOnly(new Date());
-    if (prior[0] && !prior[0].effectiveTo) {
-      prior[0].effectiveTo = yesterday(effectiveDate);
-      await this.sync.persistVersion(prior[0]);
-    }
-    const version = {
-      id: randomUUID(),
-      ruleId: rule.id,
-      version: nextVersion,
-      rulesetVersion: `${rule.code}.v${nextVersion}`,
-      effectiveDate,
-      effectiveTo: rule.effectiveTo,
-      condition: rule.condition,
-      outcome: outcomeFromHandling(rule.handling, dto.outcome),
-      reasonCode: dto.reasonCode ?? '',
-      text: rule.handling,
-    };
-    this.catalog.saveVersion(version);
-    await this.sync.persistVersion(version);
-    return { rule: this.toDto(rule), created: !existing, version };
-  }
-
-  async retire(id: string, actor: string) {
-    const rule = this.catalog.getRule(id);
-    if (!rule) throw new NotFoundException('Rule not found');
-    rule.status = RULE_STATUS.RETIRED;
-    rule.effectiveTo = toDateOnly(new Date());
-    rule.updatedBy = actor;
-    this.catalog.saveRule(rule);
-    await this.sync.persistRule(rule);
-    return this.toDto(rule);
-  }
-
-  async activate(id: string, actor: string) {
-    try {
-      const rule = activateLearnedRule(this.catalog, id, actor);
-      await this.sync.persistRule(rule);
-      if (this.catalog.listVersions(rule.id).length === 0) {
-        const version = {
-          id: randomUUID(),
-          ruleId: rule.id,
-          version: 1,
-          rulesetVersion: `${rule.code}.v1`,
-          effectiveDate: rule.effectiveFrom || toDateOnly(new Date()),
-          effectiveTo: rule.effectiveTo,
-          condition: rule.condition,
-          outcome: outcomeFromHandling(rule.handling),
-          reasonCode: '',
-          text: rule.handling,
-        };
-        this.catalog.saveVersion(version);
-        await this.sync.persistVersion(version);
-      }
-      return this.toDto(rule);
-    } catch (err) {
-      this.rethrowLearned(err);
-    }
-  }
-
-  async evaluate(dto: EvaluateRulesDto, tenantId: string | null) {
-    const result = this.evaluator.evaluate({
-      workflowStep: dto.workflowStep,
-      ruleSetKey: dto.ruleSetKey,
-      tenantId,
-      payer: dto.payer,
-      facts: dto.facts ?? {},
-      asOf: dto.asOf,
-      includeAdmission: dto.includeAdmission,
-    });
-    if (dto.caseId) {
-      await this.sync.persistLayerResults(tenantId, dto.caseId, result.asOf, result.evaluation.layers);
-    }
-    return {
-      outcome: result.layerOutcome,
-      decision: result.outcome,
-      asOf: result.asOf,
-      layers: result.evaluation.layers,
-      citations: result.evaluation.layers.flatMap((l) => l.citations),
-      skipped: result.evaluation.layers.flatMap((l) => l.skipped),
-      needsEscalation: result.evaluation.layers.some((l) => l.escalate),
-      deterministic: true as const,
-    };
-  }
-
-  conflicts(tenantId?: string | null) {
-    return auditRuleset(this.catalog.snapshot().executable, tenantId).map((c) => ({
-      codes: [c.left.code, c.right.code],
-      detail: describeConflict(c),
-      overlapStart: c.overlapStart,
-      overlapEnd: c.overlapEnd,
-    }));
-  }
-
-  async promote(dto: PromoteLearnedDto, actor: string) {
-    const resolution = this.catalog.getResolution(dto.resolutionId);
-    if (!resolution) throw new NotFoundException('Divergence resolution not found');
-    try {
-      const result = promoteDivergenceResolution(this.catalog, resolution, {
-        code: dto.draft.code,
-        workflowStep: normalizeWorkflowStep(dto.draft.workflowStep) ?? dto.draft.workflowStep,
-        scope: dto.draft.scope ?? '',
-        condition: dto.draft.condition ?? '',
-        handling: dto.draft.handling,
-        payer: dto.draft.payer,
-        effectiveFrom: dto.draft.effectiveFrom,
-      }, actor);
-      await this.sync.persistRule(result.rule);
-      const updated = this.catalog.getResolution(resolution.id)!;
-      await this.sync.persistResolution(updated);
-      return { rule: this.toDto(result.rule), created: result.created };
-    } catch (err) {
-      this.rethrowLearned(err);
-    }
-  }
-
-  async resolveDivergence(dto: ResolveDivergenceDto, actor: string) {
-    const category = this.catalog.getCategory(dto.categoryKey);
-    if (!category) throw new UnprocessableEntityException(`unknown resolution category '${dto.categoryKey}'`);
-    const divergence = {
-      id: randomUUID(),
-      tenantId: dto.tenantId,
-      caseId: dto.caseId ?? null,
-      agent: dto.agent,
-      payer: dto.payer,
-      status: 'RESOLVED',
-    };
-    const resolution = {
-      id: randomUUID(),
-      tenantId: dto.tenantId,
-      divergenceId: divergence.id,
-      categoryKey: dto.categoryKey,
-      notes: dto.notes ?? '',
-      rulesEngineChange: category.rulesEngineChange,
-      createdRuleId: null as string | null,
-      resolvedBy: actor,
-    };
-    this.catalog.saveDivergence(divergence);
-    this.catalog.saveResolution(resolution);
-    await this.sync.persistDivergence(divergence);
-    await this.sync.persistResolution(resolution);
-    return { divergence, resolution, mintsRule: category.rulesEngineChange };
-  }
-
-  listBrvr() {
-    return this.catalog.listBrvr();
-  }
-
-  async importBrvr(dto: ImportBrvrDto) {
-    const results = [];
-    for (const entry of dto.entries) {
-      const saved = this.catalog.saveBrvr({
-        id: randomUUID(),
-        eclVrId: entry.eclVrId,
-        object: entry.object,
-        element: entry.element,
-        rule: entry.rule,
-        transactions: entry.transactions,
-        local: entry.local ?? false,
+          versions: {
+            create: {
+              version: 1,
+              rulesetVersion: `learned-${new Date().toISOString().slice(0, 10)}`,
+              effectiveDate: new Date(),
+              condition: draft.condition ?? '',
+              outcome: draft.outcome ?? RuleLayerOutcome.FAIL,
+              reasonCode: draft.reasonCode ?? draft.code,
+              text: draft.text ?? draft.handling,
+              publishedBy: actor,
+            },
+          },
+        },
+        include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
       });
-      await this.sync.persistBrvr(saved.row);
-      results.push(saved);
-    }
-    return { imported: results.length, skippedOfficial: results.filter((r) => r.skippedOfficial).length };
+
+      await tx.divergenceResolution.update({
+        where: { id: resolution.id },
+        data: { createdRuleId: rule.id, rulesEngineChange: true },
+      });
+
+      return rule;
+    });
+
+    return { created: true, rule: serializeRule(created) };
   }
 
-  categories() {
-    return this.catalog.listCategories();
+  /** Human checkpoint: UNDER_REVIEW → Active after conflict re-check. */
+  async activateLearned(ruleId: string, actor: string) {
+    const db = this.requireDb();
+    const rule = await db.raw.rule.findFirst({ where: { id: ruleId, deletedAt: null } });
+    if (!rule) throw new NotFoundException(`Rule ${ruleId} not found`);
+    if (rule.status === RuleStatus.ACTIVE) return serializeRule({ ...rule, versions: [] });
+    if (rule.status !== RuleStatus.UNDER_REVIEW) {
+      throw new UnprocessableEntityException(
+        `Only Under review rules can activate (got ${rule.status})`,
+      );
+    }
+
+    await this.assertNoConflicts(this.toScoreable({ ...rule, status: RuleStatus.ACTIVE }));
+
+    const updated = await db.raw.rule.update({
+      where: { id: ruleId },
+      data: { status: RuleStatus.ACTIVE, updatedBy: actor },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+    });
+    return serializeRule(updated);
   }
 
-  private rethrowLearned(err: unknown): never {
-    if (err instanceof RuleConflictError) {
-      throw new ConflictException({ message: err.message, conflicts: err.conflicts.map(describeConflict) });
+  private async assertNoConflicts(proposed: ScoreableRule) {
+    if (!this.prisma?.enabled) return;
+    const siblings = await this.prisma.raw.rule.findMany({
+      where: {
+        status: RuleStatus.ACTIVE,
+        deletedAt: null,
+        workflowStep: proposed.workflowStep,
+        NOT: { code: proposed.code },
+      },
+    });
+    const conflicts = this.evaluator.conflictsFor(
+      proposed,
+      siblings.map((s) => this.toScoreable(s)),
+    );
+    if (conflicts.length) {
+      throw new ConflictException({
+        code: 'RULE_CONFLICT',
+        detail: new RuleConflictError(conflicts).message,
+        conflicts,
+      });
     }
-    if (err instanceof NotRulesEngineChange || err instanceof DraftInvalid || err instanceof PromotionError) {
-      throw new UnprocessableEntityException(err.message);
-    }
-    throw err;
   }
 
-  private toDto(rule: ExecutableRule) {
+  private toScoreable(rule: {
+    id: string;
+    code: string;
+    source: string;
+    tenantId?: string | null;
+    payer?: string | null;
+    workflowStep: string;
+    scope: string;
+    condition: string;
+    handling: string;
+    status: string;
+    procedureCodes?: string[];
+    encounterClass?: string | null;
+    facilityId?: string | null;
+    effectiveFrom?: Date | null;
+    effectiveTo?: Date | null;
+    deletedAt?: Date | null;
+  }): ScoreableRule {
     return {
       id: rule.id,
       code: rule.code,
       source: rule.source,
-      kind: rule.kind,
+      tenantId: rule.tenantId,
       payer: rule.payer,
       workflowStep: rule.workflowStep,
       scope: rule.scope,
       condition: rule.condition,
       handling: rule.handling,
       status: rule.status,
-      addedFrom: rule.addedFrom,
+      procedureCodes: rule.procedureCodes ?? [],
+      encounterClass: rule.encounterClass,
+      facilityId: rule.facilityId,
       effectiveFrom: rule.effectiveFrom,
       effectiveTo: rule.effectiveTo,
-      provenance: rule.provenance,
+      deletedAt: rule.deletedAt,
     };
   }
 }

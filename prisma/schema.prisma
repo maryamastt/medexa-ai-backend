@@ -10,7 +10,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// ─── Persistence enums (LLD DB vocabulary — not API Spec) ───────────
+// ─── Persistence enums (LLD / Django DB vocabulary — not API Spec) ───────────
 
 enum ClaimSubmissionStatus {
   Scrubbing
@@ -68,6 +68,7 @@ enum DiagnosisType {
 enum ActivityCodeSystem {
   CPT
   DHA
+  DDC
 }
 
 /// LLD §3.3.3 / API Spec §5.3 encounter class.
@@ -217,8 +218,25 @@ model Tenant {
   edchCorrelations          EdchCorrelation[]
   edchInboundMessages       EdchInboundMessage[]
   quarantinedResources      QuarantinedResource[]
+  preauthReviews            PreauthReview[]
+  outboxEvents              OutboxEvent[]
 
   @@map("tenant")
+}
+
+model OutboxEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  topic     String   @db.VarChar(128)
+  payload   Json
+  published Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, published, createdAt])
+  @@map("outbox_event")
 }
 
 /// Global eClaimLink payer registry (no tenant).
@@ -822,7 +840,7 @@ model ScrubFinding {
   id                String        @id @default(uuid()) @db.Uuid
   tenantId          String        @map("tenant_id") @db.Uuid
   claimSubmissionId String        @map("claim_submission_id") @db.Uuid
-  /// FK to BrvrRule.eclVrId (LLD to_field=ecl_vr_id).
+  /// FK to BrvrRule.eclVrId (LLD / Django to_field=ecl_vr_id).
   brvrRuleId        String        @map("brvr_rule_id")
   object            String
   element           String?
@@ -1148,10 +1166,45 @@ model RegulatoryRule {
   penaltyNote  String?  @map("penalty_note")
   authority    String   @default("DHA") @db.VarChar(16)
   custom       Boolean  @default(false)
+
+  /// ---- L2 executable criterion (finding C7) ----
+  ///
+  /// Without these six columns the regulatory layer had nothing to evaluate, so
+  /// it pushed Pass for every row and its own `hasFail` branch was unreachable.
+  /// The DHA/NABIDH layer the HLD gives precedence over Medexa business rules
+  /// could not object to anything.
+  ///
+  /// `criteria` holds a `Criterion` tree (see rules/domain/criterion.ts): a
+  /// Json column rather than a relational decomposition because the tree is
+  /// arbitrarily nested boolean algebra, is read whole or not at all, and is
+  /// versioned as a unit. Null means "unconditional" — many NABIDH obligations
+  /// are flat requirements with no predicate.
+  criteria      Json?
+  /// PROHIBITION: a satisfied criterion is a violation.
+  /// OBLIGATION: an unsatisfied criterion is a violation.
+  /// Explicit rather than inferred — finding H6 showed that one boolean forced
+  /// to mean both "triggers a requirement" and "exempts from one" inverted three
+  /// acceptance cases.
+  polarity      String    @default("OBLIGATION") @db.VarChar(16)
+  /// BLOCKING violations fail the layer; ADVISORY violations warn.
+  severity      String    @default("BLOCKING") @db.VarChar(16)
+  /// Active | Under review | Retired (RuleStatus). Only Active participates —
+  /// the SOW is explicit that retired and unreviewed rules must not decide.
+  status        String    @default("Active") @db.VarChar(16)
+  /// Effective-date window. Null = open-ended. HLD §7 requires the effective
+  /// date on every decision record, which is impossible without storing it.
+  effectiveFrom DateTime? @map("effective_from")
+  effectiveTo   DateTime? @map("effective_to")
+
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@index([category])
+  /// Supports the scoped, status-and-date-filtered load in
+  /// `regulatory-layer.service.ts`. The previous query was an unfiltered
+  /// `findMany` over the whole table on every assessment.
+  @@index([status, category])
+  @@index([status, effectiveFrom, effectiveTo])
   @@map("regulatory_rule")
 }
 
@@ -1337,6 +1390,9 @@ model NoteSection {
   @@map("note_section")
 }
 
+/// WP-173 / API §5.6 — order is the auth subject (one visit → many orders → many auth states).
+/// Release gate (enforced in app + SQL CHECK in migration): Required cannot be Released
+/// without authorization_number.
 model ServiceOrder {
   id                  String    @id @default(uuid()) @db.Uuid
   tenantId            String    @map("tenant_id") @db.Uuid
@@ -1347,10 +1403,17 @@ model ServiceOrder {
   description         String
   orderedById         String    @map("ordered_by") @db.Uuid
   orderedAt           DateTime  @map("ordered_at")
-  authRequirement     String    @default("UNABLE_TO_DETERMINE") @map("auth_requirement") @db.VarChar(32)
-  authRequestId       String?   @map("auth_request_id") @db.Uuid
+  authRequirement     String    @default("UnableToDetermine") @map("auth_requirement") @db.VarChar(32)
   authorizationNumber String?   @map("authorization_number")
-  releaseState        String    @default("BLOCKED") @map("release_state") @db.VarChar(32)
+  releaseState        String    @default("Blocked") @map("release_state") @db.VarChar(32)
+  /// Stable ReleaseGateCode from `preauth/domain/release-gate.ts`, plus its
+  /// human reason. HLD §7 requires the reason code on the decision record, and
+  /// the gate's own code is the only value that cannot drift from the decision
+  /// that produced it. Persisted on the order because the order is what the
+  /// scheduling desk looks at when it wants to know why work is held.
+  releaseBlockCode    String?   @map("release_block_code") @db.VarChar(48)
+  releaseBlockReason  String?   @map("release_block_reason")
+  releaseEvaluatedAt  DateTime? @map("release_evaluated_at")
   patientNotifiedAt   DateTime? @map("patient_notified_at")
   patientDecision     String?   @map("patient_decision") @db.VarChar(32)
   isTimeBased         Boolean   @default(false) @map("is_time_based")
@@ -1371,9 +1434,11 @@ model ServiceOrder {
   note                  ConsultationNote?      @relation(fields: [noteId], references: [id], onDelete: SetNull)
   cptCode               DictCpt                @relation(fields: [code], references: [code], onDelete: Restrict)
   orderedBy             AppUser                @relation("OrderedServices", fields: [orderedById], references: [id], onDelete: Restrict)
-  authRequest           AuthorizationRequest?  @relation("AuthRequestGated", fields: [authRequestId], references: [id], onDelete: SetNull)
-  authorizationRequests AuthorizationRequest[] @relation("ServiceOrderAuthRequests")
+  /// Multiple versions of AuthorizationRequest may point at this order for event-sourced assessment.
+  authorizationRequests AuthorizationRequest[]
 
+  @@index([tenantId, visitId])
+  @@index([tenantId, releaseState])
   @@map("service_order")
 }
 
@@ -1594,18 +1659,25 @@ model EligibilityReview {
   @@map("eligibility_review")
 }
 
+/// API §5.6 / WP-173 — exactly one AuthorizationRequest per ServiceOrder.
+/// API caseId is derived via order → visit → case (not stored here).
 model AuthorizationRequest {
   id                  String    @id @default(uuid()) @db.Uuid
   tenantId            String    @map("tenant_id") @db.Uuid
-  serviceOrderId      String?   @map("service_order_id") @db.Uuid
+  serviceOrderId      String    @map("service_order_id") @db.Uuid
   requirement         String    @db.VarChar(32)
-  reviewStatus        String    @default("PENDING") @map("review_status") @db.VarChar(32)
-  submissionStatus    String    @default("NOT_READY") @map("submission_status") @db.VarChar(32)
-  payerDecision       String    @default("PENDING") @map("payer_decision") @db.VarChar(32)
+  reviewStatus        String    @default("Pending") @map("review_status") @db.VarChar(32)
+  submissionStatus    String    @default("NotReady") @map("submission_status") @db.VarChar(32)
+  payerDecision       String    @default("Pending") @map("payer_decision") @db.VarChar(32)
+  decisionCode        String?   @map("decision_code") @db.VarChar(64)
+  readinessScore      Int?      @map("readiness_score")
+  version             Int       @default(1)
+  eTag                String    @default(uuid()) @map("e_tag") @db.Uuid
   expiresAt           DateTime? @map("expires_at")
   approvalLikelihood  Int?      @map("approval_likelihood")
   topFactors          Json      @default("[]") @map("top_factors")
   missingDocuments    Json      @default("[]") @map("missing_documents")
+  necessityNarrative  String    @default("") @map("necessity_narrative")
   fhirClaimresponseId String?   @map("fhir_claimresponse_id")
   createdBy           String    @default("") @map("created_by") @db.VarChar(128)
   updatedBy           String    @default("") @map("updated_by") @db.VarChar(128)
@@ -1614,13 +1686,12 @@ model AuthorizationRequest {
   deletedAt           DateTime? @map("deleted_at")
 
   tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  serviceOrder         ServiceOrder?         @relation("ServiceOrderAuthRequests", fields: [serviceOrderId], references: [id], onDelete: Cascade)
-  gatedServiceOrders   ServiceOrder[]        @relation("AuthRequestGated")
+  serviceOrder         ServiceOrder          @relation(fields: [serviceOrderId], references: [id], onDelete: Cascade)
   ruleLayerResults     RuleLayerResult[]
   documentRequirements DocumentRequirement[]
+  preauthReviews       PreauthReview[]
 
   @@index([tenantId, reviewStatus])
-  @@index([tenantId, serviceOrderId])
   @@map("authorization_request")
 }
 
@@ -1630,8 +1701,12 @@ model RuleLayerResult {
   authorizationRequestId String    @map("authorization_request_id") @db.Uuid
   layer                  String    @db.VarChar(32)
   outcome                String    @db.VarChar(32)
-  ruleId                 String    @map("rule_id") @db.Uuid
-  ruleVersionId          String?   @map("rule_version_id") @db.Uuid
+  sourceRegister         String    @map("source_register") @db.VarChar(64)
+  ruleKey                String    @map("rule_key") @db.VarChar(128)
+  version                String?   @db.VarChar(32)
+  effectiveDate          DateTime? @map("effective_date")
+  overrideStatus         String?   @map("override_status") @db.VarChar(32)
+  inputsGiven            Json?     @map("inputs_given")
   reason                 String    @default("")
   evaluatedAt            DateTime  @default(now()) @map("evaluated_at")
   createdBy              String    @default("") @map("created_by") @db.VarChar(128)
@@ -1642,10 +1717,12 @@ model RuleLayerResult {
 
   tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   authorizationRequest AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: Cascade)
-  rule                 Rule                 @relation(fields: [ruleId], references: [id], onDelete: Restrict)
-  ruleVersion          RuleVersion?         @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict)
+  rule                 Rule?                @relation(fields: [ruleId], references: [id])
+  ruleId               String?              @db.Uuid
+  ruleVersion          RuleVersion?         @relation(fields: [ruleVersionId], references: [id])
+  ruleVersionId        String?              @db.Uuid
 
-  @@unique([authorizationRequestId, layer, ruleId], name: "uniq_rule_layer_result_request_layer_rule")
+  @@unique([authorizationRequestId, layer, sourceRegister, ruleKey], name: "uniq_rule_layer_result_request_layer_rule")
   @@index([authorizationRequestId, layer])
   @@map("rule_layer_result")
 }
@@ -1655,8 +1732,12 @@ model DocumentRequirement {
   tenantId               String    @map("tenant_id") @db.Uuid
   authorizationRequestId String    @map("authorization_request_id") @db.Uuid
   label                  String
-  state                  String    @default("MISSING") @db.VarChar(32)
+  /// API DocumentRequirement.kind (Imaging | Lab | Referral | Other).
+  kind                   String    @default("Other") @db.VarChar(32)
+  state                  String    @default("Missing") @db.VarChar(32)
   note                   String?
+  /// Optional RuleCitation JSON: { ruleId, source, version?, outcome? }.
+  requiredBy             Json?     @map("required_by")
   supportingDocId        String?   @map("supporting_doc_id") @db.Uuid
   createdBy              String    @default("") @map("created_by") @db.VarChar(128)
   updatedBy              String    @default("") @map("updated_by") @db.VarChar(128)
@@ -1672,21 +1753,48 @@ model DocumentRequirement {
   @@map("document_requirement")
 }
 
+model PreauthReview {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  authorizationRequestId String   @map("authorization_request_id") @db.Uuid
+  actorId                String   @map("actor_id") @db.Uuid
+  decision               String   @db.VarChar(32)
+  rationale              String?
+  taskToken              String?  @map("task_token")
+  reviewedAt             DateTime @default(now()) @map("reviewed_at")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  authorizationRequest AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, authorizationRequestId])
+  @@map("preauth_review")
+}
+
+/// WP-62 policy table — GLOBAL (no tenant). Empty-string payer = default/agnostic row.
 model PriorAuthPolicy {
-  id           String    @id @default(uuid()) @db.Uuid
-  payer        String?
-  serviceCode  String    @map("service_code")
-  serviceLabel String    @map("service_label")
-  requirement  String    @db.VarChar(32)
-  condition    String?
-  requiredDocs Json      @default("[]") @map("required_docs")
-  policyRef    String    @map("policy_ref")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
-  deletedAt    DateTime? @map("deleted_at")
+  id                        String    @id @default(uuid()) @db.Uuid
+  /// Use "" (not NULL) for payer-agnostic defaults so UNIQUE(payer, service_code) works.
+  payer                     String    @default("")
+  serviceCode               String    @map("service_code")
+  serviceLabel              String    @map("service_label")
+  requirement               String    @db.VarChar(32)
+  condition                 String?
+  conditionEffect           String?   @map("condition_effect") @db.VarChar(32)
+  manualVerificationContact String?   @map("manual_verification_contact")
+  requiredDocs              Json      @default("[]") @map("required_docs")
+  policyRef                 String    @map("policy_ref")
+  status                    String    @default("ACTIVE") @db.VarChar(32)
+  effectiveFrom             DateTime? @map("effective_from") @db.Date
+  effectiveTo               DateTime? @map("effective_to") @db.Date
+  createdAt                 DateTime  @default(now()) @map("created_at")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+  deletedAt                 DateTime? @map("deleted_at")
 
   cptCode DictCpt @relation(fields: [serviceCode], references: [code], onDelete: Restrict)
 
+  @@unique([payer, serviceCode], name: "uniq_prior_auth_policy_payer_service")
   @@index([serviceCode])
   @@map("prior_auth_policy")
 }
@@ -2450,6 +2558,19 @@ model ShadowComparison {
   agentDecision String   @map("agent_decision")
   isDivergence  Boolean  @map("is_divergence")
   resolved      Boolean  @default(false)
+  /// Scoping keys for the (agent × payer) drift window, denormalised so recent
+  /// accuracy is a single indexed read rather than a join through Case.
+  /// Nullable: rows predating 20260827160000_drift_detection have no
+  /// attribution, and an unattributable observation must not count as evidence
+  /// for a payer it may not belong to.
+  payer         String?  @db.VarChar(128)
+  agentId       String?  @map("agent_id") @db.VarChar(64)
+  /// Procedure the disagreement was about. Divergence-driven rule proposals group
+  /// by (payer × procedure × direction), and the code lived two joins away on the
+  /// service order. Nullable for the same reason as `payer`: an observation that
+  /// cannot be attributed to a procedure must not become evidence for a rule
+  /// change about one.
+  procedureCode String?  @map("procedure_code") @db.VarChar(32)
   detectedAt    DateTime @map("detected_at")
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
@@ -2460,6 +2581,7 @@ model ShadowComparison {
 
   @@index([tenantId, caseId])
   @@index([tenantId, isDivergence, resolved])
+  @@index([tenantId, agentId, payer, detectedAt], map: "shadow_comparison_window_idx")
   @@map("shadow_comparison")
 }
 
@@ -2517,6 +2639,13 @@ model GraduationCell {
   mode      String   @default("SHADOW") @db.VarChar(32)
   accuracy  Decimal  @db.Decimal(5, 2)
   cases     Int      @default(0)
+  /// Refractory period after an automatic demotion: no promotion until `cases`
+  /// reaches this value. A case count and not a timestamp — a wall-clock hold
+  /// expires over a quiet weekend without a single new observation, which would
+  /// restore authority on the strength of no evidence.
+  holdUntilCases Int? @map("hold_until_cases")
+  /// Operator-facing only; nothing reads it to make a decision.
+  demotedAt DateTime? @map("demoted_at")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -2544,26 +2673,36 @@ model LearningEvent {
   @@map("learning_event")
 }
 
+/// Group K business/learned rule — LLD §3.3.10. source is Medexa|Learned only;
+/// BRVR / regulatory / admission live in sibling tables. API CitationSource maps at the edge.
 model Rule {
-  id            String    @id @default(uuid()) @db.Uuid
-  tenantId      String?   @map("tenant_id") @db.Uuid
-  code          String
-  source        String    @default("MEDEXA") @db.VarChar(32)
-  payer         String?
-  workflowStep  String    @map("workflow_step") @db.VarChar(32)
-  scope         String
-  condition     String    @default("")
-  handling      String
-  provenance    String
-  status        String    @default("ACTIVE") @db.VarChar(32)
-  addedFrom     String?   @map("added_from")
-  effectiveFrom DateTime? @map("effective_from") @db.Date
-  effectiveTo   DateTime? @map("effective_to") @db.Date
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
-  createdBy     String    @default("") @map("created_by") @db.VarChar(128)
-  updatedBy     String    @default("") @map("updated_by") @db.VarChar(128)
-  deletedAt     DateTime? @map("deleted_at")
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String?   @map("tenant_id") @db.Uuid
+  code           String
+  source         String    @default("Medexa") @db.VarChar(32)
+  payer          String?
+  workflowStep   String    @map("workflow_step") @db.VarChar(32)
+  scope          String
+  condition      String    @default("")
+  handling       String
+  provenance     String
+  /// LLD: Active | Under review | Retired. Matcher only loads Active.
+  status         String    @default("Active") @db.VarChar(32)
+  addedFrom      String?   @map("added_from")
+  /// API RuleSelector.procedureCodes — empty = any procedure.
+  procedureCodes String[]  @default([]) @map("procedure_codes")
+  /// API RuleSelector.encounterClass (Outpatient|Inpatient|…).
+  encounterClass String?   @map("encounter_class") @db.VarChar(32)
+  /// API RuleSelector.facilityId — null = any facility.
+  facilityId     String?   @map("facility_id") @db.Uuid
+  effectiveFrom  DateTime? @map("effective_from") @db.Date
+  effectiveTo    DateTime? @map("effective_to") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  createdBy      String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy      String    @default("") @map("updated_by") @db.VarChar(128)
+  /// Prefer status=Retired + effectiveTo over hard delete.
+  deletedAt      DateTime? @map("deleted_at")
 
   tenant                Tenant?                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   versions              RuleVersion[]
@@ -2575,6 +2714,7 @@ model Rule {
   @@unique([tenantId, code], name: "uniq_rule_tenant_code")
   @@index([payer, workflowStep])
   @@index([status])
+  @@index([workflowStep, status])
   @@map("rule")
 }
 
@@ -2603,20 +2743,21 @@ model RuleVersion {
 }
 
 model AdmissionRule {
-  id         String   @id @default(uuid()) @db.Uuid
-  tenantId   String?  @map("tenant_id") @db.Uuid
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String?   @map("tenant_id") @db.Uuid
   code       String
   payer      String
   scope      String
-  condition  String   @default("")
+  condition  String    @default("")
   handling   String
   provenance String
-  status     String   @default("ACTIVE") @db.VarChar(32)
-  addedFrom  String?  @map("added_from")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
-  createdBy  String   @default("") @map("created_by") @db.VarChar(128)
-  updatedBy  String   @default("") @map("updated_by") @db.VarChar(128)
+  status     String    @default("Active") @db.VarChar(32)
+  addedFrom  String?   @map("added_from")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  createdBy  String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy  String    @default("") @map("updated_by") @db.VarChar(128)
+  deletedAt  DateTime? @map("deleted_at")
 
   tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

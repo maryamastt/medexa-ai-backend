@@ -41,3 +41,24 @@ Medexa-Proposed-Architecture-Diagram-V3.png
 # src/modules/demo_run/
 # scripts/demo-run-e2e.ts
 # scripts/seed-fe-demo-cases.ts
+
+# Local PDF / Big-4 text dumps (never commit)
+.pdf_extract/
+_extracted/
+*.pdf
+
+# ---------------------------------------------------------------------------
+# Agent working directory — CONTAINS CONFIDENTIAL SPEC EXTRACTS
+#
+# Ignored wholesale, not selectively. `.claude/work/` holds plain-text extracts
+# of Medexa-API-Specification.pdf and Medexa-LLD.pdf, and `.claude/context/`
+# holds condensed SOW / HLD / LLD context files. Those documents are marked
+# "COMMERCIAL IN CONFIDENCE — AST Middle East DMCC" and the SOW context file
+# says "Keep local". The `*.pdf` rule above covered the source documents but NOT
+# the .txt and .md extracts taken from them, so the confidential content was
+# committable while the file it came from was not.
+#
+# A narrower rule was tried first and rejected: every new subdirectory an agent
+# creates here would default to committable, and the failure mode is silent.
+# ---------------------------------------------------------------------------
+.claude/

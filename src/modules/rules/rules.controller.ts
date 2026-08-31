@@ -1,115 +1,147 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
-import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Scope } from '../../common/auth/scopes';
+import { RequireScopes } from '../../common/decorators/authz.decorator';
+import {
+  CreateRuleDto,
   EvaluateRulesDto,
-  PromoteLearnedDto,
-  PublishRuleDto,
-  ResolveDivergenceDto,
+  PromoteLearnedRuleDto,
+  PublishVersionDto,
+  RetireRuleDto,
 } from './dto/rules.dto';
 import { RulesService } from './rules.service';
 
-interface TenantContext {
-  id: string;
-}
-
-interface Actor {
-  id?: string;
-  email?: string;
-}
-
+/**
+ * Group K HTTP surface — API Spec §5.10 + BRVR browse + WP-106 promote/activate.
+ * Static paths are declared before `:ruleId` so Nest does not treat "evaluate" as a UUID.
+ *
+ * Authorization: the register is read widely and written narrowly. `rules:read`
+ * is the class default; every mutation names `rules:write`. Activation — the
+ * Under review → Active transition that lets an L3 learned rule start
+ * participating in determinations — additionally requires `preauth:approve`,
+ * because it is the human checkpoint the SOW puts on the learning loop, not an
+ * ordinary edit.
+ */
 @ApiTags('rules')
+@ApiBearerAuth()
 @Controller('rules')
+@RequireScopes(Scope.RULES_READ)
 export class RulesController {
-  constructor(private readonly service: RulesService) {}
+  constructor(private readonly rules: RulesService) {}
 
   @Get('status')
+  @ApiOperation({ summary: 'Group K module readiness' })
   status() {
-    return this.service.status();
+    return this.rules.status();
   }
 
   @Get()
-  @RequirePermission('rules:read')
+  @ApiOperation({ summary: 'List rules (API Spec §5.10)' })
   list(
-    @CurrentTenant() tenant: TenantContext,
+    @Query('status') status?: string,
+    @Query('source') source?: string,
     @Query('workflowStep') workflowStep?: string,
+    @Query('payer') payer?: string,
+    @Query('q') q?: string,
   ) {
-    return this.service.list(tenant?.id ?? null, workflowStep);
+    return this.rules.list({ status, source, workflowStep, payer, q });
   }
 
   @Get('conflicts')
-  @RequirePermission('rules:read')
-  conflicts(@CurrentTenant() tenant: TenantContext) {
-    return this.service.conflicts(tenant?.id ?? null);
+  @ApiOperation({ summary: 'Detect overlapping Active rules' })
+  conflicts(@Query('workflowStep') workflowStep?: string) {
+    return this.rules.listConflicts(workflowStep);
   }
 
-  @Get('categories')
-  @RequirePermission('rules:read')
-  categories() {
-    return this.service.categories();
+  @Get('brvr')
+  @ApiOperation({ summary: 'Browse BRVR registry (read-only)' })
+  brvr() {
+    return this.rules.listBrvr();
   }
 
   @Post('evaluate')
-  @RequirePermission('rules:read')
-  evaluate(@Body() dto: EvaluateRulesDto, @CurrentTenant() tenant: TenantContext) {
-    return this.service.evaluate(dto, tenant?.id ?? null);
-  }
-
-  @Post('publish')
-  @RequirePermission('rules:author')
-  publish(
-    @Body() dto: PublishRuleDto,
-    @CurrentTenant() tenant: TenantContext,
-    @CurrentUser() user: Actor,
-  ) {
-    return this.service.publish(dto, tenant?.id ?? null, user?.email || user?.id || 'system');
-  }
-
-  @Post()
-  @RequirePermission('rules:author')
-  create(
-    @Body() dto: PublishRuleDto,
-    @CurrentTenant() tenant: TenantContext,
-    @CurrentUser() user: Actor,
-  ) {
-    return this.service.publish(dto, tenant?.id ?? null, user?.email || user?.id || 'system');
+  @ApiOperation({ summary: 'Evaluate Active rules against a case context' })
+  evaluate(@Body() dto: EvaluateRulesDto) {
+    return this.rules.evaluate(dto);
   }
 
   @Post('learned/promote')
-  @RequirePermission('rules:author')
-  promote(@Body() dto: PromoteLearnedDto, @CurrentUser() user: Actor) {
-    return this.service.promote(dto, user?.email || user?.id || 'system');
+  @RequireScopes(Scope.RULES_WRITE)
+  @ApiOperation({ summary: 'WP-106 — mint Learned rule in Under review' })
+  @ApiHeader({ name: 'x-actor', required: false })
+  promoteLearned(
+    @Body() dto: PromoteLearnedRuleDto,
+    @Headers('x-actor') actor?: string,
+  ) {
+    return this.rules.promoteLearned(dto, actor ?? 'system');
   }
 
-  @Post('divergences/resolve')
-  @RequirePermission('rules:author')
-  resolve(@Body() dto: ResolveDivergenceDto, @CurrentUser() user: Actor) {
-    return this.service.resolveDivergence(dto, user?.email || user?.id || 'system');
+  @Post()
+  @RequireScopes(Scope.RULES_WRITE)
+  @ApiOperation({ summary: 'Create Medexa Active rule + v1' })
+  @ApiHeader({ name: 'x-actor', required: false })
+  @ApiHeader({ name: 'x-tenant-id', required: false })
+  create(
+    @Body() dto: CreateRuleDto,
+    @Headers('x-actor') actor?: string,
+    @Headers('x-tenant-id') tenantId?: string,
+  ) {
+    return this.rules.create(dto, actor ?? 'system', tenantId);
   }
 
-  @Get(':id/versions')
-  @RequirePermission('rules:read')
-  versions(@Param('id') id: string) {
-    return this.service.versions(id);
+  @Get(':ruleId')
+  @ApiOperation({ summary: 'Get one rule with versions' })
+  get(@Param('ruleId', ParseUUIDPipe) ruleId: string) {
+    return this.rules.get(ruleId);
   }
 
-  @Post(':id/retire')
-  @RequirePermission('rules:author')
-  retire(@Param('id') id: string, @CurrentUser() user: Actor) {
-    return this.service.retire(id, user?.email || user?.id || 'system');
+  @Get(':ruleId/versions')
+  @ApiOperation({ summary: 'List append-only rule versions' })
+  versions(@Param('ruleId', ParseUUIDPipe) ruleId: string) {
+    return this.rules.versions(ruleId);
   }
 
-  @Post(':id/activate')
-  @RequirePermission('rules:author')
-  activate(@Param('id') id: string, @CurrentUser() user: Actor) {
-    return this.service.activate(id, user?.email || user?.id || 'system');
+  @Post(':ruleId/versions')
+  @RequireScopes(Scope.RULES_WRITE)
+  @ApiOperation({ summary: 'Publish a new version (append-only)' })
+  @ApiHeader({ name: 'x-actor', required: false })
+  publishVersion(
+    @Param('ruleId', ParseUUIDPipe) ruleId: string,
+    @Body() dto: PublishVersionDto,
+    @Headers('x-actor') actor?: string,
+  ) {
+    return this.rules.publishVersion(ruleId, dto, actor ?? 'system');
   }
 
-  @Get(':id')
-  @RequirePermission('rules:read')
-  get(@Param('id') id: string) {
-    return this.service.get(id);
+  @Post(':ruleId/retire')
+  @RequireScopes(Scope.RULES_WRITE)
+  @ApiOperation({ summary: 'Retire a rule (set effectiveTo + Retired)' })
+  @ApiHeader({ name: 'x-actor', required: false })
+  retire(
+    @Param('ruleId', ParseUUIDPipe) ruleId: string,
+    @Body() dto: RetireRuleDto,
+    @Headers('x-actor') actor?: string,
+  ) {
+    return this.rules.retire(ruleId, dto, actor ?? 'system');
+  }
+
+  @Post(':ruleId/activate')
+  @RequireScopes(Scope.RULES_WRITE, Scope.PREAUTH_APPROVE)
+  @ApiOperation({ summary: 'Human checkpoint: Under review → Active' })
+  @ApiHeader({ name: 'x-actor', required: false })
+  activate(
+    @Param('ruleId', ParseUUIDPipe) ruleId: string,
+    @Headers('x-actor') actor?: string,
+  ) {
+    return this.rules.activateLearned(ruleId, actor ?? 'system');
   }
 }

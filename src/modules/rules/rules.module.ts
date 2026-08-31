@@ -1,12 +1,16 @@
 import { Module } from '@nestjs/common';
 import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
-import { BrvrController } from './brvr.controller';
+import { PrismaModule } from '../../infrastructure/prisma/prisma.module';
 import { RulesController } from './rules.controller';
 import { RulesService } from './rules.service';
 
+/**
+ * Group K — Rules register (API Spec §5.10).
+ * Functional core lives in RulesEngineModule; this module is the HTTP / authoring shell.
+ */
 @Module({
-  imports: [RulesEngineModule],
-  controllers: [RulesController, BrvrController],
+  imports: [PrismaModule, RulesEngineModule],
+  controllers: [RulesController],
   providers: [RulesService],
   exports: [RulesService],
 })
