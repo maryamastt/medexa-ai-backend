@@ -1692,6 +1692,14 @@ model AuthorizationRequest {
   preauthReviews       PreauthReview[]
 
   @@index([tenantId, reviewStatus])
+  // Serves the calibration fit, which is the only query that scans a tenant's
+  // whole settled history: tenant_id = ? AND payer_decision IN (...) AND
+  // approval_likelihood IS NOT NULL. Leading with the two equality/IN columns
+  // lets the planner use the index for the filter and read the likelihood from
+  // the index itself, so the fit does not touch the heap. Named explicitly
+  // because the generated name would exceed Postgres's 63-character identifier
+  // limit and be truncated, which reads as schema drift on every subsequent diff.
+  @@index([tenantId, payerDecision, approvalLikelihood], map: "authorization_request_calibration_idx")
   @@map("authorization_request")
 }
 

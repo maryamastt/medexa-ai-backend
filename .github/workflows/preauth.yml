@@ -9,11 +9,12 @@ name: preauth
 # because it never runs another team's tests. When those teams want coverage they
 # add their own job, or widen `--testPathPatterns` once their suites are green.
 #
-# The Postgres service exists for one reason: `src/infrastructure/prisma/rls.spec.ts`
-# skips itself when no container runtime is reachable, and a tenant-isolation test
-# that always skips reports success. Locally it does skip — that is the deliberate
-# trade so the suite is runnable without Docker. Here is where the guarantee is
-# actually established, which is why `SKIP_DB_TESTS` is not set.
+# `src/infrastructure/prisma/rls.spec.ts` skips itself when no container runtime is
+# reachable, and a tenant-isolation test that always skips reports success.
+# Locally it does skip — that is the deliberate trade so the suite is runnable
+# without Docker. Here is where the guarantee is actually established, which is
+# why `SKIP_DB_TESTS` is not set. That suite brings its own Postgres via
+# Testcontainers; the `shadow` service below belongs to the drift gate only.
 
 on:
   push:
@@ -22,7 +23,12 @@ on:
     # without it the tenant-isolation suite — the one thing this workflow exists to
     # run against a real Postgres — would not execute until after review, which is
     # the wrong order for a security guarantee.
-    branches: [master, Abdul-Rafay]
+    #
+    # `live-be` is the actual integration target that `Abdul-Rafay` merges into.
+    # It is listed for the same reason: a branch that receives merged work but
+    # never runs the isolation suite is the worst of the three to leave uncovered,
+    # because it is the one closest to a deployment.
+    branches: [master, live-be, Abdul-Rafay]
     paths:
       - 'src/modules/preauth/**'
       - 'src/modules/rules/**'
@@ -44,6 +50,24 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+
+    # Only the drift gate uses this. The tenant-isolation suite deliberately does
+    # NOT: Testcontainers starts its own throwaway Postgres so the migrations —
+    # including `CREATE ROLE` for the NOBYPASSRLS login the assertions run as —
+    # are applied to a database nothing else has touched. Sharing this service
+    # with that suite would let one run's fixtures leak into the next.
+    services:
+      shadow:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: drift_shadow
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +93,26 @@ jobs:
       # be skipped entirely by `prisma db push`.
       - name: Tenant isolation (Postgres, real migrations)
         run: npx jest --runInBand src/infrastructure/prisma
+
+      # Audit improvement 12. `migrate deploy` applies whatever migrations exist;
+      # it does not check that they add up to `schema.prisma`. A hand-written
+      # migration (the RLS policies are all hand-written) or a schema edit made
+      # without a migration both produce a database that disagrees with the model
+      # Prisma generates its client from — and the symptom surfaces at runtime as
+      # a column that does not exist, not here.
+      #
+      # `migrate diff` from the migration directory to the schema must be empty.
+      # `--exit-code` makes a non-empty diff a failing step rather than a log
+      # nobody reads.
+      - name: Schema drift gate
+        run: |
+          npx prisma migrate diff \
+            --from-migrations prisma/migrations \
+            --to-schema-datamodel prisma/schema.prisma \
+            --shadow-database-url "$SHADOW_DATABASE_URL" \
+            --exit-code
+        env:
+          SHADOW_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
 
       - name: Pre-auth suites
         run: npx jest --runInBand src/modules/preauth src/modules/rules
