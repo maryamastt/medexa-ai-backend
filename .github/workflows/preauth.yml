@@ -108,8 +108,7 @@ jobs:
         run: |
           npx prisma migrate diff \
             --from-migrations prisma/migrations \
-            --to-schema-datamodel prisma/schema.prisma \
-            --shadow-database-url "$SHADOW_DATABASE_URL" \
+            --to-schema prisma/schema.prisma \
             --exit-code
         env:
           SHADOW_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
