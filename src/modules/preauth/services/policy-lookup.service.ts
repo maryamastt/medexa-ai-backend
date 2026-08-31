@@ -1,5 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
-import { evaluateCondition } from '../../../infrastructure/rules-engine/condition-evaluator';
+import { evaluateCondition } from '../../../infrastructure/rules-engine/conditions';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { AuthRequirement } from '../../rules/constants/rule-enums';
 import type { PolicyLookupResult } from '../domain/merge-assessment';

@@ -227,7 +227,7 @@ export class NarrativeDraftService {
       });
 
       try {
-        modelResult = await this.models.reason(ctx.tenantId, promptData.user, false, promptData.system);
+        modelResult = await this.models.reason(promptData.user, false);
       } catch (err) {
         return {
           authorizationRequestId: auth.id,

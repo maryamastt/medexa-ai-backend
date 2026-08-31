@@ -1,9 +1,10 @@
 import { ActivityCodeSystem, EncounterType } from '@prisma/client';
 
-/** LLD §3.9.5 — CPT=3, DHA service=8 (open enumeration beyond these two). */
+/** LLD §3.9.5 — CPT=3, DHA service=8, DDC=9 (open enumeration beyond these). */
 export const ACTIVITY_TYPE_CODE: Record<ActivityCodeSystem, string> = {
   [ActivityCodeSystem.CPT]: '3',
   [ActivityCodeSystem.DHA]: '8',
+  [ActivityCodeSystem.DDC]: '9',
 };
 
 /** LLD §4.3.1 — Outpatient=1; remaining DHA class codes used for WP-24 ingest. */

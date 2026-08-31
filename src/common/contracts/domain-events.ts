@@ -1,0 +1,71 @@
+/**
+ * Domain events — API Spec Ch.6 shapes (payload contracts).
+ * Transport (EventBridge / SQS) lives in infrastructure; this file is the schema.
+ */
+
+export type DomainEventName =
+  | 'eligibility.check.completed'
+  | 'preauth.assessment.ready'
+  | 'preauth.packet.submitted'
+  | 'preauth.payer.decision.received'
+  | 'preauth.pending_review'
+  | 'preauth.assessed'
+  | 'preauth.decided'
+  | 'rules.learned.promoted'
+  | 'rules.learned.activated'
+  | 'case.status.changed'
+  | 'case.created'
+  | 'encounter.attested';
+
+export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
+  eventId: string;
+  name: DomainEventName;
+  occurredAt: string;
+  tenantId: string;
+  correlationId?: string;
+  causationId?: string;
+  payload: TPayload;
+}
+
+export interface EligibilityCheckCompletedPayload {
+  eligibilityCheckId: string;
+  visitId: string;
+  caseId?: string | null;
+  outcome: string;
+  authRequired?: boolean | null;
+  readinessScore: number;
+  requestedCptCode?: string;
+}
+
+export interface PreauthAssessmentReadyPayload {
+  authorizationRequestId: string;
+  serviceOrderId: string;
+  visitId: string;
+  requirement: string;
+  reviewStatus: string;
+  missingDocumentCount: number;
+}
+
+export interface LearnedRulePromotedPayload {
+  ruleId: string;
+  code: string;
+  divergenceResolutionId: string;
+  status: 'Under review';
+}
+
+export function makeDomainEvent<T>(
+  name: DomainEventName,
+  tenantId: string,
+  payload: T,
+  meta?: { eventId?: string; correlationId?: string; causationId?: string },
+): DomainEventEnvelope<T> {
+  return {
+    eventId: meta?.eventId ?? crypto.randomUUID(),
+    name,
+    occurredAt: new Date().toISOString(),
+    tenantId,
+    correlationId: meta?.correlationId,
+    causationId: meta?.causationId,
+    payload,
+  };
+}

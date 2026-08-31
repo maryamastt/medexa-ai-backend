@@ -30,7 +30,7 @@ export class NarrativeCriticService {
       clinicalFlags: input.clinicalFlags,
       narrativeJson: JSON.stringify(input.sections),
     });
-    const result = await this.models.classify(input.tenantId, prompt, false);
+    const result = await this.models.classify(prompt, false);
     return parseCriticVerdict(result.text);
   }
 }

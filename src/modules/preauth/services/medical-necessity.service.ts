@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { RulesEvaluator } from '../../../infrastructure/rules-engine/rules.evaluator';
 import type { RuleEvaluationResult } from '../../../infrastructure/rules-engine/types';
+import type { GroupKEvaluation, LayerResult, RuleCitation } from '../../../infrastructure/rules-engine/evaluation';
 import {
   RuleLayer,
   RuleLayerOutcome,
@@ -28,7 +29,13 @@ export interface LayerEvaluation {
   layer: string;
   outcome: string;
   needsEscalation: boolean;
-  decisions: RuleEvaluationResult['decisions'];
+  decisions: Array<{
+    ruleId: string;
+    code: string;
+    outcome: string;
+    text: string;
+    rulesetVersion: string;
+  }>;
   matches: Array<{
     ruleId: string;
     code: string;
@@ -56,6 +63,10 @@ export interface MedicalNecessityResult {
  * WP-63–65 — three-layer medical necessity orchestrator.
  * Medexa + Learned via Group K RulesEvaluator; Regulatory via adapter.
  * Claude never participates here.
+ *
+ * Adapted to the live-be GroupKEvaluation shape: the evaluator now returns
+ * layered results with citations (not flat matches), so we map each
+ * infrastructure LayerResult into our domain LayerEvaluation.
  */
 @Injectable()
 export class MedicalNecessityService {
@@ -70,30 +81,44 @@ export class MedicalNecessityService {
       workflowStep: WorkflowStep.PRE_AUTHORIZATION,
       tenantId: input.tenantId,
       payer: input.payer,
-      procedureCode: input.procedureCode,
-      encounterClass: input.encounterClass,
-      facilityId: input.facilityId,
-      facts: input.facts,
+      facts: {
+        ...input.facts,
+        procedureCode: input.procedureCode,
+        encounterClass: input.encounterClass,
+        facilityId: input.facilityId,
+      },
       asOf,
     };
 
-    const evalResult = await this.rules.evaluate(context);
-    const medexaMatches = evalResult.matches.filter(
-      (m) => m.rule.source === RuleSource.MEDEXA || m.rule.source === 'Medexa',
+    const evalResult: RuleEvaluationResult = this.rules.evaluate(context);
+    const groupK: GroupKEvaluation = evalResult.evaluation;
+
+    /*
+      The GroupKEvaluation.layers array contains the Medexa Business layer
+      and optional BRVR/Regulatory citation layers. We split them into the
+      three domain layers per WP-63–65.
+    */
+    const businessLayer = groupK.layers.find(
+      (l) => l.layer === 'MedexaBusiness',
     );
-    const learnedMatches = evalResult.matches.filter(
-      (m) => m.rule.source === RuleSource.LEARNED || m.rule.source === 'Learned',
+
+    // Split business-layer citations by source into Medexa vs Learned
+    const medexaCitations = (businessLayer?.citations ?? []).filter(
+      (c) => c.source === 'MEDEXA' || c.source === 'INPATIENT',
+    );
+    const learnedCitations = (businessLayer?.citations ?? []).filter(
+      (c) => c.source === 'LEARNED',
     );
 
     const medexaLayer = this.toLayer(
       RuleLayer.MEDEXA_BUSINESS,
-      medexaMatches,
-      evalResult,
+      medexaCitations,
+      businessLayer,
     );
     const learnedLayer = this.toLayer(
       RuleLayer.LEARNED,
-      learnedMatches,
-      evalResult,
+      learnedCitations,
+      businessLayer,
     );
 
     const reg = await this.regulatory.evaluate(input.facts);
@@ -118,24 +143,29 @@ export class MedicalNecessityService {
     );
     const overallOutcome = resolution.overallOutcome;
     /*
-      Escalation comes from a layer asking for it, the evaluator's own tie
-      detection, or a precedence conflict — currently only a learned rule that
-      attempted to block and was demoted to advisory.
+      Escalation comes from a layer asking for it, the evaluator's own
+      escalation flag, or a precedence conflict — currently only a learned
+      rule that attempted to block and was demoted to advisory.
     */
     const needsEscalation =
       layers.some((l) => l.needsEscalation) ||
-      evalResult.needsEscalation ||
+      groupK.layers.some((l) => l.escalate) ||
       resolution.conflicts.length > 0;
 
     return { layers, overallOutcome, resolution, needsEscalation };
   }
 
+  /**
+   * Map infrastructure citations into the domain LayerEvaluation shape.
+   * Citations carry the rule id, code, outcome, and text from the
+   * versioned evaluation engine.
+   */
   private toLayer(
     layer: string,
-    matches: RuleEvaluationResult['matches'],
-    full: RuleEvaluationResult,
+    citations: RuleCitation[],
+    infraLayer: LayerResult | undefined,
   ): LayerEvaluation {
-    if (matches.length === 0) {
+    if (citations.length === 0) {
       return {
         layer,
         outcome: RuleLayerOutcome.PASS,
@@ -144,29 +174,27 @@ export class MedicalNecessityService {
         matches: [],
       };
     }
-    const outcome = combineOutcomes(matches.map((m) => m.outcome));
-    const tiedConflict =
-      full.conflicts.length > 0 &&
-      matches.some((m) =>
-        full.conflicts.some(
-          (c) => c.leftCode === m.rule.code || c.rightCode === m.rule.code,
-        ),
-      );
+    const outcome = combineOutcomes(citations.map((c) => c.outcome));
+    const escalate = infraLayer?.escalate ?? false;
 
     return {
       layer,
       outcome,
-      needsEscalation: tiedConflict,
-      decisions: full.decisions.filter((d) =>
-        matches.some((m) => m.rule.id === d.ruleId),
-      ),
-      matches: matches.map((m) => ({
-        ruleId: m.rule.id,
-        code: m.rule.code,
-        outcome: m.outcome,
-        handling: m.rule.handling,
-        source: m.rule.source,
-        versionId: m.version?.id ?? null,
+      needsEscalation: escalate,
+      decisions: citations.map((c) => ({
+        ruleId: c.ruleId ?? '',
+        code: c.code,
+        outcome: c.outcome,
+        text: c.text,
+        rulesetVersion: c.rulesetVersion,
+      })),
+      matches: citations.map((c) => ({
+        ruleId: c.ruleId ?? '',
+        code: c.code,
+        outcome: c.outcome,
+        handling: c.text,
+        source: c.source,
+        versionId: null,
       })),
     };
   }

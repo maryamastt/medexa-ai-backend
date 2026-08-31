@@ -355,7 +355,14 @@ export class EligibilityDownstreamHandoffService {
           tenantId: input.tenantId,
           visitId: input.visitId,
           deletedAt: null,
-          authRequestId: { not: null },
+          authorizationRequests: { some: {} },
+        },
+        include: {
+          authorizationRequests: {
+            where: { deletedAt: null },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
         },
         orderBy: { createdAt: 'asc' },
       });
@@ -371,14 +378,7 @@ export class EligibilityDownstreamHandoffService {
       }
 
       for (const order of orders) {
-        if (!order.authRequestId) continue;
-        const auth = await this.prisma!.authorizationRequest.findFirst({
-          where: {
-            id: order.authRequestId,
-            tenantId: input.tenantId,
-            deletedAt: null,
-          },
-        });
+        const auth = order.authorizationRequests[0];
         if (!auth) continue;
         if (this.authorizationProvesEligibilityCheck(auth.topFactors, input)) {
           return {

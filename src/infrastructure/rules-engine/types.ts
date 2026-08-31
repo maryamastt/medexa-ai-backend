@@ -170,3 +170,10 @@ export function workflowStepFromRuleSetKey(ruleSetKey: string): WorkflowStep {
   if (key.startsWith('eligib')) return 'Eligibility';
   return 'Pre-Authorization';
 }
+
+/**
+ * Re-export the evaluator's result/input types so pre-auth services can
+ * import them from the canonical `types` barrel without coupling to the
+ * evaluator's internal module structure.
+ */
+export type { RuleEvaluationResult, RuleEvaluationInput } from './rules.evaluator';

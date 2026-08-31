@@ -41,12 +41,13 @@ export const API_CODE_SYSTEM_TO_DB: Record<string, ActivityCodeSystem> = {
   'DHA-SERVICE': ActivityCodeSystem.DHA,
   DHA: ActivityCodeSystem.DHA,
   HCPCS: ActivityCodeSystem.CPT, // TEMPORARY until WP-27 expands ActivityCodeSystem
-  DDC: ActivityCodeSystem.CPT,
+  DDC: ActivityCodeSystem.DDC,
 };
 
 export const DB_CODE_SYSTEM_TO_API: Record<ActivityCodeSystem, string> = {
   [ActivityCodeSystem.CPT]: 'CPT',
   [ActivityCodeSystem.DHA]: 'DHA-SERVICE',
+  [ActivityCodeSystem.DDC]: 'DDC',
 };
 
 export type EncounterDetail = Encounter & {
