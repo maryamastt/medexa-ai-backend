@@ -56,7 +56,13 @@ import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
 import { VarianceService } from './services/variance.service';
 import { GraduationService } from './services/graduation.service';
-import { toAgentRecommendation } from './services/agent-recommendation.serializer';
+import { toAgentRecommendation, ASSIST_CONFIDENCE_FLOOR } from './services/agent-recommendation.serializer';
+import { formatExceptionForApi } from './services/exception-api.serializer';
+import {
+  DomainEventEnvelope,
+  DomainEventName,
+  makeDomainEvent,
+} from '../../common/contracts/domain-events';
 import { maybeBedrockExplain } from './services/recon-bedrock-explain';
 import { publishPaymentReconciliationFhir } from './services/recon-fhir-payment-publish';
 import { ReconciliationRepository } from './reconciliation.repository';
@@ -87,6 +93,7 @@ export class ReconciliationService {
   private readonly submissions = new Map<string, ClaimSubmissionReference>();
   private readonly txRefs = new Set<string>();
   private readonly audits: Record<string, unknown>[] = [];
+  private readonly reconEvents: DomainEventEnvelope[] = [];
   /** Populated during worklist load — variance id → persisted DenialCase id. */
   private readonly denialCaseByVarianceId = new Map<string, string>();
   /** Populated during worklist load — variance id → denial/appeal status for worklist. */
@@ -135,6 +142,79 @@ export class ReconciliationService {
   private exceptionsForRecon(reconciliationId: string): ReconExceptionEntity[] {
     return Array.from(this.exceptions.values()).filter(
       (e) => e.reconciliationId === reconciliationId,
+    );
+  }
+
+  /** Exposed for contract tests. */
+  getEmittedReconEvents(): DomainEventEnvelope[] {
+    return [...this.reconEvents];
+  }
+
+  private emitReconEvent(
+    name: DomainEventName,
+    tenantId: string,
+    payload: Record<string, unknown>,
+    meta?: { correlationId?: string },
+  ): void {
+    const event = makeDomainEvent(name, tenantId, payload, meta);
+    this.reconEvents.push(event);
+    this.logger.debug(`recon domain event ${name} tenant=${tenantId}`);
+  }
+
+  private async resolveMaterialityTolerance(tenantId: string): Promise<number> {
+    const fromTenant = this.repo.canPersist(tenantId)
+      ? await this.repo.getTenantReconMateriality(tenantId)
+      : null;
+    const envRaw = process.env.RECON_MATERIALITY_TOLERANCE_AED;
+    const envN = Number(envRaw ?? '');
+    const envOverride =
+      process.env.NODE_ENV !== 'production' &&
+      envRaw != null &&
+      envRaw !== '' &&
+      Number.isFinite(envN);
+    if (envOverride) return envN;
+    if (fromTenant != null) return fromTenant;
+    return Number.isFinite(envN) ? envN : 0;
+  }
+
+  private lineOutcomesFromRemit(remitLines: RemitLineEntity[] | undefined) {
+    return (remitLines ?? []).map((l) => ({
+      id: `RECON-LINE-${l.activityId}`,
+      outcome: l.status,
+    }));
+  }
+
+  private buildAgentRecommendationForRecon(
+    recon: ReconciliationEntity,
+    remitLines: RemitLineEntity[] | undefined,
+    mode?: AgentMode,
+  ) {
+    const confPct =
+      (recon.confidence ?? 0) <= 1
+        ? (recon.confidence ?? 0) * 100
+        : (recon.confidence ?? 0);
+    return toAgentRecommendation({
+      decision: recon.decision,
+      confidence: recon.confidence,
+      explanation: recon.explanation,
+      recommendedAction: recon.recommendedAction,
+      citedRuleIds: recon.citedRuleIds,
+      riskFlags: recon.riskFlags,
+      mode,
+      lineOutcomes: this.lineOutcomesFromRemit(remitLines),
+      requiresReview:
+        mode === AgentMode.ASSIST && confPct < ASSIST_CONFIDENCE_FLOOR,
+    });
+  }
+
+  private formatExceptionsForCase(recon: ReconciliationEntity) {
+    const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
+    const caseRef = this.cases.get(recon.caseId);
+    return this.exceptionsForRecon(recon.id).map((exc) =>
+      formatExceptionForApi(exc, {
+        caseRef,
+        remitLines: remittance?.lines,
+      }),
     );
   }
 
@@ -308,6 +388,7 @@ export class ReconciliationService {
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForClaim(tenantId, claimRef);
     const existingOpenVarianceFlag = Boolean(existingOpenVariance);
+    const materialityToleranceAed = await this.resolveMaterialityTolerance(tenantId);
 
     const agentResult = this.agent.executeReconciliation({
       tenantId,
@@ -316,6 +397,7 @@ export class ReconciliationService {
       claimSubmission: submission,
       caseRef: caseRef!,
       mode,
+      materialityToleranceAed,
       parseErrors:
         remittanceForAgent.eraMeta?.parseErrors ?? ingestResult.quarantinedErrors,
       reconciliation: ingestResult.reconciliation,
@@ -388,6 +470,14 @@ export class ReconciliationService {
       decision: String(agentResult.agentOutput.decision ?? ''),
       explanation: String(agentResult.agentOutput.explanation ?? ''),
       claimId: claimRef,
+    });
+
+    this.emitReconEvent('reconciliation.remittance.ingested', tenantId, {
+      remittanceId: agentResult.remittance.id,
+      claimId: claimRef,
+      caseId: caseRef!.id,
+      reconciliationId: agentResult.reconciliation.id,
+      mode,
     });
 
     return {
@@ -623,7 +713,7 @@ export class ReconciliationService {
       for (const v of ctx.variances) this.variances.set(v.id, v);
       for (const e of ctx.exceptions) this.exceptions.set(e.id, e);
       await this.materializeRoutedDenials(tenantId, ctx.variances);
-      return this.attachWorklistContext(ctx.remittances, query);
+      return this.attachWorklistContext(tenantId, ctx.remittances, query);
     }
 
     let list = Array.from(this.remittances.values()).filter(
@@ -634,7 +724,34 @@ export class ReconciliationService {
         r.tenantId === 'tenant-default',
     );
     // Never fall open to other tenants when the filter matches nothing
-    return this.attachWorklistContext(list, query);
+    return this.attachWorklistContext(tenantId, list, query);
+  }
+
+  /**
+   * Spec GET /v1/remittances/{remittanceId}
+   */
+  async getRemittanceDetail(remittanceId: string, tenantId = 'tenant-default') {
+    const rem = await this.getRemittanceById(remittanceId, tenantId);
+    const rows = await this.attachWorklistContext(tenantId, [rem]);
+    const row = rows[0];
+    if (!row) {
+      throw new NotFoundException(`Remittance ${remittanceId} not found.`);
+    }
+    return {
+      ...row,
+      lines: (rem.lines ?? []).map((l) => ({
+        id: l.id,
+        activity_id: l.activityId,
+        code: l.code,
+        cpt_code: l.code,
+        billed_amount: l.netAed,
+        paid_amount: l.paymentAmountAed,
+        variance: l.varianceAed ?? Math.round((l.netAed - l.paymentAmountAed) * 100) / 100,
+        denial_code: l.denialCodeId ?? '',
+        line_status: l.status,
+        status: l.status,
+      })),
+    };
   }
 
   /**
@@ -660,7 +777,8 @@ export class ReconciliationService {
    */
   async getCaseReconciliation(caseId: string, tenantId = 'tenant-default') {
     const recon = await this.loadRecon(caseId, tenantId);
-    return this.formatReconDetail(recon);
+    const mode = await this.resolveAgentMode(tenantId, recon.payerId);
+    return this.formatReconDetail(recon, mode);
   }
 
   private async loadRecon(caseId: string, tenantId?: string): Promise<ReconciliationEntity> {
@@ -689,7 +807,7 @@ export class ReconciliationService {
     return recon;
   }
 
-  private formatReconDetail(recon: ReconciliationEntity) {
+  private formatReconDetail(recon: ReconciliationEntity, mode?: AgentMode) {
 
     const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
     const remitLines = remittance?.lines ?? [];
@@ -697,6 +815,7 @@ export class ReconciliationService {
     const varianceCase = Array.from(this.variances.values()).find(
       (v) => v.reconciliationId === recon.id,
     );
+    const exceptions = this.formatExceptionsForCase(recon);
 
     const formattedLines = remitLines.map((l) => ({
       id: l.id,
@@ -714,15 +833,11 @@ export class ReconciliationService {
       status: l.status,
     }));
 
-    const agentRecommendation = toAgentRecommendation({
-      decision: recon.decision,
-      confidence: recon.confidence,
-      explanation: recon.explanation,
-      recommendedAction: recon.recommendedAction,
-      citedRuleIds: recon.citedRuleIds,
-      riskFlags: recon.riskFlags,
-      mode: undefined,
-    });
+    const agentRecommendation = this.buildAgentRecommendationForRecon(
+      recon,
+      remitLines,
+      mode,
+    );
 
     return {
       ...recon,
@@ -740,6 +855,7 @@ export class ReconciliationService {
       variance_amount: recon.varianceAed,
       lines: formattedLines,
       remittance,
+      exceptions,
       decision: recon.decision ?? null,
       confidence: recon.confidence ?? null,
       recommended_action: recon.recommendedAction ?? null,
@@ -810,6 +926,7 @@ export class ReconciliationService {
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForRecon(recon.id);
     const existingExceptions = this.exceptionsForRecon(recon.id);
+    const materialityToleranceAed = await this.resolveMaterialityTolerance(tenantId);
 
     if (this.repo.canPersist(tenantId)) {
       // Prefer remittance reloaded from DB (same path as ingest)
@@ -824,6 +941,7 @@ export class ReconciliationService {
         claimSubmission: submission,
         caseRef,
         mode,
+        materialityToleranceAed,
         reconciliation: recon,
         hasOpenVariance: Boolean(existingOpenVariance),
         existingOpenVariance,
@@ -882,6 +1000,7 @@ export class ReconciliationService {
       claimSubmission: submission,
       caseRef,
       mode,
+      materialityToleranceAed,
       reconciliation: recon,
       hasOpenVariance: Boolean(existingOpenVariance),
       existingOpenVariance,
@@ -951,6 +1070,14 @@ export class ReconciliationService {
     this.reconciliations.set(recon.id, result.updatedReconciliation);
     this.cases.set(caseRef.id, result.updatedCase);
     this.audits.push(result.auditPayload);
+
+    this.emitReconEvent('reconciliation.payment.posted', tenantId, {
+      reconciliationId: recon.id,
+      claimId: recon.claimId,
+      caseId: recon.caseId,
+      postedAt: result.postedAt.toISOString(),
+      paidAed: result.updatedReconciliation.paidAed,
+    });
 
     if (this.assertPersistAllowed(tenantId)) {
       await this.repo.updateReconciliation(tenantId, result.updatedReconciliation);
@@ -1039,6 +1166,25 @@ export class ReconciliationService {
     this.variances.set(result.variance.id, result.variance);
     this.cases.set(caseRef.id, result.updatedCase);
     this.audits.push(result.auditPayload);
+
+    this.emitReconEvent('reconciliation.variance.flagged', tenantId, {
+      varianceId: result.variance.id,
+      reconciliationId: recon.id,
+      claimId: recon.claimId,
+      amountAed: result.variance.amountAed,
+      routedToAppeal: result.variance.routedToAppeal,
+    });
+    if (result.variance.routedToAppeal) {
+      this.emitReconEvent('variance.routed_to_appeal', tenantId, {
+        varianceId: result.variance.id,
+        claimId: recon.claimId,
+      });
+    } else {
+      this.emitReconEvent('variance.investigation_opened', tenantId, {
+        varianceId: result.variance.id,
+        claimId: recon.claimId,
+      });
+    }
 
     if (this.repo.canPersist(tenantId)) {
       await this.repo.upsertVariance(tenantId, result.variance);
@@ -1249,6 +1395,17 @@ export class ReconciliationService {
       await this.repo.upsertVariance(tenantId, result.resolvedVariance);
     }
 
+    const eventName =
+      result.resolvedVariance.status === VarianceStatus.WRITTEN_OFF
+        ? 'variance.written_off'
+        : 'reconciliation.variance.resolved';
+    this.emitReconEvent(eventName, tenantId, {
+      varianceId,
+      reconciliationId: variance.reconciliationId,
+      status: result.resolvedVariance.status,
+      resolvedAed: result.resolvedVariance.resolvedAed,
+    });
+
     return {
       varianceId,
       status: result.resolvedVariance.status,
@@ -1260,9 +1417,9 @@ export class ReconciliationService {
   /**
    * WP-86 Get Exceptions for Claim
    */
-  async getExceptions(caseId: string, tenantId = 'tenant-default'): Promise<ReconExceptionEntity[]> {
+  async getExceptions(caseId: string, tenantId = 'tenant-default') {
     const recon = await this.loadRecon(caseId, tenantId);
-    return Array.from(this.exceptions.values()).filter((e) => e.reconciliationId === recon.id);
+    return this.formatExceptionsForCase(recon);
   }
 
   /**
@@ -1308,9 +1465,35 @@ export class ReconciliationService {
       await this.repo.updateReconciliation(tenantId, recon);
     }
 
-    if (resolutionKind === ReconExceptionResolutionKind.CORRELATED) {
+    const openAfter = this.exceptionsForRecon(recon.id).filter(
+      (e) => e.status === ReconExceptionStatus.OPEN,
+    ).length;
+    const gateClear =
+      result.updatedInvestigationStatus !== InvestigationStatus.OPEN &&
+      openAfter === 0;
+
+    if (gateClear) {
       await this.recomputeAfterException(recon, result.resolvedException, tenantId);
     }
+
+    const auditPayload = {
+      tenantId,
+      reconciliationId: recon.id,
+      caseId: recon.caseId,
+      claimId: recon.claimId,
+      exceptionId,
+      action: 'exception_resolved',
+      resolutionKind: String(result.resolvedException.resolutionKind),
+      notes: dto.notes ?? null,
+      actorId,
+      investigationStatus: result.updatedInvestigationStatus,
+      timestamp: new Date().toISOString(),
+    };
+    this.audits.push(auditPayload);
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.appendReconAudit(tenantId, auditPayload);
+    }
+    this.emitReconEvent('reconciliation.exception.resolved', tenantId, auditPayload);
 
     return {
       exceptionId,
@@ -1381,6 +1564,24 @@ export class ReconciliationService {
 
     let denialRouted = false;
     if (accepted) {
+      const mode = await this.resolveAgentMode(tenantId, recon.payerId);
+      const confPct =
+        (recon.confidence ?? 0) <= 1
+          ? (recon.confidence ?? 0) * 100
+          : (recon.confidence ?? 0);
+      const lowConfidenceOverride =
+        dto.reasonCategory != null &&
+        String(dto.reasonCategory).trim() !== '' &&
+        isDivergenceCategory(String(dto.reasonCategory).trim());
+      if (
+        mode === AgentMode.ASSIST &&
+        confPct < ASSIST_CONFIDENCE_FLOOR &&
+        !lowConfidenceOverride
+      ) {
+        throw new BadRequestException(
+          `Assist Accept blocked: confidence ${Math.round(confPct * 100) / 100}% is below ${ASSIST_CONFIDENCE_FLOOR}%. Provide reasonCategory (one of eight WP-111 categories) to override.`,
+        );
+      }
       const actions = recon.pendingActions ?? {
         shouldPost: false,
         varianceCase: null,
@@ -1412,6 +1613,8 @@ export class ReconciliationService {
         tenantId,
         payerId: recon.payerId,
         agreed: true,
+        caseId: recon.caseId,
+        actualOutcome: 'accept',
       });
     } else if (rejected) {
       await this.recordDivergence(
@@ -1425,6 +1628,16 @@ export class ReconciliationService {
         tenantId,
         payerId: recon.payerId,
         agreed: false,
+        caseId: recon.caseId,
+        actualOutcome: 'reject',
+      });
+    } else if (escalated) {
+      await this.graduation.recordReviewOutcome({
+        tenantId,
+        payerId: recon.payerId,
+        agreed: false,
+        caseId: recon.caseId,
+        actualOutcome: 'escalate',
       });
     }
     // escalate: status only — SLA clock continues; no apply / no divergence mint
@@ -1508,8 +1721,28 @@ export class ReconciliationService {
     return this.graduation.listLearningEvents(tenantId, limit);
   }
 
-  listVariances(tenantId: string) {
-    return Array.from(this.variances.values()).filter((v) => v.tenantId === tenantId);
+  async listVariances(tenantId: string) {
+    if (this.repo.canPersist(tenantId)) {
+      const ctx = await this.repo.loadWorklistContext(tenantId);
+      for (const v of ctx.variances) this.variances.set(v.id, v);
+    }
+    const rows = Array.from(this.variances.values()).filter((v) => v.tenantId === tenantId);
+    return rows.map((v) => ({
+      id: v.id,
+      reconciliation: v.reconciliationId,
+      remit_line: v.remitLineId,
+      amount_aed: v.amountAed,
+      denial_code: v.denialCodeId,
+      reason: v.reason,
+      reason_code: v.reasonCode,
+      status: v.status,
+      owner: v.ownerDisplayName ?? v.ownerId,
+      due_at: v.dueAt?.toISOString() ?? null,
+      resolved_aed: v.resolvedAed,
+      routed_to_appeal: v.routedToAppeal,
+      appeal_id: v.appealId,
+      created_at: v.createdAt?.toISOString() ?? new Date().toISOString(),
+    }));
   }
 
   private async recordDivergence(
@@ -1586,6 +1819,7 @@ export class ReconciliationService {
     const mode = await this.resolveAgentMode(tenantId, recon.payerId);
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForRecon(recon.id);
+    const materialityToleranceAed = await this.resolveMaterialityTolerance(tenantId);
 
     const agentResult = this.agent.executeReconciliation({
       tenantId,
@@ -1594,6 +1828,7 @@ export class ReconciliationService {
       claimSubmission: submission,
       caseRef,
       mode,
+      materialityToleranceAed,
       reconciliation: recon,
       existingExceptions: Array.from(this.exceptions.values()).filter(
         (e) => e.reconciliationId === recon.id,
@@ -1708,11 +1943,13 @@ export class ReconciliationService {
     }
   }
 
-  private attachWorklistContext(
+  private async attachWorklistContext(
+    tenantId: string,
     remittances: RemittanceEntity[],
     query?: RemittanceWorklistQueryDto,
-  ): any[] {
+  ): Promise<any[]> {
     const results: any[] = [];
+    const modeCache = new Map<string, AgentMode>();
 
     for (const rem of remittances) {
       const recon = Array.from(this.reconciliations.values()).find((r) => r.remittanceId === rem.id);
@@ -1829,14 +2066,19 @@ export class ReconciliationService {
           : `APL-${recon?.claimId?.replace(/^(CLM|clm)[-_]?/, '') ?? '—'}`
         : null;
 
-      const agentRecommendation = toAgentRecommendation({
-        decision: recon?.decision,
-        confidence: recon?.confidence,
-        explanation: recon?.explanation,
-        recommendedAction: recon?.recommendedAction,
-        citedRuleIds: recon?.citedRuleIds,
-        riskFlags: recon?.riskFlags,
-      });
+      let agentMode = AgentMode.SHADOW;
+      if (recon) {
+        const cached = modeCache.get(recon.payerId);
+        if (cached) {
+          agentMode = cached;
+        } else {
+          agentMode = await this.resolveAgentMode(tenantId, recon.payerId);
+          modeCache.set(recon.payerId, agentMode);
+        }
+      }
+      const agentRecommendation = recon
+        ? this.buildAgentRecommendationForRecon(recon, rem.lines, agentMode)
+        : null;
 
       results.push({
         id: rem.id,

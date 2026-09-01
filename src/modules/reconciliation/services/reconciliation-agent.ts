@@ -331,6 +331,7 @@ export class ReconciliationAgent extends BaseAgent {
       reconciliation: input.reconciliation,
       existingOpenVariance: input.existingOpenVariance,
       existingExceptions: input.existingExceptions,
+      mode,
     });
 
     return {

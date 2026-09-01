@@ -119,6 +119,16 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
             resolveDivergence: async () => null,
             listLearningEvents: async () => [],
             createLearningEvent: async () => undefined,
+            getTenantReconMateriality: async () => 5,
+            appendReconAudit: async () => undefined,
+            updateShadowComparisonOutcome: async () => undefined,
+            loadWorklistContext: async () => ({
+              remittances: [],
+              reconciliations: [],
+              cases: [],
+              variances: [],
+              exceptions: [],
+            }),
           },
         },
         GraduationService,
@@ -629,6 +639,48 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
           openExceptionCount: 1,
         }),
       ).toThrow(/Investigation Gate/);
+    });
+
+    it('records audit payload when resolving the last open exception', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-EX-AUDIT',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-EX-AUDIT',
+          submittedActivities: [{ activityId: 'OK', code: '99213', netAed: 100 }],
+          lines: [
+            {
+              activityId: 'EXTRA-ONLY',
+              code: '99215',
+              netAed: 40,
+              paymentAmountAed: 0,
+            },
+            { activityId: 'OK', code: '99213', netAed: 100, paymentAmountAed: 100 },
+          ],
+        },
+        'tenant-ex',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-EX-AUDIT', 'tenant-ex');
+      const exceptions = (detail.exceptions as unknown[]) ?? [];
+      expect(exceptions.length).toBeGreaterThan(0);
+      const open = exceptions.find(
+        (e: { status: string }) => e.status === 'Open' || e.status === 'OPEN',
+      );
+      expect(open).toBeTruthy();
+      await reconService.resolveException(
+        'CLM-EX-AUDIT',
+        String((open as { id: string }).id),
+        { resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY, notes: 'confirmed' },
+        'tenant-ex',
+        'investigator-1',
+      );
+      const events = reconService.getEmittedReconEvents();
+      expect(events.some((e) => e.name === 'reconciliation.exception.resolved')).toBe(true);
+      const after = await reconService.getExceptions('CLM-EX-AUDIT', 'tenant-ex');
+      expect(after.every((e: { status: string }) => e.status !== 'Open')).toBe(true);
+      const afterDetail = await reconService.getCaseReconciliation('CLM-EX-AUDIT', 'tenant-ex');
+      expect(afterDetail.investigationStatus).toBe(InvestigationStatus.RESOLVED);
     });
   });
 

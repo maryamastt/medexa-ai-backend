@@ -173,6 +173,8 @@ export class GraduationService {
     tenantId: string;
     payerId: string;
     agreed: boolean;
+    caseId?: string;
+    actualOutcome?: string;
   }): Promise<GraduationCellView> {
     const cell = await this.repo.getOrCreateGraduationCell(
       params.tenantId,
@@ -223,6 +225,14 @@ export class GraduationService {
         detail: `payer=${params.payerId}; accuracy=${accuracy}%; cases=${cases}`,
         impact: 'accuracy+',
       });
+    }
+
+    if (params.caseId && params.actualOutcome) {
+      await this.repo.updateShadowComparisonOutcome(
+        params.tenantId,
+        params.caseId,
+        params.actualOutcome,
+      );
     }
 
     return this.toCellView(updated);

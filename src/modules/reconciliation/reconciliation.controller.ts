@@ -58,6 +58,18 @@ export class ReconciliationController {
     return this.service.getRemittanceWorklist(this.tenant(tenantHeader), query);
   }
 
+  @Get([
+    'remittances/:remittanceId',
+    'reconciliation/remittances/:remittanceId',
+    'api/remittances/:remittanceId',
+  ])
+  getRemittance(
+    @Param('remittanceId') remittanceId: string,
+    @Headers('x-tenant-id') tenantHeader?: string,
+  ) {
+    return this.service.getRemittanceDetail(remittanceId, this.tenant(tenantHeader));
+  }
+
   @Post([
     'reconciliation/remittances',
     'remittances',
@@ -77,6 +89,25 @@ export class ReconciliationController {
   ])
   listVariances(@Headers('x-tenant-id') tenantHeader?: string) {
     return this.service.listVariances(this.tenant(tenantHeader));
+  }
+
+  @Post([
+    'variances/:varianceId/resolve',
+    'reconciliation/variances/:varianceId/resolve',
+    'api/variances/:varianceId/resolve',
+  ])
+  resolveVarianceById(
+    @Param('varianceId') varianceId: string,
+    @Body() dto: ResolveVarianceDto,
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-user-sub') userSub?: string,
+  ) {
+    return this.service.resolveVariance(
+      varianceId,
+      dto,
+      this.tenant(tenantHeader),
+      userSub ?? 'user-reviewer',
+    );
   }
 
   @Get([

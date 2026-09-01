@@ -15,7 +15,15 @@ export type DomainEventName =
   | 'rules.learned.activated'
   | 'case.status.changed'
   | 'case.created'
-  | 'encounter.attested';
+  | 'encounter.attested'
+  | 'reconciliation.remittance.ingested'
+  | 'reconciliation.payment.posted'
+  | 'reconciliation.variance.flagged'
+  | 'reconciliation.variance.resolved'
+  | 'reconciliation.exception.resolved'
+  | 'variance.investigation_opened'
+  | 'variance.routed_to_appeal'
+  | 'variance.written_off';
 
 export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
   eventId: string;

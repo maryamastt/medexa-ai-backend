@@ -107,6 +107,16 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
             resolveDivergence: async () => null,
             listLearningEvents: async () => [],
             createLearningEvent: async () => undefined,
+            getTenantReconMateriality: async () => null,
+            appendReconAudit: async () => undefined,
+            updateShadowComparisonOutcome: async () => undefined,
+            loadWorklistContext: async () => ({
+              remittances: [],
+              reconciliations: [],
+              cases: [],
+              variances: [],
+              exceptions: [],
+            }),
           },
         },
         { provide: PrismaService, useValue: prismaStub },
@@ -507,5 +517,62 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
     );
     const other = await service.getRemittanceWorklist('tenant-b-other');
     expect(other.every((r: { claimId?: string }) => r.claimId !== 'CLM-T1')).toBe(true);
+  });
+
+  it('blocks Assist Accept when confidence is below floor without override category', async () => {
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.ASSIST);
+    await service.ingestRemittance(
+      {
+        paymentReference: 'BT-LOWCONF',
+        allowSyntheticClaim: true,
+        claimRef: 'CLM-LOWCONF',
+        lines: [
+          {
+            activityId: 'EXTRA',
+            code: '99215',
+            netAed: 50,
+            paymentAmountAed: 0,
+            denialCode: 'CO-151',
+          },
+          { activityId: 'A1', code: '99213', netAed: 100, paymentAmountAed: 100 },
+        ],
+      },
+      'tenant-lowconf',
+    );
+    const loadRecon = (
+      service as unknown as {
+        loadRecon: (caseId: string, tenantId?: string) => Promise<Record<string, unknown>>;
+      }
+    ).loadRecon.bind(service);
+    const loadSpy = jest
+      .spyOn(
+        service as unknown as {
+          loadRecon: (caseId: string, tenantId?: string) => Promise<Record<string, unknown>>;
+        },
+        'loadRecon',
+      )
+      .mockImplementation(async (caseId: string, tenantId?: string) => ({
+        ...(await loadRecon(caseId, tenantId)),
+        confidence: 0.65,
+      }));
+    await expect(
+      service.reviewAgentDecision('CLM-LOWCONF', { decision: 'accept' }, 'tenant-lowconf'),
+    ).rejects.toThrow(/below 70/);
+    loadSpy.mockRestore();
+  });
+
+  it('emits remittance ingested domain event on ingest', async () => {
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+    await service.ingestRemittance(
+      {
+        paymentReference: 'BT-EVT',
+        allowSyntheticClaim: true,
+        claimRef: 'CLM-EVT',
+        lines: [{ activityId: 'E1', code: '99213', netAed: 10, paymentAmountAed: 10 }],
+      },
+      'tenant-evt',
+    );
+    const events = service.getEmittedReconEvents();
+    expect(events.some((e) => e.name === 'reconciliation.remittance.ingested')).toBe(true);
   });
 });

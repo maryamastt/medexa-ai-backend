@@ -1992,6 +1992,84 @@ export class ReconciliationRepository {
     });
     return row;
   }
+
+  /** Tenant reconciliation.materialityToleranceAed from settings JSON (LLD WP-81). */
+  async getTenantReconMateriality(tenantId: string): Promise<number | null> {
+    if (!this.canPersist(tenantId)) return null;
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const row = await db.tenant.findUnique({
+          where: { id: tenantId },
+          select: { settings: true },
+        });
+        if (!row?.settings || typeof row.settings !== 'object') return null;
+        const settings = row.settings as Record<string, unknown>;
+        const recon = settings.reconciliation as Record<string, unknown> | undefined;
+        const raw =
+          recon?.materialityToleranceAed ?? recon?.materiality_tolerance_aed;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /** Append recon-scoped audit row (WP-86 / variance audit pattern). */
+  async appendReconAudit(
+    tenantId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    if (!this.canPersist(tenantId)) return;
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        await db.learningEvent.create({
+          data: {
+            tenantId,
+            date: new Date(),
+            kind: 'audit',
+            title: String(payload.action ?? 'reconciliation_audit'),
+            detail: JSON.stringify(payload),
+            impact: String(payload.reconciliationId ?? payload.claimId ?? ''),
+            href: payload.caseId ? `/reconciliation?case=${payload.caseId}` : '/reconciliation',
+          },
+        });
+      } catch {
+        /* optional schema */
+      }
+    });
+  }
+
+  /** Group L — record human outcome on latest shadow comparison for case. */
+  async updateShadowComparisonOutcome(
+    tenantId: string,
+    caseId: string,
+    actualOutcome: string,
+  ): Promise<void> {
+    if (!isUuid(caseId)) return;
+    const mem = this.memShadows.filter(
+      (s) => s.tenantId === tenantId && s.caseId === caseId,
+    );
+    if (mem.length) {
+      mem[mem.length - 1]!.humanDecision = actualOutcome;
+    }
+    if (!this.canPersist(tenantId)) return;
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const latest = await db.shadowComparison.findFirst({
+          where: { tenantId, caseId },
+          orderBy: { detectedAt: 'desc' },
+        });
+        if (!latest) return;
+        await db.shadowComparison.update({
+          where: { id: latest.id },
+          data: { humanDecision: actualOutcome, resolved: true },
+        });
+      } catch {
+        /* optional */
+      }
+    });
+  }
 }
 
 function randomUuidLike(): string {

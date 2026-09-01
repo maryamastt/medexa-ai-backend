@@ -156,6 +156,7 @@ export function parseAgentOutput(args: {
   reconciliation?: ReconciliationEntity;
   existingOpenVariance?: VarianceEntity | null;
   existingExceptions?: ReconExceptionEntity[];
+  mode?: AgentMode;
 }): ParsedAgentEntities {
   const { agentOutput, remittance, claimSubmission, caseRef, tenantId } = args;
   const now = new Date();
@@ -228,7 +229,10 @@ export function parseAgentOutput(args: {
     recommendedAction: agentOutput.recommendedAction,
     explanation: agentOutput.explanation,
     citedRuleIds: agentOutput.citedRuleIds,
-    humanReviewStatus: 'pending',
+    humanReviewStatus:
+      (args.mode ?? AgentMode.SHADOW) === AgentMode.AUTONOMOUS
+        ? null
+        : 'pending',
     pendingActions: agentOutput.actions,
     updatedAt: now,
     remittance: updatedRemittance,
