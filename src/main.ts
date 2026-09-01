@@ -5,6 +5,10 @@ import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
+  // eslint-disable-next-line no-console
+  console.log(
+    `[boot] starting node=${process.version} port=${process.env.PORT ?? 'unset'} env=${process.env.NODE_ENV ?? 'unset'}`,
+  );
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
 

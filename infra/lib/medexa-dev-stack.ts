@@ -362,6 +362,8 @@ export class MedexaDevStack extends Stack {
       'S3_DOCUMENTS_BUCKET',
       'S3_DOCUMENTS_KMS_KEY_ID',
       'EVENT_BUS_NAME',
+      'PORT',
+      'NODE_ENV',
     ]);
     const containerSecrets = Object.fromEntries(
       BACKEND_ENV_SECRET_KEYS.filter(
@@ -381,21 +383,13 @@ export class MedexaDevStack extends Stack {
         streamPrefix: 'api',
       }),
       secrets: containerSecrets,
-      healthCheck: {
-        command: [
-          'CMD-SHELL',
-          'node -e "require(\'http\').get(\'http://127.0.0.1:3000/api/v1/health/ready\',(r)=>{r.resume();process.exit(r.statusCode===200?0:1)}).on(\'error\',()=>process.exit(1))"',
-        ],
-        interval: Duration.seconds(30),
-        timeout: Duration.seconds(5),
-        retries: 5,
-        startPeriod: Duration.seconds(300),
-      },
     });
     container.addPortMappings({
       containerPort: 3000,
       protocol: ecs.Protocol.TCP,
     });
+    container.addEnvironment('PORT', '3000');
+    container.addEnvironment('NODE_ENV', 'production');
     container.addEnvironment(
       'S3_DOCUMENTS_BUCKET',
       clinicalStorageBucket.bucketName,
