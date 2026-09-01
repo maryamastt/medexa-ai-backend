@@ -9,7 +9,7 @@ async function bootstrap() {
   console.log(
     `[boot] starting node=${process.version} port=${process.env.PORT ?? 'unset'} env=${process.env.NODE_ENV ?? 'unset'}`,
   );
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { abortOnError: false });
   const config = app.get(ConfigService);
 
   const prefix = config.get<string>('API_PREFIX', 'api/v1');
@@ -92,7 +92,9 @@ async function bootstrap() {
     .setVersion('0.1.0')
     .addBearerAuth()
     .build();
-  SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
+  if (process.env.NODE_ENV !== 'production') {
+    SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
+  }
 
   app.enableShutdownHooks();
 
@@ -104,4 +106,8 @@ async function bootstrap() {
   console.log(`Swagger: http://localhost:${port}/api/docs`);
 }
 
-void bootstrap();
+void bootstrap().catch((err) => {
+  // eslint-disable-next-line no-console
+  console.error('[boot] fatal', err);
+  process.exit(1);
+});

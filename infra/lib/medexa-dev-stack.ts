@@ -390,6 +390,8 @@ export class MedexaDevStack extends Stack {
     });
     container.addEnvironment('PORT', '3000');
     container.addEnvironment('NODE_ENV', 'production');
+    container.addEnvironment('AWS_REGION', this.region);
+    container.addEnvironment('AWS_DEFAULT_REGION', this.region);
     container.addEnvironment(
       'S3_DOCUMENTS_BUCKET',
       clinicalStorageBucket.bucketName,

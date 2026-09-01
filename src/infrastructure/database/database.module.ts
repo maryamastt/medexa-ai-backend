@@ -14,10 +14,6 @@ const log = new Logger('DatabaseModule');
       useFactory: () => databaseConfig(),
       dataSourceFactory: async (options) => {
         const ds = new DataSource(options as DataSourceOptions);
-        if (!process.env.DATABASE_URL) {
-          log.warn('DATABASE_URL unset — TypeORM idle');
-          return ds;
-        }
         try {
           if (!ds.isInitialized) await ds.initialize();
         } catch (err) {
