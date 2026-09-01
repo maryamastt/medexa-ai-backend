@@ -1384,6 +1384,7 @@ CREATE TABLE "remittance" (
     "received_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "parse_status" VARCHAR(32) NOT NULL DEFAULT 'PARSED',
     "parse_error" TEXT,
+    "era_meta" JSONB NOT NULL DEFAULT '{}',
     "created_by" VARCHAR(128) NOT NULL DEFAULT '',
     "updated_by" VARCHAR(128) NOT NULL DEFAULT '',
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -3484,88 +3485,3 @@ ALTER TABLE "edch_inbound_message" ADD CONSTRAINT "edch_inbound_message_duplicat
 
 -- AddForeignKey
 ALTER TABLE "canonical_quarantine" ADD CONSTRAINT "canonical_quarantine_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
-
-CREATE TABLE "remittance" (
-    "id" UUID NOT NULL,
-    "tenant_id" UUID NOT NULL,
-    "claim_submission_id" UUID NOT NULL,
-    "payment_reference" TEXT NOT NULL,
-    "transaction_reference" TEXT,
-    "id_payer" TEXT,
-    "date_settlement" DATE NOT NULL,
-    "xml_s3_key" TEXT NOT NULL,
-    "received_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "parse_status" VARCHAR(32) NOT NULL DEFAULT 'PARSED',
-    "parse_error" TEXT,
-    "era_meta" JSONB NOT NULL DEFAULT '{}',
-    "created_by" VARCHAR(128) NOT NULL DEFAULT '',
-    "updated_by" VARCHAR(128) NOT NULL DEFAULT '',
-    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updated_at" TIMESTAMP(3) NOT NULL,
-    "deleted_at" TIMESTAMP(3),
-    CONSTRAINT "remittance_pkey" PRIMARY KEY ("id")
-);
-CREATE TABLE "remit_line" (
-    "id" UUID NOT NULL,
-    "tenant_id" UUID NOT NULL,
-    "remittance_id" UUID NOT NULL,
-    "activity_id" TEXT NOT NULL,
-    "code" TEXT NOT NULL,
-    "net_aed" DECIMAL(12,2) NOT NULL,
-    "payment_amount_aed" DECIMAL(12,2) NOT NULL,
-    "variance_aed" DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    "denial_code" TEXT,
-    "status" VARCHAR(32) NOT NULL,
-    "service_line_id" UUID,
-    "adjustment_reason" TEXT,
-    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT "remit_line_pkey" PRIMARY KEY ("id")
-);
-CREATE TABLE "reconciliation" (
-    "id" UUID NOT NULL,
-    "tenant_id" UUID NOT NULL,
-    "case_id" UUID NOT NULL,
-    "claim_id" TEXT NOT NULL,
-    "payer_id" UUID NOT NULL,
-    "billed_aed" DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    "paid_aed" DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    "variance_aed" DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    "status" VARCHAR(32) NOT NULL DEFAULT 'UNMATCHED',
-    "posted_at" TIMESTAMP(3),
-    "remittance_id" UUID,
-    "agent_decision_id" UUID,
-    "investigation_status" VARCHAR(32) NOT NULL DEFAULT 'NONE',
-    "created_by" VARCHAR(128) NOT NULL DEFAULT '',
-    "updated_by" VARCHAR(128) NOT NULL DEFAULT '',
-    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updated_at" TIMESTAMP(3) NOT NULL,
-    "deleted_at" TIMESTAMP(3),
-    CONSTRAINT "reconciliation_pkey" PRIMARY KEY ("id")
-);
-
-CREATE INDEX "remittance_tenant_id_claim_submission_id_idx" ON "remittance"("tenant_id", "claim_submission_id");
-CREATE INDEX "remittance_payment_reference_idx" ON "remittance"("payment_reference");
-CREATE INDEX "remittance_tenant_id_parse_status_idx" ON "remittance"("tenant_id", "parse_status");
-CREATE INDEX "remittance_tenant_id_transaction_reference_idx" ON "remittance"("tenant_id", "transaction_reference");
-CREATE UNIQUE INDEX "remittance_tenant_id_payment_reference_claim_submission_id_key" ON "remittance"("tenant_id", "payment_reference", "claim_submission_id");
-CREATE INDEX "remit_line_tenant_id_remittance_id_idx" ON "remit_line"("tenant_id", "remittance_id");
-CREATE INDEX "remit_line_denial_code_idx" ON "remit_line"("denial_code");
-CREATE INDEX "remit_line_service_line_id_idx" ON "remit_line"("service_line_id");
-CREATE INDEX "reconciliation_tenant_id_case_id_idx" ON "reconciliation"("tenant_id", "case_id");
-CREATE INDEX "reconciliation_tenant_id_claim_id_idx" ON "reconciliation"("tenant_id", "claim_id");
-CREATE INDEX "reconciliation_tenant_id_status_idx" ON "reconciliation"("tenant_id", "status");
-CREATE INDEX "reconciliation_payer_id_idx" ON "reconciliation"("payer_id");
-CREATE INDEX "reconciliation_tenant_id_investigation_status_idx" ON "reconciliation"("tenant_id", "investigation_status");
-
-ALTER TABLE "remittance" ADD CONSTRAINT "remittance_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "remittance" ADD CONSTRAINT "remittance_claim_submission_id_fkey" FOREIGN KEY ("claim_submission_id") REFERENCES "claim_submission"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "remit_line" ADD CONSTRAINT "remit_line_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "remit_line" ADD CONSTRAINT "remit_line_remittance_id_fkey" FOREIGN KEY ("remittance_id") REFERENCES "remittance"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "remit_line" ADD CONSTRAINT "remit_line_denial_code_fkey" FOREIGN KEY ("denial_code") REFERENCES "denial_code"("code") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "remit_line" ADD CONSTRAINT "remit_line_service_line_id_fkey" FOREIGN KEY ("service_line_id") REFERENCES "service_line"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "reconciliation" ADD CONSTRAINT "reconciliation_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-ALTER TABLE "reconciliation" ADD CONSTRAINT "reconciliation_case_id_fkey" FOREIGN KEY ("case_id") REFERENCES "case"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "reconciliation" ADD CONSTRAINT "reconciliation_payer_id_fkey" FOREIGN KEY ("payer_id") REFERENCES "payer"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "reconciliation" ADD CONSTRAINT "reconciliation_remittance_id_fkey" FOREIGN KEY ("remittance_id") REFERENCES "remittance"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-ALTER TABLE "reconciliation" ADD CONSTRAINT "reconciliation_agent_decision_id_fkey" FOREIGN KEY ("agent_decision_id") REFERENCES "agent_decision"("id") ON DELETE SET NULL ON UPDATE CASCADE;
