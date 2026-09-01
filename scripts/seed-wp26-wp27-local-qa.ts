@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { PrismaService } from '../src/infrastructure/database/prisma.service';
+import { PrismaClient } from '@prisma/client';
 
 const QA_CLINICIAN_SUBS = [
   'eligibility-qa-reviewer',
@@ -25,7 +25,7 @@ function assertLocalQaExecution(): void {
 
 async function main(): Promise<void> {
   assertLocalQaExecution();
-  const db = new PrismaService();
+  const db = new PrismaClient();
   await db.$connect();
 
   try {
@@ -119,11 +119,11 @@ async function main(): Promise<void> {
       missingAuthoritativeSources: missing,
     }, null, 2)}\n`);
   } finally {
-    await db.onModuleDestroy();
+    await db.$disconnect();
   }
 }
 
-async function referenceCounts(db: PrismaService): Promise<Record<string, number>> {
+async function referenceCounts(db: PrismaClient): Promise<Record<string, number>> {
   const [icd, cpt, ddc, irDrg, denial, payer, facility, clinician] = await Promise.all([
     db.dictIcd10cm.count({ where: { code: 'I10' } }),
     db.dictCpt.count({ where: { code: '99213' } }),
