@@ -23,11 +23,10 @@ import { LineMatchingService } from './services/line-matching.service';
 import { PaymentPostingService } from './services/payment-posting.service';
 import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
-import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
 import { GraduationService } from './services/graduation.service';
-import { SqsClient } from '../../infrastructure/queue/sqs.client';
+import { AgentMode } from '../../common/enums';
 
 describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   let module: TestingModule;
@@ -40,11 +39,10 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   let varianceService: VarianceService;
   let agent: ReconciliationAgent;
   let reconService: ReconciliationService;
-  let prevAgentMode: string | undefined;
+  let graduation: GraduationService;
+  let resolveAgentModeSpy: jest.SpyInstance;
 
   beforeAll(async () => {
-    prevAgentMode = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'AUTONOMOUS';
     module = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true })],
       providers: [
@@ -58,14 +56,6 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         PaymentPostingService,
         VarianceService,
         AppealScoringService,
-        RemittanceQueueConsumer,
-        {
-          provide: SqsClient,
-          useValue: {
-            enqueueAgentTask: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-            enqueueAppealGen: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-          },
-        },
         {
           provide: DenialsService,
           useValue: {
@@ -144,11 +134,14 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
     varianceService = module.get(VarianceService);
     agent = module.get(ReconciliationAgent);
     reconService = module.get(ReconciliationService);
+    graduation = module.get(GraduationService);
+    resolveAgentModeSpy = jest
+      .spyOn(graduation, 'resolveAgentMode')
+      .mockResolvedValue(AgentMode.AUTONOMOUS);
   });
 
   afterAll(() => {
-    if (prevAgentMode === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-    else process.env.RECON_DEFAULT_AGENT_MODE = prevAgentMode;
+    resolveAgentModeSpy.mockRestore();
   });
 
   describe('Appeal Priority Scoring (WP-91 / §5.9)', () => {

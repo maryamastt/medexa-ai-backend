@@ -69,14 +69,9 @@ export class GraduationService {
   constructor(private readonly repo: ReconciliationRepository) {}
 
   /**
-   * Env `RECON_DEFAULT_AGENT_MODE` overrides cell lookup when set.
-   * Otherwise GraduationCell mode for agent=reconciliation × payerId (default SHADOW).
+   * GraduationCell mode for agent=reconciliation × payerId (default SHADOW).
    */
   async resolveAgentMode(tenantId: string, payerId: string): Promise<AgentMode> {
-    const raw = (process.env.RECON_DEFAULT_AGENT_MODE ?? '').trim().toUpperCase();
-    if (raw === AgentMode.AUTONOMOUS) return AgentMode.AUTONOMOUS;
-    if (raw === AgentMode.ASSIST) return AgentMode.ASSIST;
-    if (raw === AgentMode.SHADOW) return AgentMode.SHADOW;
     const fromCell = await this.repo.getGraduationCellMode(tenantId, AGENT_ID, payerId);
     if (fromCell === AgentMode.AUTONOMOUS) return AgentMode.AUTONOMOUS;
     if (fromCell === AgentMode.ASSIST) return AgentMode.ASSIST;

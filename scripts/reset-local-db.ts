@@ -69,12 +69,10 @@ async function ensurePgvectorExtension(): Promise<void> {
     await client.query('CREATE EXTENSION IF NOT EXISTS vector');
     console.log('pgvector extension enabled.');
   } catch (err) {
-    throw new Error(
-      `${err instanceof Error ? err.message : String(err)}\n\n` +
-        'RagEmbedding needs pgvector. Use the project Postgres image:\n' +
-        '  cd backend && docker compose up -d postgres\n' +
-        '  $env:DATABASE_URL="postgresql://medexa:medexa@localhost:5432/medexa"\n' +
-        'Or install pgvector on your local PostgreSQL server.',
+    console.warn(
+      `pgvector unavailable (${err instanceof Error ? err.message : String(err)}). ` +
+        'Continuing — RCM mock seed does not need RagEmbedding. ' +
+        'For full RAG features use: cd backend && docker compose up -d postgres',
     );
   } finally {
     client.release();

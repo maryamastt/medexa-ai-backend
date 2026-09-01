@@ -61,7 +61,6 @@ import { maybeBedrockExplain } from './services/recon-bedrock-explain';
 import { publishPaymentReconciliationFhir } from './services/recon-fhir-payment-publish';
 import { ReconciliationRepository } from './reconciliation.repository';
 import { isUuid } from '../../common/tenancy/tenant-context';
-import { SqsClient } from '../../infrastructure/queue/sqs.client';
 import {
   agentOutputToApiFields,
   eraMetaFromRemittance,
@@ -106,7 +105,6 @@ export class ReconciliationService {
     private readonly varianceService: VarianceService,
     private readonly denialsService: DenialsService,
     private readonly repo: ReconciliationRepository,
-    private readonly sqs: SqsClient,
     private readonly graduation: GraduationService,
   ) {}
 
@@ -581,19 +579,6 @@ export class ReconciliationService {
           (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id ?? variance.appealId;
         this.variances.set(variance.id, variance);
         await this.repo.upsertVariance(tenantId, variance);
-        await this.sqs.enqueueAppealGen({
-          detailType: process.env.EVENT_RECON_TO_APPEAL ?? 'reconciliation.appeal_handoff',
-          tenantId,
-          denialId: denial.id,
-          claimId: handoff.claimId,
-          caseId: handoff.caseId,
-          payerId: handoff.payerId,
-          amountAed: handoff.amountAed,
-          denialCode: handoff.denialCode,
-          reasonCode: handoff.reasonCode,
-          remittanceId: handoff.remittanceId,
-          varianceId: variance.id,
-        });
         return {
           id: denial.id,
           claimId: denial.claimId,
@@ -620,20 +605,6 @@ export class ReconciliationService {
     variance.routedToAppeal = true;
     variance.appealId = d.id;
     this.variances.set(variance.id, variance);
-    // P3: optional appeal-gen-q (docs — denial route remains actions.denialHandoff; queue is async gen).
-    await this.sqs.enqueueAppealGen({
-      detailType: process.env.EVENT_RECON_TO_APPEAL ?? 'reconciliation.appeal_handoff',
-      tenantId,
-      denialId: d.id,
-      claimId: handoff.claimId,
-      caseId: handoff.caseId,
-      payerId: handoff.payerId,
-      amountAed: handoff.amountAed,
-      denialCode: handoff.denialCode,
-      reasonCode: handoff.reasonCode,
-      remittanceId: handoff.remittanceId,
-      varianceId: variance.id,
-    });
     return d as unknown as Record<string, unknown>;
   }
 

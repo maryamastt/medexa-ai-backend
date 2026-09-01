@@ -59,10 +59,6 @@ export default () => ({
   },
   sqs: {
     agentTasksUrl: process.env.SQS_AGENT_TASKS_URL,
-    remittanceQueueUrl: process.env.SQS_REMITTANCE_QUEUE_URL,
-    remittanceDlqUrl: process.env.SQS_REMITTANCE_DLQ_URL,
-    appealGenQueueUrl: process.env.SQS_APPEAL_GEN_QUEUE_URL,
-    appealGenDlqUrl: process.env.SQS_APPEAL_GEN_DLQ_URL,
   },
   s3: {
     documentsBucket: process.env.S3_DOCUMENTS_BUCKET,
@@ -83,17 +79,11 @@ export default () => ({
   },
   eventBridge: {
     busName: process.env.EVENT_BUS_NAME,
-    remittanceReceivedDetailType:
-      process.env.EVENT_REMITTANCE_RECEIVED ?? 'remittance.received',
-    reconToAppealDetailType:
-      process.env.EVENT_RECON_TO_APPEAL ?? 'reconciliation.appeal_handoff',
   },
   reconciliation: {
-    defaultAgentMode: process.env.RECON_DEFAULT_AGENT_MODE ?? 'SHADOW',
     materialityToleranceAed: parseFloat(
       process.env.RECON_MATERIALITY_TOLERANCE_AED ?? '0',
     ),
-    enableQueueConsumer: process.env.RECON_ENABLE_QUEUE_CONSUMER === 'true',
     allowSyntheticSpine: process.env.RECON_ALLOW_SYNTHETIC_SPINE === 'true',
   },
   tenancy: {

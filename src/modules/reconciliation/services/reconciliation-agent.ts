@@ -60,9 +60,6 @@ export interface ExecuteReconciliationResult {
 }
 
 function defaultMode(): AgentMode {
-  const raw = (process.env.RECON_DEFAULT_AGENT_MODE ?? 'SHADOW').toUpperCase();
-  if (raw === AgentMode.AUTONOMOUS) return AgentMode.AUTONOMOUS;
-  if (raw === AgentMode.ASSIST) return AgentMode.ASSIST;
   return AgentMode.SHADOW;
 }
 

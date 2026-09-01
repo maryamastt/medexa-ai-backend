@@ -13,8 +13,6 @@ import { LineMatchingService } from './services/line-matching.service';
 import { PaymentPostingService } from './services/payment-posting.service';
 import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
-import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
-import { SqsClient } from '../../infrastructure/queue/sqs.client';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
 import { GraduationService } from './services/graduation.service';
@@ -47,14 +45,13 @@ const prismaStub = {
 describe('Reconciliation agent pipeline (contracts + automation)', () => {
   let agent: ReconciliationAgent;
   let service: ReconciliationService;
-  let prevAgentMode: string | undefined;
+  let graduation: GraduationService;
   let prevDemoRun: string | undefined;
+  let resolveAgentModeSpy: jest.SpyInstance;
 
   beforeAll(async () => {
-    prevAgentMode = process.env.RECON_DEFAULT_AGENT_MODE;
     prevDemoRun = process.env.DEMO_RUN_ENABLED;
     delete process.env.DEMO_RUN_ENABLED;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'AUTONOMOUS';
     const moduleRef = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true })],
       providers: [
@@ -68,14 +65,6 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
         PaymentPostingService,
         VarianceService,
         AppealScoringService,
-        RemittanceQueueConsumer,
-        {
-          provide: SqsClient,
-          useValue: {
-            enqueueAgentTask: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-            enqueueAppealGen: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-          },
-        },
         { provide: DenialsService, useValue: denialsStub },
         {
           provide: ReconciliationRepository,
@@ -127,15 +116,19 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
     delete process.env.DEMO_RUN_ENABLED;
     agent = moduleRef.get(ReconciliationAgent);
     service = moduleRef.get(ReconciliationService);
+    graduation = moduleRef.get(GraduationService);
+    resolveAgentModeSpy = jest
+      .spyOn(graduation, 'resolveAgentMode')
+      .mockResolvedValue(AgentMode.AUTONOMOUS);
   });
 
   beforeEach(() => {
     delete process.env.DEMO_RUN_ENABLED;
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
   });
 
   afterAll(() => {
-    if (prevAgentMode === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-    else process.env.RECON_DEFAULT_AGENT_MODE = prevAgentMode;
+    resolveAgentModeSpy.mockRestore();
     if (prevDemoRun === undefined) delete process.env.DEMO_RUN_ENABLED;
     else process.env.DEMO_RUN_ENABLED = prevDemoRun;
   });
@@ -318,10 +311,8 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
   });
 
   it('ASSIST ingest does not open variance; Accept applies side effects', async () => {
-    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'ASSIST';
-    try {
-      await service.ingestRemittance(
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.ASSIST);
+    await service.ingestRemittance(
         {
           paymentReference: 'BT-ASSIST',
           allowSyntheticClaim: true,
@@ -352,17 +343,11 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
       expect(accepted.human_review_status).toBe('accepted');
       const after = await service.getCaseReconciliation('CLM-ASSIST', 'tenant-assist');
       expect(after.variance_case).toBeTruthy();
-    } finally {
-      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
-    }
   });
 
   it('ASSIST Reject without category fails; with category does not apply', async () => {
-    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'ASSIST';
-    try {
-      await service.ingestRemittance(
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.ASSIST);
+    await service.ingestRemittance(
         {
           paymentReference: 'BT-ASSIST2',
           allowSyntheticClaim: true,
@@ -399,10 +384,6 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
       expect(rejected.human_review_status).toBe('rejected');
       const after = await service.getCaseReconciliation('CLM-ASSIST2', 'tenant-assist2');
       expect(after.variance_case).toBeFalsy();
-    } finally {
-      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
-    }
   });
 
   it('run() is not a stub', async () => {
@@ -489,10 +470,8 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
   });
 
   it('SHADOW ingest keeps decision but does not open variance or route denial', async () => {
-    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'SHADOW';
-    try {
-      const ingested = await service.ingestRemittance(
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+    const ingested = await service.ingestRemittance(
         {
           paymentReference: 'BT-SHADOW',
           allowSyntheticClaim: true,
@@ -513,11 +492,7 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
       expect(ingested.denialRouted).toBe(false);
       const detail = await service.getCaseReconciliation('CLM-SHADOW', 'tenant-shadow');
       expect(detail.decision).toBeTruthy();
-      expect(detail.variance_case).toBeFalsy();
-    } finally {
-      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
-    }
+    expect(detail.variance_case).toBeFalsy();
   });
 
   it('worklist does not fall open across tenants', async () => {
