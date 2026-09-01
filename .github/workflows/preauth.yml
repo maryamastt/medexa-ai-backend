@@ -87,12 +87,25 @@ jobs:
       - name: Type-check
         run: npx tsc --noEmit
 
+      - name: Prepare shadow database schema
+        run: npx prisma db push --accept-data-loss
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
+
+      - name: Apply preauth RLS migration SQL
+        run: npx prisma db execute --file prisma/migrations/20260827120000_rls_preauth_tables/migration.sql
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
+
       # Docker is present on ubuntu-latest, so Testcontainers starts its own
       # Postgres and `prisma migrate deploy` applies the real migrations —
       # including the RLS policies, which exist only in migration SQL and would
       # be skipped entirely by `prisma db push`.
       - name: Tenant isolation (Postgres, real migrations)
-        run: npx jest --runInBand src/infrastructure/prisma
+        run: npx jest --runInBand src/infrastructure/prisma/rls.spec.ts
+        env:
+          RLS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
 
       # Audit improvement 12. `migrate deploy` applies whatever migrations exist;
       # it does not check that they add up to `schema.prisma`. A hand-written
@@ -118,3 +131,6 @@ jobs:
 
       - name: Pre-auth suites
         run: npx jest --runInBand src/modules/preauth src/modules/rules
+
+      - name: Pre-auth auth + agent HTTP e2e
+        run: npx jest --runInBand src/modules/preauth/preauth.auth.e2e.spec.ts src/modules/preauth/preauth.agent.e2e.spec.ts

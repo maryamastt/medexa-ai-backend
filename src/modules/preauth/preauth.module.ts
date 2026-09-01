@@ -33,6 +33,10 @@ import { RegulatoryLayerService } from './services/regulatory-layer.service';
 import { ReleaseGateService } from './services/release-gate.service';
 import { ShadowGraduationService } from './services/shadow-graduation.service';
 import { SubmissionService } from './services/submission.service';
+import { OperationRegistryService } from './services/operation-registry.service';
+import { PreauthMetricsService } from './services/preauth-metrics.service';
+import { ReviewSlaWorker } from './services/review-sla.worker';
+import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
 
 /**
  * Pre-Auth domain module — WP-173 / API §5.6.
@@ -76,6 +80,10 @@ import { SubmissionService } from './services/submission.service';
     ShadowGraduationService,
     OutboxPublisher,
     CalibrationService,
+    IdempotencyInterceptor,
+    OperationRegistryService,
+    PreauthMetricsService,
+    ReviewSlaWorker,
   ],
   exports: [
     PreauthService,

@@ -33,6 +33,7 @@ const PREAUTH_TABLES = [
   'document_requirement',
   'rule_layer_result',
   'outbox_event',
+  'preauth_review',
 ];
 
 type TablePosture = {

@@ -8,6 +8,7 @@ import { TenantContextMiddleware } from './common/tenancy/tenant-context.middlew
 import { AuthGuard } from './common/guards/auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
 import { PermissionGuard } from './common/guards/permission.guard';
+import { ScopeGuard } from './common/guards/scope.guard';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { HealthModule } from './modules/health/health.module';
@@ -63,6 +64,7 @@ import { DemoRunModule } from './modules/demo_run/demo-run.module';
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: TenantGuard },
+    { provide: APP_GUARD, useClass: ScopeGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
   ],

@@ -6,12 +6,14 @@ import {
 } from '@nestjs/common';
 import type { Principal } from '../../common/auth/principal';
 import type { EligibilityPreauthHandoff } from '../../common/contracts/eligibility-preauth-handoff';
+import type { AssessPreauthDto } from './dto/assess.dto';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import type { ReviewDecisionDto } from './dto/review.dto';
 import { serializeAuthorizationRequest } from './serializers/authorization-request.serializer';
 import { AssessmentService } from './services/assessment.service';
 import { formatETag } from './domain/concurrency';
-import { completedOperation, operationIdFor } from './domain/operation-status';import { DecisionService } from './services/decision.service';
+import { completedOperation, operationIdFor } from './domain/operation-status';
+import { DecisionService } from './services/decision.service';
 import { FhirPacketService } from './services/fhir-packet.service';
 import { HandoffService } from './services/handoff.service';
 import { NarrativeDraftService } from './services/narrative-draft.service';
@@ -21,6 +23,17 @@ import { PreauthReviewService } from './services/preauth-review.service';
 import { PriorRequestXmlService } from './services/prior-request-xml.service';
 import { ShadowGraduationService } from './services/shadow-graduation.service';
 import { SubmissionService } from './services/submission.service';
+import { ClinicalFactsService } from './services/clinical-facts.service';
+import { PolicyLookupService } from './services/policy-lookup.service';
+import { OperationRegistryService } from './services/operation-registry.service';
+import {
+  mapAssessAcceptedBody,
+  mapAssessResult,
+  mapDetailResponse,
+  mapOperationPoll,
+  mapQueueResponse,
+} from './mappers/preauth-api.mapper';
+import { reviewSlaForStatus } from './domain/review-sla';
 
 @Injectable()
 export class PreauthService {
@@ -36,6 +49,9 @@ export class PreauthService {
     private readonly agent: PreauthAgent,
     private readonly activityWorker: PreauthActivityWorker,
     private readonly review: PreauthReviewService,
+    private readonly clinicalFacts: ClinicalFactsService,
+    private readonly policyLookup: PolicyLookupService,
+    private readonly operations: OperationRegistryService,
     @Optional() private readonly prisma?: PrismaService,
   ) {}
 
@@ -69,6 +85,8 @@ export class PreauthService {
         'sfnActivity',
         'startLifecycle',
         'getByOrder',
+        'getRequirement',
+        'listQueue',
         'listByCase',
         'medicalNecessity',
         'documents',
@@ -93,6 +111,7 @@ export class PreauthService {
      * reports the same handle as the call it replays.
      */
     idempotencyKey?: string,
+    options?: AssessPreauthDto,
   ) {
     if (!tenantId) throw new BadRequestException('x-tenant-id required');
     const startedAt = new Date();
@@ -106,51 +125,69 @@ export class PreauthService {
       tenantId,
       serviceOrderId,
       actor,
+      dryRun: options?.dryRun,
+      factsOverride: options?.factsOverride,
     });
     const operation = completedOperation({ operationId, startedAt });
 
     if (result.dryRun) {
-      return {
+      const assessPayload = {
         dryRun: true,
-        operation,
         serviceOrderId,
         merge: result.merge,
         score: result.score,
-        /*
-          The calibrated probability travels with the raw score, never instead of
-          it. Omitting it here would have left the whole calibration path
-          unreachable by any client — it is computed, persisted-adjacent and then
-          dropped at the facade.
-        */
         calibration: result.calibration,
         layers: result.layers,
         policy: result.policy,
         recommendation: result.recommendation,
       };
+      return mapAssessAcceptedBody({ operation, assessPayload });
     }
 
-    return {
-      dryRun: false,
-      operation,
-      authorizationRequest: serializeAuthorizationRequest(
-        result.authorizationRequest!,
-      ),
-      /** Validator for the next state transition — send as `If-Match`. */
-      eTag: formatETag(result.authorizationRequest!.version),
-      layers: result.layers,
-      policy: {
-        found: result.policy.found,
-        requirement: result.policy.requirement,
-        policyRef: result.policy.policyRef,
-        condition: result.policy.condition,
-      },
+    const ctx = await this.clinicalFacts.loadOrderContext(tenantId, serviceOrderId);
+    const mapped = mapAssessResult({
+      operationId,
+      serviceOrderId,
+      authorizationRequest: result.authorizationRequest!,
       merge: result.merge,
+      policy: result.policy,
       score: result.score,
-      calibration: result.calibration,
-      documents: result.documents,
       recommendation: result.recommendation,
-      event: result.event,
-    };
+      payerCode: ctx.payerCode ?? ctx.payerName ?? null,
+      serviceCode: ctx.procedureCode,
+    });
+
+    this.operations.put({
+      operationId,
+      tenantId,
+      serviceOrderId,
+      operation,
+      result: mapped,
+    });
+
+    return mapAssessAcceptedBody({
+      operation,
+      assessPayload: {
+        dryRun: false,
+        authorizationRequest: serializeAuthorizationRequest(
+          result.authorizationRequest!,
+        ),
+        eTag: formatETag(result.authorizationRequest!.version),
+        layers: result.layers,
+        policy: {
+          found: result.policy.found,
+          requirement: result.policy.requirement,
+          policyRef: result.policy.policyRef,
+          condition: result.policy.condition,
+        },
+        merge: result.merge,
+        score: result.score,
+        calibration: result.calibration,
+        documents: result.documents,
+        event: result.event,
+        ...mapped,
+      },
+    });
   }
 
   draftNarrative(tenantId: string, serviceOrderId: string, actor?: string) {
@@ -298,7 +335,119 @@ export class PreauthService {
     return this.activityWorker.startLifecycle(tenantId, serviceOrderId);
   }
 
+  async getRequirement(tenantId: string, serviceOrderId: string) {
+    if (!tenantId) throw new BadRequestException('x-tenant-id required');
+    const ctx = await this.clinicalFacts.loadOrderContext(tenantId, serviceOrderId);
+    const policy = await this.policyLookup.lookup(
+      ctx.payerCode ?? ctx.payerName,
+      ctx.procedureCode,
+    );
+    return {
+      orderId: serviceOrderId,
+      requirement: policy.requirement,
+      policyRef: policy.policyRef ?? null,
+      requiredDocs: policy.requiredDocs ?? [],
+      reason: policy.found
+        ? 'PriorAuthPolicy matched for payer and service code'
+        : 'No active PriorAuthPolicy row — assess will yield UnableToDetermine',
+      payerCode: ctx.payerCode,
+      serviceCode: ctx.procedureCode,
+    };
+  }
+
+  async listQueue(
+    tenantId: string,
+    opts: { reviewStatus?: string; includeNeedsAssess?: boolean } = {},
+  ) {
+    const db = this.requireDb();
+    if (!tenantId) throw new BadRequestException('x-tenant-id required');
+
+    const orders = await db.raw.serviceOrder.findMany({
+      where: { tenantId, deletedAt: null },
+      include: {
+        authorizationRequest: true,
+        visit: {
+          include: {
+            patient: true,
+            coverage: { include: { payer: true } },
+          },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 100,
+    });
+
+    const items = orders
+      .filter((order) => {
+        if (!opts.includeNeedsAssess && !order.authorizationRequest) return false;
+        if (
+          opts.reviewStatus &&
+          order.authorizationRequest &&
+          order.authorizationRequest.reviewStatus !== opts.reviewStatus
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map((order) => {
+        const auth = order.authorizationRequest;
+        const payerCode =
+          order.visit?.coverage?.payer?.payerCode ??
+          order.visit?.coverage?.payer?.name ??
+          null;
+        const sla = reviewSlaForStatus({
+          reviewStatus: auth?.reviewStatus ?? 'Pending',
+          startedAt: auth?.createdAt ?? null,
+        });
+        return {
+          orderId: order.id,
+          authorizationRequestId: auth?.id ?? null,
+          patientLabel:
+            order.visit?.patient?.fullName ??
+            order.visit?.patient?.mrn ??
+            'Unknown patient',
+          serviceCode: order.code,
+          serviceLabel: order.description ?? order.code,
+          payerCode,
+          requirement: auth?.requirement ?? order.authRequirement,
+          recommendation: null,
+          reviewStatus: auth?.reviewStatus ?? 'Pending',
+          submissionStatus: auth?.submissionStatus ?? 'NotReady',
+          payerDecision: auth?.payerDecision ?? 'Pending',
+          releaseState: order.releaseState,
+          approvalLikelihood: auth?.approvalLikelihood ?? null,
+          missingDocuments: auth?.missingDocuments ?? [],
+          updatedAt: (auth?.updatedAt ?? order.updatedAt).toISOString(),
+          slaStartedAt: auth?.createdAt?.toISOString() ?? null,
+          slaDueAt: sla?.dueAt ?? null,
+          slaBreached: sla?.breached ?? false,
+          nearSlaBreach: sla?.nearBreach ?? false,
+          slaMinutesRemaining: sla?.minutesRemaining ?? null,
+        };
+      });
+
+    return mapQueueResponse(items);
+  }
+
+  getOperation(tenantId: string, operationId: string) {
+    if (!tenantId) throw new BadRequestException('x-tenant-id required');
+    const stored = this.operations.get(tenantId, operationId);
+    if (!stored) {
+      throw new NotFoundException(`Operation ${operationId} not found`);
+    }
+    return mapOperationPoll({
+      operation: stored.operation,
+      result: stored.result,
+      error: stored.error,
+    });
+  }
+
   async getByOrder(tenantId: string, serviceOrderId: string) {
+    const row = await this.getAuthorizationRow(tenantId, serviceOrderId);
+    return mapDetailResponse(serializeAuthorizationRequest(row));
+  }
+
+  private async getAuthorizationRow(tenantId: string, serviceOrderId: string) {
     const db = this.requireDb();
     if (!tenantId) throw new BadRequestException('x-tenant-id required');
     const row = await db.raw.authorizationRequest.findFirst({
@@ -315,11 +464,12 @@ export class PreauthService {
         `AuthorizationRequest for order ${serviceOrderId} not found`,
       );
     }
-    return serializeAuthorizationRequest(row);
+    return row;
   }
 
   async medicalNecessity(tenantId: string, serviceOrderId: string) {
-    const data = await this.getByOrder(tenantId, serviceOrderId);
+    const row = await this.getAuthorizationRow(tenantId, serviceOrderId);
+    const data = serializeAuthorizationRequest(row);
     return {
       serviceOrderId,
       requirement: data.requirement,
@@ -331,7 +481,8 @@ export class PreauthService {
   }
 
   async documents(tenantId: string, serviceOrderId: string) {
-    const data = await this.getByOrder(tenantId, serviceOrderId);
+    const row = await this.getAuthorizationRow(tenantId, serviceOrderId);
+    const data = serializeAuthorizationRequest(row);
     return {
       serviceOrderId,
       documents: data.documents,

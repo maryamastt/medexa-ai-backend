@@ -384,7 +384,7 @@ export class MedexaDevStack extends Stack {
       healthCheck: {
         command: [
           'CMD-SHELL',
-          'wget -qO- http://localhost:8000/api/v1/health/ready >/dev/null || exit 1',
+          'wget -qO- http://localhost:3000/api/v1/health/ready >/dev/null || exit 1',
         ],
         interval: Duration.seconds(30),
         timeout: Duration.seconds(5),

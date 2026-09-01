@@ -3,10 +3,12 @@ import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import { assertSecurityConfiguration } from './common/auth/security.bootstrap';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
+  assertSecurityConfiguration(config);
 
   const prefix = config.get<string>('API_PREFIX', 'api/v1');
   if (
