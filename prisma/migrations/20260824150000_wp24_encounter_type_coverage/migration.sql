@@ -1,4 +1,4 @@
-﻿-- WP-24: expand EncounterType + optional coverage_id on encounter.
+-- WP-24: expand EncounterType + optional coverage_id on encounter.
 
 ALTER TYPE "EncounterType" ADD VALUE IF NOT EXISTS 'Inpatient';
 ALTER TYPE "EncounterType" ADD VALUE IF NOT EXISTS 'Emergency';

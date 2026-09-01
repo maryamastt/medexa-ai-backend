@@ -1,4 +1,4 @@
-﻿-- WP-39/40: AuditEvent hash chain columns + append-only triggers; Provenance table (LLD).
+-- WP-39/40: AuditEvent hash chain columns + append-only triggers; Provenance table (LLD).
 
 ALTER TABLE "audit_event" ADD COLUMN IF NOT EXISTS "sequence" INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE "audit_event" ADD COLUMN IF NOT EXISTS "content_hash" TEXT;

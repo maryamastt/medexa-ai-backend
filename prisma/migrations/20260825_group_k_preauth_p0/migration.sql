@@ -1,4 +1,4 @@
-﻿-- Group K / Pre-Auth P0 alignment (WP-173, WP-62, WP-99/105)
+-- Group K / Pre-Auth P0 alignment (WP-173, WP-62, WP-99/105)
 BEGIN;
 UPDATE prior_auth_policy SET payer = '' WHERE payer IS NULL;
 ALTER TABLE prior_auth_policy ALTER COLUMN payer SET DEFAULT '';
