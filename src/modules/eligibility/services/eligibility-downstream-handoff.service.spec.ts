@@ -137,13 +137,35 @@ function createMockPrisma(store: Store) {
       },
     },
     serviceOrder: {
-      findMany: async ({ where }: { where: Record<string, unknown> }) =>
-        [...store.orders.values()].filter(
-          (row) =>
-            row.tenantId === where.tenantId &&
-            row.visitId === where.visitId &&
-            row.authRequestId,
-        ),
+      findMany: async ({
+        where,
+        orderBy,
+      }: {
+        where: Record<string, unknown>;
+        orderBy?: { createdAt?: 'asc' | 'desc' };
+      }) => {
+        const rows = [...store.orders.values()].filter((row) => {
+          if (row.tenantId !== where.tenantId || row.visitId !== where.visitId) {
+            return false;
+          }
+          if (where.deletedAt === null && row.deletedAt != null) return false;
+          const authFilter = where.authorizationRequest as
+            | { isNot?: null }
+            | undefined;
+          if (authFilter?.isNot === null) {
+            return row.authorizationRequest != null;
+          }
+          return true;
+        });
+        if (orderBy?.createdAt === 'asc') {
+          rows.sort(
+            (a, b) =>
+              new Date(String(a.createdAt ?? 0)).getTime() -
+              new Date(String(b.createdAt ?? 0)).getTime(),
+          );
+        }
+        return rows;
+      },
       findFirst: async () => null,
       create: async () => {
         store.createCounts.order += 1;
@@ -288,14 +310,7 @@ describe('EligibilityDownstreamHandoffService (no synthetic clinical writes)', (
 
   it('D. ELIGIBLE auth-required + proven AuthorizationRequest → PREAUTH/READY', async () => {
     const store = seedStore();
-    store.orders.set('ord-1', {
-      id: 'ord-1',
-      tenantId: TENANT,
-      visitId: VISIT,
-      authRequestId: AUTH_MATCH,
-      deletedAt: null,
-    });
-    store.auths.set(AUTH_MATCH, {
+    const auth = {
       id: AUTH_MATCH,
       tenantId: TENANT,
       deletedAt: null,
@@ -305,6 +320,15 @@ describe('EligibilityDownstreamHandoffService (no synthetic clinical writes)', (
           department: 'Orthopaedics',
         },
       ],
+    };
+    store.auths.set(AUTH_MATCH, auth);
+    store.orders.set('ord-1', {
+      id: 'ord-1',
+      tenantId: TENANT,
+      visitId: VISIT,
+      deletedAt: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      authorizationRequest: auth,
     });
     const { prisma } = createMockPrisma(store);
     const service = new EligibilityDownstreamHandoffService(prisma as never);
@@ -454,18 +478,20 @@ describe('EligibilityDownstreamHandoffService (no synthetic clinical writes)', (
 
   it('N. old AuthorizationRequest for same Visit but wrong check → NOT reused', async () => {
     const store = seedStore();
-    store.orders.set('ord-old', {
-      id: 'ord-old',
-      tenantId: TENANT,
-      visitId: VISIT,
-      authRequestId: AUTH_OLD,
-      deletedAt: null,
-    });
-    store.auths.set(AUTH_OLD, {
+    const staleAuth = {
       id: AUTH_OLD,
       tenantId: TENANT,
       deletedAt: null,
       topFactors: [{ eligibilityCheckId: CHECK_B, department: 'Orthopaedics' }],
+    };
+    store.auths.set(AUTH_OLD, staleAuth);
+    store.orders.set('ord-old', {
+      id: 'ord-old',
+      tenantId: TENANT,
+      visitId: VISIT,
+      deletedAt: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      authorizationRequest: staleAuth,
     });
     const { prisma } = createMockPrisma(store);
     const service = new EligibilityDownstreamHandoffService(prisma as never);
