@@ -40,10 +40,7 @@ export class FhirPacketService {
         deletedAt: null,
       },
       include: {
-        authorizationRequests: {
-          orderBy: { createdAt: 'desc' },
-          take: 1
-        },
+        authorizationRequest: true,
         visit: {
           include: {
             cases: {
@@ -136,7 +133,7 @@ export class FhirPacketService {
     }) as Record<string, unknown>;
 
     // Attach medical necessity narrative as supportingInfo
-    const narrative = order.authorizationRequests[0]?.necessityNarrative?.trim();
+    const narrative = order.authorizationRequest?.necessityNarrative?.trim();
     if (narrative) {
       const supportingInfo = Array.isArray(claim.supportingInfo)
         ? [...(claim.supportingInfo as unknown[])]
@@ -160,7 +157,7 @@ export class FhirPacketService {
     }
 
     // Order-scoped identity on Claim
-    claim.id = order.authorizationRequests[0]?.id ?? order.id;
+    claim.id = order.authorizationRequest?.id ?? order.id;
     claim.extension = [
       ...((claim.extension as unknown[]) ?? []),
       {

@@ -1204,7 +1204,7 @@ model RegulatoryRule {
   /// `regulatory-layer.service.ts`. The previous query was an unfiltered
   /// `findMany` over the whole table on every assessment.
   @@index([status, category])
-  @@index([status, effectiveFrom, effectiveTo])
+  @@index([status, effectiveFrom, effectiveTo], map: "regulatory_rule_status_effective_idx")
   @@map("regulatory_rule")
 }
 
@@ -1434,8 +1434,8 @@ model ServiceOrder {
   note                  ConsultationNote?      @relation(fields: [noteId], references: [id], onDelete: SetNull)
   cptCode               DictCpt                @relation(fields: [code], references: [code], onDelete: Restrict)
   orderedBy             AppUser                @relation("OrderedServices", fields: [orderedById], references: [id], onDelete: Restrict)
-  /// Multiple versions of AuthorizationRequest may point at this order for event-sourced assessment.
-  authorizationRequests AuthorizationRequest[]
+  /// Exactly one AuthorizationRequest per ServiceOrder (WP-173 / group_k unique index).
+  authorizationRequest AuthorizationRequest?
 
   @@index([tenantId, visitId])
   @@index([tenantId, releaseState])
@@ -1664,7 +1664,7 @@ model EligibilityReview {
 model AuthorizationRequest {
   id                  String    @id @default(uuid()) @db.Uuid
   tenantId            String    @map("tenant_id") @db.Uuid
-  serviceOrderId      String    @map("service_order_id") @db.Uuid
+  serviceOrderId      String    @unique @map("service_order_id") @db.Uuid
   requirement         String    @db.VarChar(32)
   reviewStatus        String    @default("Pending") @map("review_status") @db.VarChar(32)
   submissionStatus    String    @default("NotReady") @map("submission_status") @db.VarChar(32)
@@ -2589,7 +2589,7 @@ model ShadowComparison {
 
   @@index([tenantId, caseId])
   @@index([tenantId, isDivergence, resolved])
-  @@index([tenantId, agentId, payer, detectedAt], map: "shadow_comparison_window_idx")
+  @@index([tenantId, agentId, payer, detectedAt(sort: Desc)], map: "shadow_comparison_window_idx")
   @@map("shadow_comparison")
 }
 

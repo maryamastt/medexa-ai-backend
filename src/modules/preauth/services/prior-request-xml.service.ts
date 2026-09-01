@@ -291,10 +291,7 @@ export class PriorRequestXmlService {
         deletedAt: null,
       },
       include: {
-        authorizationRequests: {
-          orderBy: { createdAt: 'desc' },
-          take: 1
-        },
+        authorizationRequest: true,
         visit: {
           include: {
             coverage: { include: { payer: true, tpa: true } },
@@ -340,7 +337,7 @@ export class PriorRequestXmlService {
     const tpa = order.visit.coverage?.tpa;
     const receiverId = tpa?.tpaCode ?? payer?.payerCode ?? 'TPA-001';
 
-    const authReq = order.authorizationRequests[0];
+    const authReq = order.authorizationRequest;
     const priorRequestId = authReq
       ? `REQ-${authReq.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`
       : `REQ-${order.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;

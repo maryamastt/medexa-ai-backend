@@ -355,14 +355,10 @@ export class EligibilityDownstreamHandoffService {
           tenantId: input.tenantId,
           visitId: input.visitId,
           deletedAt: null,
-          authorizationRequests: { some: {} },
+          authorizationRequest: { isNot: null },
         },
         include: {
-          authorizationRequests: {
-            where: { deletedAt: null },
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-          },
+          authorizationRequest: true,
         },
         orderBy: { createdAt: 'asc' },
       });
@@ -378,7 +374,7 @@ export class EligibilityDownstreamHandoffService {
       }
 
       for (const order of orders) {
-        const auth = order.authorizationRequests[0];
+        const auth = order.authorizationRequest;
         if (!auth) continue;
         if (this.authorizationProvesEligibilityCheck(auth.topFactors, input)) {
           return {

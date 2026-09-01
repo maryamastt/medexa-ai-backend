@@ -91,7 +91,7 @@ export class DemoAgentOrchestratorService {
     const facts = profile?.clinicalFacts;
     const serviceLine = kase.serviceLines[0];
     const serviceOrder = kase.serviceOrders[0];
-    const authRequest = serviceOrder?.authorizationRequests?.[0] ?? null;
+    const authRequest = serviceOrder?.authorizationRequest ?? null;
     const missingDocs = authRequest?.documentRequirements?.filter((d) => d.state !== 'SATISFIED').length ?? 0;
 
     const serviceDate = kase.visit?.registeredOn.toISOString().slice(0, 10) ?? new Date().toISOString().slice(0, 10);
@@ -259,7 +259,7 @@ export class DemoAgentOrchestratorService {
     const serviceOrders = kase.visitId
       ? await this.prisma.serviceOrder.findMany({
           where: { tenantId, visitId: kase.visitId },
-          include: { authorizationRequests: { include: { documentRequirements: true } } },
+          include: { authorizationRequest: { include: { documentRequirements: true } } },
         })
       : [];
     return { ...kase, serviceOrders };

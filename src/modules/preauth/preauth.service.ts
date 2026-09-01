@@ -354,9 +354,7 @@ export class PreauthService {
     const orders = await db.raw.serviceOrder.findMany({
       where: { tenantId, visitId: caseRow.visitId, deletedAt: null },
       include: {
-        authorizationRequests: {
-          orderBy: { createdAt: 'desc' },
-          take: 1,
+        authorizationRequest: {
           include: {
             documentRequirements: { where: { deletedAt: null } },
             ruleLayerResults: { where: { deletedAt: null } },
@@ -375,9 +373,9 @@ export class PreauthService {
         description: o.description,
         authRequirement: o.authRequirement,
         releaseState: o.releaseState,
-        authorization: o.authorizationRequests[0]
+        authorization: o.authorizationRequest
           ? serializeAuthorizationRequest({
-              ...o.authorizationRequests[0],
+              ...o.authorizationRequest,
               serviceOrder: o,
             })
           : null,
