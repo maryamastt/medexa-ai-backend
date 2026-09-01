@@ -112,33 +112,33 @@ ALTER TABLE "consultation_note" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "consultation_note" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "consultation_note" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "NoteSection" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "NoteSection" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "NoteSection" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "note_section" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "note_section" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "note_section" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "service_order" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "service_order" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "service_order" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "EligibilityCheck" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "EligibilityCheck" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "EligibilityCheck" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "eligibility_check" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "eligibility_check" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "eligibility_check" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "EligibilityCheckItem" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "EligibilityCheckItem" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "EligibilityCheckItem" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "eligibility_check_item" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "eligibility_check_item" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "eligibility_check_item" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "eligibility_benefit" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "eligibility_benefit" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "eligibility_benefit" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "EligibilityCandidate" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "EligibilityCandidate" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "EligibilityCandidate" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "eligibility_candidate" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "eligibility_candidate" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "eligibility_candidate" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "EligibilityRoutingIntent" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "EligibilityRoutingIntent" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "EligibilityRoutingIntent" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "eligibility_routing_intent" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "eligibility_routing_intent" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "eligibility_routing_intent" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "eligibility_bypass" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "eligibility_bypass" FORCE ROW LEVEL SECURITY;
@@ -156,9 +156,9 @@ ALTER TABLE "rule_layer_result" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "rule_layer_result" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "rule_layer_result" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "DocumentRequirement" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "DocumentRequirement" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "DocumentRequirement" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "document_requirement" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "document_requirement" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "document_requirement" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "case_status_history" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "case_status_history" FORCE ROW LEVEL SECURITY;
@@ -244,25 +244,25 @@ ALTER TABLE "denial_case_history" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "denial_case_history" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "denial_case_history" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "HicalSubmission" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "HicalSubmission" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "HicalSubmission" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "hical_submission" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "hical_submission" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "hical_submission" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "AgentRun" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "AgentRun" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "AgentRun" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "agent_run" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "agent_run" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "agent_run" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "model_invocation_log" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "model_invocation_log" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "model_invocation_log" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "AgentDecision" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "AgentDecision" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "AgentDecision" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "agent_decision" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "agent_decision" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "agent_decision" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "AIInvocation" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "AIInvocation" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "AIInvocation" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "ai_invocation" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "ai_invocation" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "ai_invocation" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "shadow_comparison" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "shadow_comparison" FORCE ROW LEVEL SECURITY;
@@ -312,27 +312,27 @@ ALTER TABLE "document_access_log" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "document_access_log" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "document_access_log" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "RagEmbedding" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "RagEmbedding" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "RagEmbedding" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "rag_embedding" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "rag_embedding" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "rag_embedding" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "token_vault" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "token_vault" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "token_vault" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "IntegrationConnection" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "IntegrationConnection" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "IntegrationConnection" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "integration_connections" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "integration_connections" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "integration_connections" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "EdchCorrelation" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "EdchCorrelation" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "EdchCorrelation" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "edch_correlation" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "edch_correlation" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "edch_correlation" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
 ALTER TABLE "edch_inbound_message" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "edch_inbound_message" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "tenant_isolation" ON "edch_inbound_message" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 
-ALTER TABLE "QuarantinedResource" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "QuarantinedResource" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "tenant_isolation" ON "QuarantinedResource" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
+ALTER TABLE "canonical_quarantine" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "canonical_quarantine" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "canonical_quarantine" FOR ALL USING (tenant_id = current_setting('app.tenant_id')::uuid);
 

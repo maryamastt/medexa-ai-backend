@@ -104,6 +104,9 @@ jobs:
       # `migrate diff` from the migration directory to the schema must be empty.
       # `--exit-code` makes a non-empty diff a failing step rather than a log
       # nobody reads.
+      - name: Validate migration SQL (BOM, table names, baseline overlap)
+        run: python scripts/validate-migrations-for-ci.py
+
       - name: Schema drift gate
         run: |
           npx prisma migrate diff \

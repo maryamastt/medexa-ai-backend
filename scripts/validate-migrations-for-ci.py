@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""
+Pre-flight checks for Prisma migration replay (CI shadow DB).
+
+Fails fast on issues that break `prisma migrate diff --from-migrations`:
+  - UTF-8 BOM in migration SQL
+  - Post-baseline CREATE TYPE/TABLE duplicated from 0_squashed_baseline
+  - SQL table refs that use Prisma model names instead of @@map table names
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = ROOT / "prisma" / "migrations"
+BASELINE = MIGRATIONS / "0_squashed_baseline" / "migration.sql"
+SCHEMA = ROOT / "prisma" / "schema.prisma"
+
+CREATE_TYPE_RE = re.compile(r'CREATE TYPE "([^"]+)"')
+CREATE_TABLE_RE = re.compile(r'CREATE TABLE "([^"]+)"')
+TABLE_REF_RE = re.compile(r'(?:ALTER TABLE|ON)\s+"([^"]+)"', re.IGNORECASE)
+
+
+def fail(msg: str) -> None:
+    print(f"ERROR: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def baseline_objects() -> tuple[set[str], set[str]]:
+    text = BASELINE.read_text(encoding="utf-8")
+    return set(CREATE_TYPE_RE.findall(text)), set(CREATE_TABLE_RE.findall(text))
+
+
+def schema_maps() -> dict[str, str]:
+    text = SCHEMA.read_text(encoding="utf-8")
+    models: dict[str, str] = {}
+    current: str | None = None
+    pending_map: str | None = None
+    for line in text.splitlines():
+        m = re.match(r"model\s+(\w+)\s+\{", line)
+        if m:
+            current = m.group(1)
+            pending_map = None
+            continue
+        if current is None:
+            continue
+        mm = re.search(r'@@map\("([^"]+)"\)', line)
+        if mm:
+            pending_map = mm.group(1)
+        if line.strip() == "}":
+            if current:
+                models[current] = pending_map or current
+            current = None
+    return models
+
+
+def main() -> None:
+    if not BASELINE.exists():
+        fail("Missing 0_squashed_baseline/migration.sql")
+
+    base_types, base_tables = baseline_objects()
+    maps = schema_maps()
+    errors: list[str] = []
+
+    for sql in sorted(MIGRATIONS.rglob("migration.sql")):
+        rel = sql.relative_to(ROOT)
+        raw = sql.read_bytes()
+        if raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(f"{rel}: UTF-8 BOM at start of file")
+
+        text = raw.decode("utf-8-sig")
+        mig = sql.parent.name
+        if mig == "0_squashed_baseline":
+            continue
+
+        # Skip intentional no-op migrations
+        if "SELECT 1;" in text and "squashed_baseline" in text:
+            continue
+
+        for typ in CREATE_TYPE_RE.findall(text):
+            if typ in base_types and "IF NOT EXISTS" not in text:
+                errors.append(f"{rel}: CREATE TYPE \"{typ}\" already in baseline")
+        for tbl in CREATE_TABLE_RE.findall(text):
+            if "IF NOT EXISTS" in text:
+                continue
+            if tbl in base_tables:
+                errors.append(f"{rel}: CREATE TABLE \"{tbl}\" already in baseline")
+
+        for ref in TABLE_REF_RE.findall(text):
+            if ref in base_tables:
+                continue
+            if ref in maps and maps[ref] in base_tables:
+                errors.append(
+                    f"{rel}: table ref \"{ref}\" should be \"{maps[ref]}\" (@@map)",
+                )
+            elif ref not in base_tables and ref not in maps:
+                errors.append(f"{rel}: table ref \"{ref}\" not in baseline")
+
+    if errors:
+        print("Migration validation failed:\n", file=sys.stderr)
+        for e in errors:
+            print(f"  - {e}", file=sys.stderr)
+        sys.exit(1)
+
+    print("Migration validation OK.")
+
+
+if __name__ == "__main__":
+    main()
