@@ -8,7 +8,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build && npm prune --omit=dev && test -f dist/main.js
+RUN npm run build && npm prune --omit=dev && (test -f dist/main.js || test -f dist/src/main.js)
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -19,4 +19,5 @@ COPY --from=build /app/node_modules ./node_modules
 COPY package.json ./
 EXPOSE 3000
 USER node
-CMD ["node", "dist/main.js"]
+CMD ["sh", "-c", "if [ -f dist/main.js ]; then exec node dist/main.js; else exec node dist/src/main.js; fi"]
+
