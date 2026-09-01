@@ -350,6 +350,13 @@ export class MedexaDevStack extends Stack {
       BACKEND_ENV_SECRET_NAME,
     );
     backendEnvSecret.grantRead(taskDefinition.obtainExecutionRole());
+    backendEnvSecret.grantRead(githubDeployRole);
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['secretsmanager:PutSecretValue'],
+        resources: [backendEnvSecret.secretArn],
+      }),
+    );
     const infrastructureEnvironmentKeys = new Set([
       'S3_DOCUMENTS_BUCKET',
       'S3_DOCUMENTS_KMS_KEY_ID',
