@@ -416,7 +416,7 @@ CREATE TABLE "provenance" (
     "resource_id" UUID NOT NULL,
     "source" TEXT NOT NULL,
     "agent" TEXT,
-    "model_invocation_id" TEXT,
+    "model_invocation_id" UUID,
     "rule_ids" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
