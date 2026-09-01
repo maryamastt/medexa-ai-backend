@@ -6,6 +6,7 @@ Fails fast on issues that break `prisma migrate diff --from-migrations`:
   - UTF-8 BOM in migration SQL
   - Post-baseline CREATE TYPE/TABLE duplicated from 0_squashed_baseline
   - SQL table refs that use Prisma model names instead of @@map table names
+  - Duplicate CREATE POLICY on the same table across migrations (unless idempotent)
 """
 from __future__ import annotations
 
@@ -21,11 +22,23 @@ SCHEMA = ROOT / "prisma" / "schema.prisma"
 CREATE_TYPE_RE = re.compile(r'CREATE TYPE "([^"]+)"')
 CREATE_TABLE_RE = re.compile(r'CREATE TABLE "([^"]+)"')
 TABLE_REF_RE = re.compile(r'(?:ALTER TABLE|ON)\s+"([^"]+)"', re.IGNORECASE)
+POLICY_RE = re.compile(r'CREATE POLICY "([^"]+)" ON "([^"]+)"', re.IGNORECASE)
 
 
 def fail(msg: str) -> None:
     print(f"ERROR: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def is_noop_migration(text: str) -> bool:
+    lower = text.lower()
+    return "select 1;" in lower and (
+        "no-op" in lower or "squashed" in lower or "superseded" in lower
+    )
+
+
+def is_idempotent_rls(text: str) -> bool:
+    return "pg_policies" in text and "if not exists" in text.lower()
 
 
 def baseline_objects() -> tuple[set[str], set[str]]:
@@ -63,6 +76,7 @@ def main() -> None:
     base_types, base_tables = baseline_objects()
     maps = schema_maps()
     errors: list[str] = []
+    seen_policies: dict[tuple[str, str], str] = {}
 
     for sql in sorted(MIGRATIONS.rglob("migration.sql")):
         rel = sql.relative_to(ROOT)
@@ -75,9 +89,19 @@ def main() -> None:
         if mig == "0_squashed_baseline":
             continue
 
-        # Skip intentional no-op migrations
-        if "SELECT 1;" in text and "squashed_baseline" in text:
+        if is_noop_migration(text):
             continue
+
+        if not is_idempotent_rls(text):
+            for policy, table in POLICY_RE.findall(text):
+                key = (table, policy)
+                if key in seen_policies:
+                    errors.append(
+                        f"{rel}: duplicate CREATE POLICY \"{policy}\" on \"{table}\" "
+                        f"(first in {seen_policies[key]})",
+                    )
+                else:
+                    seen_policies[key] = mig
 
         for typ in CREATE_TYPE_RE.findall(text):
             if typ in base_types and "IF NOT EXISTS" not in text:
