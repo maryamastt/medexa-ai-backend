@@ -89,6 +89,11 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn('Prisma disabled (no database URL or running under Jest)');
       return;
     }
+    // Do not block Nest boot / ALB health checks on RDS IAM connect latency.
+    void this.connect();
+  }
+
+  private async connect(): Promise<void> {
     try {
       this.pool = new Pool(createDatabasePoolConfig(this.databaseSettings));
       const adapter = new PrismaPg(this.pool);

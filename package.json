@@ -17,6 +17,7 @@
     "test:cov": "jest --coverage",
     "prebuild": "prisma generate",
     "check:persist": "ts-node --transpile-only src/infrastructure/prisma/persist.check.ts",
+    "verify:ecs-boot": "npm run build && ts-node --transpile-only scripts/verify-ecs-boot.ts",
     "secret:bootstrap": "ts-node scripts/bootstrap-backend-env-secret.ts",
     "bedrock:configure": "ts-node scripts/configure-bedrock-models.ts",
     "check:rls": "ts-node --transpile-only src/infrastructure/prisma/rls.check.ts",

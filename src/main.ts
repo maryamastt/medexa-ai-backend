@@ -98,7 +98,7 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
 
-  const port = config.get<number>('PORT', 8000);
+  const port = Number(process.env.PORT ?? config.get<number>('port', 3000));
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`Medexa API listening on http://localhost:${port}/${prefix}`);
