@@ -1,4 +1,4 @@
-import {
+﻿import {
   ConflictException,
   Injectable,
   NotFoundException,
@@ -65,7 +65,7 @@ export class RulesService {
         citation: ['regulatory_rule', 'brvr_rule'],
       },
       workflowSteps: ['Eligibility', 'Pre-Authorization'],
-      recon: 'WP-79–86 arithmetic only — Group K evaluate is not used for line status',
+      recon: 'WP-79ΓÇô86 arithmetic only ΓÇö Group K evaluate is not used for line status',
     };
   }
 

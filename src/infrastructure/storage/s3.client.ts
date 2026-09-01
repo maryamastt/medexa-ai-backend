@@ -177,7 +177,7 @@ export class S3ClientService {
     }
     try {
       const kmsKeyId = this.config.get<string>('s3.kmsKeyId') || undefined;
-      await this.sdk().send(
+      const result = await this.sdk().send(
         new PutObjectCommand({
           Bucket,
           Key: key,
@@ -187,7 +187,7 @@ export class S3ClientService {
           SSEKMSKeyId: kmsKeyId,
         }),
       );
-      return { stub: false, key, bucket: Bucket };
+      return { stub: false, key, bucket: Bucket, etag: result.ETag };
     } catch (err) {
       this.logger.warn(
         `S3 PutObject failed: ${err instanceof Error ? err.message : String(err)}`,

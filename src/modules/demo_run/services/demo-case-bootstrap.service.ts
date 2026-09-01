@@ -128,9 +128,30 @@ export class DemoCaseBootstrapService {
         },
       });
 
+      const serviceOrder = await tx.serviceOrder.create({
+        data: {
+          tenantId: input.tenantId,
+          visitId: input.visitId,
+          encounterId: encounter.id,
+          noteId: note.id,
+          code: facts.cptCode,
+          description: 'Demo established patient visit',
+          orderedById: DEMO_RUN_APP_USER_ID,
+          orderedAt: now,
+          authRequirement: facts.authRequired ? 'REQUIRED' : 'NOT_REQUIRED',
+          authorizationNumber: facts.priorAuthNumber ?? null,
+          releaseState: facts.docReady ? 'RELEASED' : 'BLOCKED',
+          units: facts.billedUnits ?? 1,
+          performedAt: now,
+          createdBy: 'demo_run',
+          updatedBy: 'demo_run',
+        },
+      });
+
       const authRequest = await tx.authorizationRequest.create({
         data: {
           tenantId: input.tenantId,
+          serviceOrderId: serviceOrder.id,
           requirement: facts.authRequired ? 'REQUIRED' : 'NOT_REQUIRED',
           reviewStatus: 'PENDING',
           submissionStatus: 'NOT_READY',
@@ -154,32 +175,6 @@ export class DemoCaseBootstrapService {
           });
         }
       }
-
-      const serviceOrder = await tx.serviceOrder.create({
-        data: {
-          tenantId: input.tenantId,
-          visitId: input.visitId,
-          encounterId: encounter.id,
-          noteId: note.id,
-          code: facts.cptCode,
-          description: 'Demo established patient visit',
-          orderedById: DEMO_RUN_APP_USER_ID,
-          orderedAt: now,
-          authRequirement: facts.authRequired ? 'REQUIRED' : 'NOT_REQUIRED',
-          authRequestId: authRequest.id,
-          authorizationNumber: facts.priorAuthNumber ?? null,
-          releaseState: facts.docReady ? 'RELEASED' : 'BLOCKED',
-          units: facts.billedUnits ?? 1,
-          performedAt: now,
-          createdBy: 'demo_run',
-          updatedBy: 'demo_run',
-        },
-      });
-
-      await tx.authorizationRequest.update({
-        where: { id: authRequest.id },
-        data: { serviceOrderId: serviceOrder.id },
-      });
 
       const kase = await tx.case.create({
         data: {

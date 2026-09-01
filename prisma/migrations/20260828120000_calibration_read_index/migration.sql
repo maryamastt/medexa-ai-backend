@@ -1,0 +1,24 @@
+-- Calibration read path (audit improvement 18).
+--
+-- `CalibrationService` fits an isotonic curve over a tenant's settled history:
+--
+--   WHERE tenant_id = $1
+--     AND payer_decision IN ('Approved', 'Denied')
+--     AND approval_likelihood IS NOT NULL
+--     AND deleted_at IS NULL
+--
+-- Without an index that leads on (tenant_id, payer_decision) this is a
+-- sequential scan over every authorization request in the table, run once per
+-- tenant per cache window. The existing (tenant_id, review_status) index does
+-- not help: review_status is not in this predicate.
+--
+-- `approval_likelihood` is the third column rather than a separate index so the
+-- planner can satisfy the whole filter and read the fitted value from the index,
+-- leaving the heap untouched.
+--
+-- IF NOT EXISTS so re-application on a database that already has it is a no-op
+-- rather than a failed deploy. The name is set explicitly in schema.prisma too:
+-- the generated name would exceed Postgres's 63-character identifier limit and
+-- be silently truncated, which then reads as drift on every later diff.
+CREATE INDEX IF NOT EXISTS "authorization_request_calibration_idx"
+  ON "authorization_request" ("tenant_id", "payer_decision", "approval_likelihood");

@@ -1,0 +1,28 @@
+-- Divergence-driven rule proposals (WP-66 / LLD rules register) — additive only.
+--
+-- One column on one pre-auth-owned table. Nothing is dropped, renamed or made
+-- NOT NULL, and no other work package's tables are touched.
+--
+-- Why `shadow_comparison` needs the procedure code
+-- -----------------------------------------------
+-- A proposal is only meaningful for a *repeated shape* of disagreement: the same
+-- payer, the same procedure, the same direction of error. Payer and direction
+-- were already derivable from the row (direction from the two decision labels),
+-- but the procedure was not — it lived only on the service order, two joins away
+-- through `case`. Grouping divergences by procedure therefore could not be done
+-- on the read path at all, and the whole design depends on that grouping being
+-- cheap enough to run on the case that completes the pattern.
+--
+-- Nullable, like `payer` and `agent_id` before it. A row without a procedure code
+-- cannot participate in any (payer × procedure) group, which is the conservative
+-- reading: an observation we cannot attribute to a procedure must not become
+-- evidence for a rule change about one. Such rows age out of the window
+-- naturally rather than being guessed at.
+--
+-- No index is added. The proposal check reads the *same* rows the drift window
+-- already reads — `shadow_comparison_window_idx` covers
+-- (tenant_id, agent_id, payer, detected_at DESC) and the procedure grouping
+-- happens in memory over those 50 rows. A second index would cost every write
+-- for a read that is already satisfied.
+
+ALTER TABLE "shadow_comparison" ADD COLUMN IF NOT EXISTS "procedure_code" VARCHAR(32);

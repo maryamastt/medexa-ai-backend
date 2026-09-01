@@ -3,8 +3,8 @@ import { CaseSubmissionStatus } from '@prisma/client';
 import { DecisionOutcome } from '../../../common/enums';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import type { RuleEvaluationResult } from '../../../infrastructure/rules-engine/rules.evaluator';
+import { MedicalNecessityService } from '../../preauth/services/medical-necessity.service';
 import { EligibilityAgent } from '../../eligibility/services/eligibility-agent';
-import { PreauthAgent } from '../../preauth/services/preauth-agent';
 import { isDemoRunEnabled, parseDemoRunState } from '../demo-run.constants';
 import { findDemoProfileByKey } from '../profiles/demo-patient-profiles';
 import { upsertAgentDecision } from './agent-decision-recorder';
@@ -22,7 +22,7 @@ export class DemoAgentOrchestratorService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly eligibilityAgent: EligibilityAgent,
-    private readonly preauthAgent: PreauthAgent,
+    private readonly medicalNecessity: MedicalNecessityService,
   ) {}
 
   async onCaseBootstrapped(input: {
@@ -91,27 +91,32 @@ export class DemoAgentOrchestratorService {
     const facts = profile?.clinicalFacts;
     const serviceLine = kase.serviceLines[0];
     const serviceOrder = kase.serviceOrders[0];
-    const authRequest = serviceOrder?.authRequest ?? null;
+    const authRequest = serviceOrder?.authorizationRequest ?? null;
     const missingDocs = authRequest?.documentRequirements?.filter((d) => d.state !== 'SATISFIED').length ?? 0;
 
     const serviceDate = kase.visit?.registeredOn.toISOString().slice(0, 10) ?? new Date().toISOString().slice(0, 10);
-    const result = (await this.preauthAgent.run({
+    const evaluationResult = await this.medicalNecessity.evaluate({
       tenantId,
       payer: kase.payer.payerCode,
-      serviceDate,
-      authRequired: facts?.authRequired ?? serviceLine?.authRequired ?? false,
-      docReady: serviceLine?.docReady ?? facts?.docReady ?? true,
-      missingDocuments: missingDocs > 0,
-      missingDocumentCount: missingDocs,
-      priorAuthNumber: facts?.priorAuthNumber ?? null,
-      billedUnits: facts?.billedUnits ?? serviceLine?.quantity ?? 1,
-      authorizedUnits: facts?.authorizedUnits ?? null,
-      cptCode: facts?.cptCode ?? serviceLine?.code ?? '',
-    })) as AgentRunResult;
+      procedureCode: facts?.cptCode ?? serviceLine?.code ?? '',
+      encounterClass: null,
+      facilityId: null,
+      facts: {
+        authRequired: facts?.authRequired ?? serviceLine?.authRequired ?? false,
+        docReady: serviceLine?.docReady ?? facts?.docReady ?? true,
+        missingDocuments: missingDocs > 0,
+        missingDocumentCount: missingDocs,
+        priorAuthNumber: facts?.priorAuthNumber ?? null,
+        billedUnits: facts?.billedUnits ?? serviceLine?.quantity ?? 1,
+        authorizedUnits: facts?.authorizedUnits ?? null,
+        cptCode: facts?.cptCode ?? serviceLine?.code ?? '',
+      },
+    });
 
-    const evaluation = result.evaluation;
+    const evaluation = evaluationResult as any;
+
     const decision = preauthDecisionLabel(evaluation, facts?.authRequired === true);
-    const explanation = evaluation.reasons[0] ?? 'Pre-Authorization rules evaluated.';
+    const explanation = evaluation.reasons?.[0] ?? 'Pre-Authorization rules evaluated.';
 
     await upsertAgentDecision(this.prisma, {
       seed: `demo-preauth:${caseId}`,
@@ -254,7 +259,7 @@ export class DemoAgentOrchestratorService {
     const serviceOrders = kase.visitId
       ? await this.prisma.serviceOrder.findMany({
           where: { tenantId, visitId: kase.visitId },
-          include: { authRequest: { include: { documentRequirements: true } } },
+          include: { authorizationRequest: { include: { documentRequirements: true } } },
         })
       : [];
     return { ...kase, serviceOrders };

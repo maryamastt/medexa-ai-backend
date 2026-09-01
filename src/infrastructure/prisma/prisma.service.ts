@@ -155,6 +155,28 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /**
+   * HLD §9.8 — open an interactive transaction with tenant-scoped RLS GUCs.
+   * Pre-auth services (assessment, decision, submission) use this to persist
+   * authorization state changes within a single tenant-scoped transaction.
+   */
+  async withTenantTx<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    const store = tenantAls.getStore();
+    if (!store?.tenantId) {
+      throw new ForbiddenException('tenant context required for withTenantTx');
+    }
+    if (!this.client) {
+      throw new ForbiddenException('Database is not configured');
+    }
+    return this.client.$transaction(
+      async (tx) => {
+        await this.applyTenantGuc(tx, store);
+        return fn(tx);
+      },
+      { maxWait: 10_000, timeout: 60_000 },
+    );
+  }
+
   async ping(): Promise<boolean> {
     if (!this.client) return false;
     await this.client.$queryRaw`SELECT 1`;
