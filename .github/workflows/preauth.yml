@@ -58,7 +58,7 @@ jobs:
     # with that suite would let one run's fixtures leak into the next.
     services:
       shadow:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: drift_shadow
