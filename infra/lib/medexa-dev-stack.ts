@@ -244,8 +244,8 @@ export class MedexaDevStack extends Stack {
       'ApiTaskDefinition',
       {
         family: 'medexa-dev-api',
-        cpu: 512,
-        memoryLimitMiB: 1024,
+        cpu: 1024,
+        memoryLimitMiB: 2048,
       },
     );
 
@@ -384,12 +384,12 @@ export class MedexaDevStack extends Stack {
       healthCheck: {
         command: [
           'CMD-SHELL',
-          'wget -qO- http://localhost:3000/api/v1/health/ready >/dev/null || exit 1',
+          'node -e "require(\'http\').get(\'http://127.0.0.1:3000/api/v1/health/ready\',(r)=>{r.resume();process.exit(r.statusCode===200?0:1)}).on(\'error\',()=>process.exit(1))"',
         ],
         interval: Duration.seconds(30),
         timeout: Duration.seconds(5),
-        retries: 3,
-        startPeriod: Duration.seconds(180),
+        retries: 5,
+        startPeriod: Duration.seconds(300),
       },
     });
     container.addPortMappings({
@@ -422,6 +422,7 @@ export class MedexaDevStack extends Stack {
       circuitBreaker: {
         rollback: true,
       },
+      healthCheckGracePeriod: Duration.seconds(300),
       minHealthyPercent: 0,
       maxHealthyPercent: 200,
     });
