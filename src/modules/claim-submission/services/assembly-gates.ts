@@ -187,11 +187,23 @@ export function openDocumentationQueryBlockers(
   caseRow: CaseAssemblyContext,
 ): string[] {
   return caseRow.documentationQueries
-    .filter((q) => q.status === QueryStatus.Open)
-    .map(
-      (q) =>
-        `QUERY_OPEN: unresolved documentation query ${q.id} (${q.reason}) is still open.`,
-    );
+    .filter((q) => q.status !== QueryStatus.Closed)
+    .map((q) => {
+      if (q.status === QueryStatus.Open) {
+        return `QUERY_OPEN: unresolved documentation query ${q.id} (${q.reason}) is still open.`;
+      }
+      if (q.status === QueryStatus.Answered) {
+        return `QUERY_ANSWERED: documentation query ${q.id} (${q.reason}) awaits reviewer closure.`;
+      }
+      return `QUERY_BLOCKING: documentation query ${q.id} (${q.reason}) blocks claim progression.`;
+    });
+}
+
+/** WP-175 — reusable deterministic blocker for any non-CLOSED documentation query. */
+export function assertNoOpenDocumentationQueries(
+  caseRow: CaseAssemblyContext,
+): string[] {
+  return openDocumentationQueryBlockers(caseRow);
 }
 
 export function collectUpstreamBlockers(caseRow: CaseAssemblyContext): string[] {

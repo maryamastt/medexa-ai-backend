@@ -31,6 +31,9 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
 import { OpsModule } from './modules/ops/ops.module';
 import { DemoRunModule } from './modules/demo_run/demo-run.module';
+import { ClinicalDocumentationModule } from './modules/clinical-documentation/clinical-documentation.module';
+import { ServiceOrdersModule } from './modules/service-orders/service-orders.module';
+import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
 
 @Module({
   imports: [
@@ -59,6 +62,9 @@ import { DemoRunModule } from './modules/demo_run/demo-run.module';
     IntegrationsModule,
     OpsModule,
     DemoRunModule,
+    ClinicalDocumentationModule,
+    ServiceOrdersModule,
+    RcmPipelineModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
