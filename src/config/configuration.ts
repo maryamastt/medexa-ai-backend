@@ -41,7 +41,9 @@ export default () => ({
     port: Number(process.env.DB_PORT ?? '5432'),
     name: process.env.DB_NAME,
     user: process.env.DB_USER,
-    region: process.env.AWS_REGION ?? 'me-central-1',
+    region:
+      process.env.AWS_REGION ??
+      (process.env.DB_HOST?.includes('us-east-1') ? 'us-east-1' : 'me-central-1'),
   },
   redis: {
     /** Empty → RedisClient stays stub; health skips ping. */
