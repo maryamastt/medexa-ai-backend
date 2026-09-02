@@ -13,7 +13,6 @@ RUN npm run build && npm prune --omit=dev
 FROM node:22-alpine AS runner
 WORKDIR /app
 RUN apk add --no-cache wget
-ENV NODE_ENV=production
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules ./node_modules
 COPY package.json ./
