@@ -1,5 +1,10 @@
 import {
+  AdjustmentExpectationKind,
+  AdjustmentExpectationStatus,
+  AdjustmentMatchResult,
+  CrossEraSuggestionStatus,
   InvestigationStatus,
+  OverpaymentCaseStatus,
   ParseStatus,
   PaymentStatus,
   ReconExceptionKind,
@@ -36,6 +41,8 @@ export interface RemitLineEntity {
   status: RemitLineStatus;
   serviceLineId?: string | null;
   adjustmentReason?: string | null;
+  /** Set when a cross-ERA supplemental/recoupment line was applied to a ledger entry. */
+  crossEraMatched?: boolean;
   start?: string | null;
   type?: string | null;
   quantity?: number | null;
@@ -66,6 +73,15 @@ export interface RemittanceEntity {
   createdAt: Date;
   updatedAt: Date;
   lines?: RemitLineEntity[];
+  /** Provider-level adjustments (PLB) on remittance envelope — not tied to a service line. */
+  plbAdjustments?: PlbAdjustmentEntity[];
+}
+
+export interface PlbAdjustmentEntity {
+  reason: string;
+  reference?: string | null;
+  amountAed: number;
+  claimRef?: string | null;
 }
 
 export interface ReconciliationEntity {
@@ -82,6 +98,11 @@ export interface ReconciliationEntity {
   remittanceId?: string | null;
   agentDecisionId?: string | null;
   investigationStatus: InvestigationStatus;
+  /** WP-86 data discrepancy: ERA untrusted — block post until cleared. */
+  dataIssueFlag?: boolean;
+  dataIssueNotes?: string | null;
+  /** Cross-ERA match proposals awaiting human Accept/Reject (Assist/Shadow). */
+  pendingCrossEraMatches?: CrossEraMatchSuggestionEntity[];
   createdAt: Date;
   updatedAt: Date;
   decision?: string | null;
@@ -118,6 +139,61 @@ export interface ReconciliationEntity {
   remittance?: RemittanceEntity | null;
   variances?: VarianceEntity[];
   exceptions?: ReconExceptionEntity[];
+}
+
+export interface RemittanceAdjustmentExpectationEntity {
+  id: string;
+  tenantId: string;
+  claimId: string;
+  activityId: string;
+  serviceLineId?: string | null;
+  kind: AdjustmentExpectationKind;
+  expectedAed: number;
+  remainingAed: number;
+  recoveredAed: number;
+  status: AdjustmentExpectationStatus;
+  originRemittanceId: string;
+  reconciliationId: string;
+  varianceId?: string | null;
+  overpaymentCaseId?: string | null;
+  appliedRemittanceIds: string[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OverpaymentCaseEntity {
+  id: string;
+  tenantId: string;
+  claimId: string;
+  activityId: string;
+  serviceLineId?: string | null;
+  contractedAed: number;
+  paidAed: number;
+  overpaymentAed: number;
+  status: OverpaymentCaseStatus;
+  originRemittanceId: string;
+  reconciliationId: string;
+  ledgerExpectationId: string;
+  recoveredAed: number;
+  notes?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface CrossEraMatchSuggestionEntity {
+  id: string;
+  reconciliationId: string;
+  remittanceId: string;
+  remitLineId: string;
+  expectationId: string;
+  claimId: string;
+  activityId: string;
+  paymentAed: number;
+  matchResult: AdjustmentMatchResult;
+  serviceLineId?: string | null;
+  status: CrossEraSuggestionStatus;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export interface VarianceEntity {

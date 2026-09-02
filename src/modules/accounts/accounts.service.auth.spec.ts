@@ -130,6 +130,21 @@ describe('AccountsService.findByCognitoSub (canonical app_user)', () => {
     expect(findOne).toHaveBeenCalled();
   });
 
+  it('falls back to TypeORM when Prisma app_user table is absent (P2021)', async () => {
+    const { service, findOne } = buildService({
+      prismaError: Object.assign(
+        new Error(
+          'Invalid `appUser.findUnique()` invocation: The table `public.app_user` does not exist in the current database.',
+        ),
+        { code: 'P2021' },
+      ),
+      typeormUser: null,
+    });
+
+    await expect(service.findByCognitoSub('local-user')).resolves.toBeNull();
+    expect(findOne).toHaveBeenCalled();
+  });
+
   it('does not throw when TypeORM users table is absent (AWS)', async () => {
     const { service, findOne } = buildService({
       appUser: null,

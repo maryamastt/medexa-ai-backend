@@ -54,6 +54,38 @@ export enum ReconExceptionResolutionKind {
   DATA_DISCREPANCY = 'DATA_DISCREPANCY',
 }
 
+/** Open ledger entry awaiting a future ERA reimbursement or deduction. */
+export enum AdjustmentExpectationKind {
+  UNPAID_RECOVERY = 'UNPAID_RECOVERY',
+  OVERPAYMENT_RETURN = 'OVERPAYMENT_RETURN',
+}
+
+export enum AdjustmentExpectationStatus {
+  OPEN = 'OPEN',
+  PARTIAL = 'PARTIAL',
+  CLOSED = 'CLOSED',
+}
+
+export enum AdjustmentMatchResult {
+  EXACT = 'EXACT',
+  PARTIAL = 'PARTIAL',
+  OVER = 'OVER',
+  DEDUCTION = 'DEDUCTION',
+  NONE = 'NONE',
+}
+
+export enum OverpaymentCaseStatus {
+  OPEN = 'OPEN',
+  OFFSET_MATCHED = 'OFFSET_MATCHED',
+  REFUND_CONFIRMED = 'REFUND_CONFIRMED',
+}
+
+export enum CrossEraSuggestionStatus {
+  PENDING = 'PENDING',
+  ACCEPTED = 'ACCEPTED',
+  REJECTED = 'REJECTED',
+}
+
 export enum PaymentStatus {
   NOT_DUE = 'NOT_DUE',
   PAID = 'PAID',

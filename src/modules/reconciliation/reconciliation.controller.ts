@@ -17,6 +17,7 @@ import { RemittanceWorklistQueryDto } from './dto/remittance-worklist.dto';
 import { ResolveExceptionDto } from './dto/resolve-exception.dto';
 import { ResolveVarianceDto } from './dto/resolve-variance.dto';
 import { ReviewAgentDecisionDto } from './dto/review-agent-decision.dto';
+import { ReviewCrossEraSuggestionDto } from './dto/review-cross-era.dto';
 import { ReconciliationService } from './reconciliation.service';
 
 /**
@@ -275,6 +276,24 @@ export class ReconciliationController {
     @Headers('x-user-sub') userSub?: string,
   ) {
     return this.service.reviewAgentDecision(
+      claimId,
+      dto,
+      this.tenant(tenantHeader),
+      userSub ?? 'user-reviewer',
+    );
+  }
+
+  @Post([
+    'claim/:claimId/reconciliation/review-cross-era',
+    'api/claim/:claimId/reconciliation/review-cross-era',
+  ])
+  reviewCrossEra(
+    @Param('claimId') claimId: string,
+    @Body() dto: ReviewCrossEraSuggestionDto,
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-user-sub') userSub?: string,
+  ) {
+    return this.service.reviewCrossEraSuggestion(
       claimId,
       dto,
       this.tenant(tenantHeader),

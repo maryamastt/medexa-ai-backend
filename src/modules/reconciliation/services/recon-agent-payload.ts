@@ -126,6 +126,7 @@ export function buildAgentInput(args: {
         quantity: l.quantity ?? null,
         type: l.type ?? null,
         start: l.start ?? null,
+        serviceLineId: l.serviceLineId ?? null,
       })),
     },
     openExceptionActivityIds: args.openExceptionActivityIds ?? [],
@@ -180,7 +181,9 @@ export function parseAgentOutput(args: {
       varianceAed: ol.varianceAed,
       denialCodeId: ol.denialCodeId,
       status: ol.status as RemitLineStatus,
-      serviceLineId: ol.serviceLineMatched ? serviceLine?.id ?? null : null,
+      serviceLineId: ol.serviceLineMatched
+        ? serviceLine?.id ?? prev?.serviceLineId ?? null
+        : prev?.serviceLineId ?? null,
       adjustmentReason: prev?.adjustmentReason ?? null,
       start: prev?.start ?? null,
       type: prev?.type ?? null,

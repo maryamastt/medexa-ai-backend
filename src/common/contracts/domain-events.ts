@@ -21,6 +21,8 @@ export type DomainEventName =
   | 'reconciliation.variance.flagged'
   | 'reconciliation.variance.resolved'
   | 'reconciliation.exception.resolved'
+  | 'reconciliation.adjustment.matched'
+  | 'reconciliation.data_issue.flagged'
   | 'variance.investigation_opened'
   | 'variance.routed_to_appeal'
   | 'variance.written_off';

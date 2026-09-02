@@ -69,6 +69,33 @@ export class RemitLineIngestDto {
   adjustment_reason?: string;
 }
 
+export class PlbAdjustmentIngestDto {
+  @ApiProperty({ description: 'PLB reason code or text', example: 'WO' })
+  @IsString()
+  reason!: string;
+
+  @ApiPropertyOptional({ description: 'PLB reference', example: 'PLB-001' })
+  @IsString()
+  @IsOptional()
+  reference?: string;
+
+  @ApiProperty({ description: 'Credit amount in AED (positive = payer credit)', example: 50 })
+  @IsNumber()
+  amountAed!: number;
+
+  @IsOptional()
+  amount_aed?: number;
+
+  @ApiPropertyOptional({ description: 'Claim reference when PLB is claim-specific' })
+  @IsString()
+  @IsOptional()
+  claimRef?: string;
+
+  @IsString()
+  @IsOptional()
+  claim_ref?: string;
+}
+
 export class RemittanceIngestDto {
   @ApiPropertyOptional({ description: "Payer's settlement batch / check reference", example: 'BT2600222032' })
   @IsString()
@@ -183,6 +210,20 @@ export class RemittanceIngestDto {
   @ValidateNested({ each: true })
   @Type(() => RemitLineIngestDto)
   lines!: RemitLineIngestDto[];
+
+  @ApiPropertyOptional({
+    description: 'Provider-level adjustments (PLB) on remittance envelope',
+    type: [PlbAdjustmentIngestDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PlbAdjustmentIngestDto)
+  plbAdjustments?: PlbAdjustmentIngestDto[];
+
+  @IsOptional()
+  @IsArray()
+  plb_adjustments?: PlbAdjustmentIngestDto[];
 }
 
 export class RemittanceIngestResponseDto {

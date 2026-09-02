@@ -352,6 +352,9 @@ function isMissingRelationError(err: unknown): boolean {
       ? String((err as { code?: unknown }).code)
       : '';
   return (
-    code === '42P01' || /relation ["'].+["'] does not exist/i.test(message)
+    code === '42P01' ||
+    code === 'P2021' ||
+    /relation ["'].+["'] does not exist/i.test(message) ||
+    /does not exist in the current database/i.test(message)
   );
 }

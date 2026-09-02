@@ -38,8 +38,10 @@ import {
 } from './entities/reconciliation.types';
 import {
   AgentMode,
+  AdjustmentMatchResult,
   InvestigationStatus,
   PaymentStatus,
+  ReconExceptionKind,
   ReconExceptionResolutionKind,
   ReconExceptionStatus,
   ReconStatus,
@@ -54,8 +56,18 @@ import { DenialsService } from '../denials/denials.service';
 import { PaymentPostingService } from './services/payment-posting.service';
 import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
-import { VarianceService } from './services/variance.service';
+import { VarianceService, FlagVarianceResult } from './services/variance.service';
 import { GraduationService } from './services/graduation.service';
+import { ReversalNettingService } from './services/reversal-netting.service';
+import {
+  CrossEraMatcherService,
+  CrossEraMatchApplication,
+} from './services/cross-era-matcher.service';
+import { RemittanceAdjustmentLedgerService } from './services/remittance-adjustment-ledger.service';
+import { OverpaymentCaseService } from './services/overpayment-case.service';
+import { PlbAllocationService } from './services/plb-allocation.service';
+import { CrossEraSuggestionService } from './services/cross-era-suggestion.service';
+import { ReviewCrossEraSuggestionDto } from './dto/review-cross-era.dto';
 import { toAgentRecommendation, ASSIST_CONFIDENCE_FLOOR } from './services/agent-recommendation.serializer';
 import { formatExceptionForApi } from './services/exception-api.serializer';
 import {
@@ -113,6 +125,12 @@ export class ReconciliationService {
     private readonly denialsService: DenialsService,
     private readonly repo: ReconciliationRepository,
     private readonly graduation: GraduationService,
+    private readonly reversalNetting: ReversalNettingService,
+    private readonly crossEraMatcher: CrossEraMatcherService,
+    private readonly adjustmentLedger: RemittanceAdjustmentLedgerService,
+    private readonly overpaymentCase: OverpaymentCaseService,
+    private readonly plbAllocation: PlbAllocationService,
+    private readonly crossEraSuggestion: CrossEraSuggestionService,
   ) {}
 
   /**
@@ -139,6 +157,134 @@ export class ReconciliationService {
     ).length;
   }
 
+  /** Net reversal/replacement pairs; PLB + cross-ERA links (auto or pending review). */
+  private prepareRemittanceLinesForAgent(
+    remittance: RemittanceEntity,
+    tenantId: string,
+    caseRef: CaseReference,
+    options: {
+      transactionReference?: string | null;
+      mode: AgentMode;
+      reconciliation: ReconciliationEntity;
+    },
+  ): RemittanceEntity {
+    const netted = this.reversalNetting.netReversalReplacementLines(remittance.lines ?? []);
+    const billedActivityIds = new Set(
+      (caseRef.serviceLines ?? []).map((s) => String(s.activityId).trim()).filter(Boolean),
+    );
+
+    const plbApps = this.plbAllocation.allocate({
+      tenantId,
+      claimId: caseRef.caseRef,
+      remittanceId: remittance.id,
+      plbAdjustments: remittance.plbAdjustments ?? [],
+    });
+    this.applyCrossEraApplications(tenantId, caseRef.caseRef, plbApps);
+
+    const autonomous = options.mode === AgentMode.AUTONOMOUS;
+    if (autonomous) {
+      const crossEra = this.crossEraMatcher.applyOnIngest({
+        tenantId,
+        claimId: caseRef.caseRef,
+        remittanceId: remittance.id,
+        transactionReference: options.transactionReference,
+        lines: netted,
+        billedActivityIds,
+      });
+      this.applyCrossEraApplications(tenantId, caseRef.caseRef, crossEra.applications);
+      return { ...remittance, lines: crossEra.lines };
+    }
+
+    const proposed = this.crossEraMatcher.proposeOnIngest({
+      tenantId,
+      claimId: caseRef.caseRef,
+      remittanceId: remittance.id,
+      lines: netted,
+      billedActivityIds,
+    });
+    if (proposed.proposals.length > 0) {
+      const pending = this.crossEraSuggestion.storePending(
+        options.reconciliation.id,
+        proposed.proposals,
+      );
+      options.reconciliation.pendingCrossEraMatches = [
+        ...(options.reconciliation.pendingCrossEraMatches ?? []),
+        ...pending,
+      ];
+      this.reconciliations.set(options.reconciliation.id, options.reconciliation);
+    }
+    return { ...remittance, lines: proposed.lines };
+  }
+
+  private applyCrossEraApplications(
+    tenantId: string,
+    claimId: string,
+    applications: CrossEraMatchApplication[],
+  ): void {
+    for (const app of applications) {
+      const expectation = this.adjustmentLedger.findById(app.expectationId);
+      if (!expectation) continue;
+
+      if (app.matchResult === AdjustmentMatchResult.DEDUCTION) {
+        this.overpaymentCase.closeOnRecoupment(expectation.id, app.paymentAed, 'offset');
+        this.emitReconEvent('reconciliation.adjustment.matched', tenantId, {
+          claimId,
+          expectationId: app.expectationId,
+          matchResult: app.matchResult,
+          paymentAed: app.paymentAed,
+          remitLineId: app.remitLineId,
+          kind: 'overpayment_recoupment',
+        });
+        continue;
+      }
+
+      if (!expectation.varianceId) continue;
+      const variance = this.variances.get(expectation.varianceId);
+      if (!variance) continue;
+
+      const increment = Math.round(Math.abs(app.paymentAed) * 100) / 100;
+      const resolvedAed = Math.round(((variance.resolvedAed ?? 0) + increment) * 100) / 100;
+      variance.resolvedAed = resolvedAed;
+      variance.updatedAt = new Date();
+
+      if (
+        app.matchResult === AdjustmentMatchResult.EXACT ||
+        expectation.remainingAed <= 0
+      ) {
+        variance.status = VarianceStatus.RECOVERED;
+        variance.resolvedAt = new Date();
+      }
+
+      this.variances.set(variance.id, variance);
+      if (this.repo.canPersist(tenantId) && isUuid(variance.id)) {
+        void this.repo.upsertVariance(tenantId, variance);
+      }
+
+      this.emitReconEvent('reconciliation.adjustment.matched', tenantId, {
+        claimId,
+        expectationId: app.expectationId,
+        varianceId: variance.id,
+        matchResult: app.matchResult,
+        paymentAed: app.paymentAed,
+        remitLineId: app.remitLineId,
+      });
+    }
+  }
+
+  private detectOverpaymentAfterAgent(
+    tenantId: string,
+    recon: ReconciliationEntity,
+    remittance: RemittanceEntity,
+  ): void {
+    this.overpaymentCase.detectAndOpenCases({
+      tenantId,
+      claimId: recon.claimId,
+      reconciliationId: recon.id,
+      remittanceId: remittance.id,
+      lines: remittance.lines ?? [],
+    });
+  }
+
   private exceptionsForRecon(reconciliationId: string): ReconExceptionEntity[] {
     return Array.from(this.exceptions.values()).filter(
       (e) => e.reconciliationId === reconciliationId,
@@ -161,20 +307,9 @@ export class ReconciliationService {
     this.logger.debug(`recon domain event ${name} tenant=${tenantId}`);
   }
 
-  private async resolveMaterialityTolerance(tenantId: string): Promise<number> {
-    const fromTenant = this.repo.canPersist(tenantId)
-      ? await this.repo.getTenantReconMateriality(tenantId)
-      : null;
-    const envRaw = process.env.RECON_MATERIALITY_TOLERANCE_AED;
-    const envN = Number(envRaw ?? '');
-    const envOverride =
-      process.env.NODE_ENV !== 'production' &&
-      envRaw != null &&
-      envRaw !== '' &&
-      Number.isFinite(envN);
-    if (envOverride) return envN;
-    if (fromTenant != null) return fromTenant;
-    return Number.isFinite(envN) ? envN : 0;
+  /** ponytail: materiality tolerance removed — only variance === 0 is MATCHED (WP-81). */
+  private async resolveMaterialityTolerance(_tenantId: string): Promise<number> {
+    return 0;
   }
 
   private lineOutcomesFromRemit(remitLines: RemitLineEntity[] | undefined) {
@@ -383,8 +518,20 @@ export class ReconciliationService {
     }
     this.remittances.set(remittanceForAgent.id, remittanceForAgent);
 
-    // 4. Agent: build input from saved ERA + ACK claim → evaluate → parse output
     const mode = await this.resolveAgentMode(tenantId, submission.payerId);
+    remittanceForAgent = this.prepareRemittanceLinesForAgent(
+      remittanceForAgent,
+      tenantId,
+      caseRef!,
+      {
+        transactionReference,
+        mode,
+        reconciliation: ingestResult.reconciliation,
+      },
+    );
+    this.remittances.set(remittanceForAgent.id, remittanceForAgent);
+
+    // 4. Agent: build input from saved ERA + ACK claim → evaluate → parse output
     const autonomous = mode === AgentMode.AUTONOMOUS;
     const existingOpenVariance = this.findOpenVarianceForClaim(tenantId, claimRef);
     const existingOpenVarianceFlag = Boolean(existingOpenVariance);
@@ -411,6 +558,12 @@ export class ReconciliationService {
     for (const ex of agentResult.exceptions) {
       this.exceptions.set(ex.id, ex);
     }
+
+    this.detectOverpaymentAfterAgent(
+      tenantId,
+      agentResult.reconciliation,
+      agentResult.remittance,
+    );
 
     // Operational mutations (variance case + payment axis) — AUTONOMOUS only
     let variance: VarianceEntity | null = null;
@@ -604,7 +757,7 @@ export class ReconciliationService {
       );
     }
 
-    if (params.agentOutput.actions.shouldPost) {
+    if (params.agentOutput.actions.shouldPost && !params.reconciliation.dataIssueFlag) {
       try {
         await this.postPayment(
           params.reconciliation.caseId,
@@ -807,14 +960,23 @@ export class ReconciliationService {
     return recon;
   }
 
+  private findVarianceForClaim(recon: ReconciliationEntity): VarianceEntity | undefined {
+    const direct = Array.from(this.variances.values()).find(
+      (v) => v.reconciliationId === recon.id,
+    );
+    if (direct) return direct;
+    return Array.from(this.variances.values()).find((v) => {
+      const linked = this.reconciliations.get(v.reconciliationId);
+      return linked?.claimId === recon.claimId && linked?.tenantId === recon.tenantId;
+    });
+  }
+
   private formatReconDetail(recon: ReconciliationEntity, mode?: AgentMode) {
 
     const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
     const remitLines = remittance?.lines ?? [];
     const caseRef = this.cases.get(recon.caseId);
-    const varianceCase = Array.from(this.variances.values()).find(
-      (v) => v.reconciliationId === recon.id,
-    );
+    const varianceCase = this.findVarianceForClaim(recon);
     const exceptions = this.formatExceptionsForCase(recon);
 
     const formattedLines = remitLines.map((l) => ({
@@ -885,6 +1047,44 @@ export class ReconciliationService {
             created_at: varianceCase.createdAt?.toISOString() ?? new Date().toISOString(),
           }
         : null,
+      data_issue_flag: Boolean(recon.dataIssueFlag),
+      dataIssueFlag: Boolean(recon.dataIssueFlag),
+      data_issue_notes: recon.dataIssueNotes ?? null,
+      adjustment_expectations: this.adjustmentLedger
+        .listForClaim(recon.tenantId, recon.claimId)
+        .map((e) => ({
+          id: e.id,
+          activity_id: e.activityId,
+          expected_aed: e.expectedAed,
+          remaining_aed: e.remainingAed,
+          recovered_aed: e.recoveredAed,
+          status: e.status,
+          variance_id: e.varianceId,
+          kind: e.kind,
+        })),
+      pending_cross_era_matches: this.crossEraSuggestion
+        .listPendingForRecon(recon.id)
+        .map((s) => ({
+          id: s.id,
+          remittance_id: s.remittanceId,
+          remit_line_id: s.remitLineId,
+          expectation_id: s.expectationId,
+          activity_id: s.activityId,
+          payment_aed: s.paymentAed,
+          match_result: s.matchResult,
+          status: s.status,
+        })),
+      pendingCrossEraMatches: this.crossEraSuggestion.listPendingForRecon(recon.id),
+      overpayment_cases: this.overpaymentCase.listForClaim(recon.tenantId, recon.claimId).map(
+        (c) => ({
+          id: c.id,
+          activity_id: c.activityId,
+          overpayment_aed: c.overpaymentAed,
+          recovered_aed: c.recoveredAed,
+          status: c.status,
+        }),
+      ),
+      plb_adjustments: remittance?.plbAdjustments ?? [],
     };
   }
 
@@ -1444,9 +1644,33 @@ export class ReconciliationService {
     );
 
     const resolutionKind =
-      dto.resolutionKind ??
+      coerceResolutionKind(dto.resolutionKind) ??
       coerceResolutionKind(dto.resolution_kind) ??
       ReconExceptionResolutionKind.CORRELATED;
+
+    const correlatedActivityId = (
+      dto.correlatedActivityId ?? dto.correlated_activity_id
+    )?.trim();
+
+    if (
+      resolutionKind === ReconExceptionResolutionKind.CORRELATED &&
+      exception.kind === ReconExceptionKind.MISSING_REMIT_LINE
+    ) {
+      if (!correlatedActivityId) {
+        throw new BadRequestException(
+          'correlatedActivityId is required when resolving MissingRemitLine as Correlated.',
+        );
+      }
+      const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
+      const eraLine = (remittance?.lines ?? []).find(
+        (l) => String(l.activityId).trim() === correlatedActivityId,
+      );
+      if (!eraLine) {
+        throw new BadRequestException(
+          `No ERA remit line with activityId "${correlatedActivityId}" on this remittance.`,
+        );
+      }
+    }
 
     const result = this.exceptionGate.resolveException({
       exception,
@@ -1465,15 +1689,35 @@ export class ReconciliationService {
       await this.repo.updateReconciliation(tenantId, recon);
     }
 
-    const openAfter = this.exceptionsForRecon(recon.id).filter(
-      (e) => e.status === ReconExceptionStatus.OPEN,
-    ).length;
-    const gateClear =
-      result.updatedInvestigationStatus !== InvestigationStatus.OPEN &&
-      openAfter === 0;
+    if (
+      resolutionKind === ReconExceptionResolutionKind.CORRELATED &&
+      exception.kind === ReconExceptionKind.MISSING_REMIT_LINE &&
+      correlatedActivityId
+    ) {
+      this.applyCorrelatedMissingLineLink(recon, exception, correlatedActivityId);
+      this.resolveCorrelatedExtraException(
+        recon,
+        correlatedActivityId,
+        actorId,
+        dto.notes,
+      );
+    }
 
+    const gateClear = (() => {
+      const openAfter = this.exceptionsForRecon(recon.id).filter(
+        (e) => e.status === ReconExceptionStatus.OPEN,
+      ).length;
+      if (openAfter === 0) {
+        recon.investigationStatus = InvestigationStatus.RESOLVED;
+        this.reconciliations.set(recon.id, recon);
+        return true;
+      }
+      return false;
+    })();
+
+    let handoffPayload: Partial<ResolveExceptionResponseDto> = {};
     if (gateClear) {
-      await this.recomputeAfterException(recon, result.resolvedException, tenantId);
+      handoffPayload = await this.recomputeAfterException(recon, tenantId, actorId);
     }
 
     const auditPayload = {
@@ -1501,6 +1745,7 @@ export class ReconciliationService {
       resolutionKind: String(result.resolvedException.resolutionKind),
       resolvedAt: result.resolvedException.resolvedAt?.toISOString() ?? new Date().toISOString(),
       reconciliationInvestigationStatus: result.updatedInvestigationStatus,
+      ...handoffPayload,
     };
   }
 
@@ -1690,6 +1935,83 @@ export class ReconciliationService {
     };
   }
 
+  /** Accept/Reject a pending cross-ERA match proposal (Assist/Shadow). */
+  async reviewCrossEraSuggestion(
+    caseId: string,
+    dto: ReviewCrossEraSuggestionDto,
+    tenantId = 'tenant-default',
+    reviewerId = 'user-reviewer',
+  ) {
+    const recon = await this.loadRecon(caseId, tenantId);
+    const suggestion = this.crossEraSuggestion.findById(dto.suggestionId);
+    if (!suggestion || suggestion.reconciliationId !== recon.id) {
+      throw new NotFoundException(
+        `Cross-ERA suggestion ${dto.suggestionId} not found for this reconciliation.`,
+      );
+    }
+
+    const raw = String(dto.decision ?? '').toLowerCase().trim();
+    const accepted = raw === 'accept' || raw === 'accepted';
+    const rejected = raw === 'reject' || raw === 'rejected';
+    if (!accepted && !rejected) {
+      throw new BadRequestException('decision must be accept or reject.');
+    }
+
+    if (rejected) {
+      this.crossEraSuggestion.markRejected(dto.suggestionId);
+      recon.pendingCrossEraMatches = this.crossEraSuggestion.listPendingForRecon(recon.id);
+      this.reconciliations.set(recon.id, recon);
+      return {
+        suggestionId: dto.suggestionId,
+        status: 'rejected',
+        pendingCount: recon.pendingCrossEraMatches.length,
+      };
+    }
+
+    const remittance = this.remittances.get(suggestion.remittanceId);
+    if (!remittance) {
+      throw new NotFoundException(`Remittance ${suggestion.remittanceId} not found.`);
+    }
+
+    const proposal = this.crossEraSuggestion.proposalFromSuggestion(suggestion);
+    const applied = this.crossEraMatcher.applyProposals(
+      recon.claimId,
+      suggestion.remittanceId,
+      remittance.lines ?? [],
+      [proposal],
+    );
+    this.applyCrossEraApplications(tenantId, recon.claimId, applied.applications);
+
+    const updatedRemittance = { ...remittance, lines: applied.lines };
+    this.remittances.set(remittance.id, updatedRemittance);
+    if (recon.remittanceId === remittance.id) {
+      recon.remittance = updatedRemittance;
+    }
+
+    this.crossEraSuggestion.markAccepted(dto.suggestionId);
+    recon.pendingCrossEraMatches = this.crossEraSuggestion.listPendingForRecon(recon.id);
+    this.reconciliations.set(recon.id, recon);
+
+    this.audits.push({
+      tenantId,
+      claimId: recon.claimId,
+      actor: reviewerId,
+      action: 'cross_era_match_accepted',
+      suggestionId: dto.suggestionId,
+      matchResult: suggestion.matchResult,
+      paymentAed: suggestion.paymentAed,
+      timestamp: new Date().toISOString(),
+    });
+
+    return {
+      suggestionId: dto.suggestionId,
+      status: 'accepted',
+      matchResult: suggestion.matchResult,
+      pendingCount: recon.pendingCrossEraMatches.length,
+      varianceStatus: this.findVarianceForClaim(recon)?.status ?? null,
+    };
+  }
+
   private readonly divergences: Record<string, unknown>[] = [];
 
   listTrustCells(tenantId: string) {
@@ -1780,31 +2102,183 @@ export class ReconciliationService {
       });
   }
 
+  private hasUnpaidActivityResolution(reconciliationId: string): boolean {
+    return this.exceptionsForRecon(reconciliationId).some(
+      (e) =>
+        e.status === ReconExceptionStatus.RESOLVED &&
+        coerceResolutionKind(String(e.resolutionKind ?? '')) ===
+          ReconExceptionResolutionKind.UNPAID_ACTIVITY,
+    );
+  }
+
+  private hasDataDiscrepancyResolution(reconciliationId: string): boolean {
+    return this.exceptionsForRecon(reconciliationId).some(
+      (e) =>
+        e.status === ReconExceptionStatus.RESOLVED &&
+        coerceResolutionKind(String(e.resolutionKind ?? '')) ===
+          ReconExceptionResolutionKind.DATA_DISCREPANCY,
+    );
+  }
+
+  private createUnpaidLedgerEntries(
+    tenantId: string,
+    recon: ReconciliationEntity,
+    remittance: RemittanceEntity | null,
+    varianceId: string,
+    missingLines: Array<{ serviceLineId: string; activityId: string; netAed: number }>,
+  ): void {
+    for (const line of missingLines) {
+      this.adjustmentLedger.createExpectation({
+        tenantId,
+        claimId: recon.claimId,
+        activityId: line.activityId,
+        serviceLineId: line.serviceLineId,
+        expectedAed: line.netAed,
+        originRemittanceId: remittance?.id ?? recon.remittanceId ?? '',
+        reconciliationId: recon.id,
+        varianceId,
+      });
+    }
+  }
+
+  private collectUnpaidMissingLinesFromExceptions(
+    caseRef: CaseReference,
+    reconciliationId: string,
+  ): Array<{ serviceLineId: string; activityId: string; netAed: number }> {
+    const resolvedUnpaidMissing = this.exceptionsForRecon(reconciliationId).filter(
+      (e) =>
+        e.status === ReconExceptionStatus.RESOLVED &&
+        coerceResolutionKind(String(e.resolutionKind ?? '')) ===
+          ReconExceptionResolutionKind.UNPAID_ACTIVITY &&
+        e.kind === ReconExceptionKind.MISSING_REMIT_LINE,
+    );
+    const seen = new Set<string>();
+    const lines: Array<{ serviceLineId: string; activityId: string; netAed: number }> = [];
+    for (const exc of resolvedUnpaidMissing) {
+      const sLine =
+        (exc.serviceLineId
+          ? (caseRef.serviceLines ?? []).find((s) => s.id === exc.serviceLineId)
+          : undefined) ??
+        (caseRef.serviceLines ?? []).find(
+          (s) => String(s.activityId).trim() === String(exc.activityId).trim(),
+        );
+      if (!sLine || seen.has(sLine.id)) continue;
+      seen.add(sLine.id);
+      lines.push({
+        serviceLineId: sLine.id,
+        activityId: sLine.activityId,
+        netAed: sLine.netAed,
+      });
+    }
+    return lines;
+  }
+
   /**
-   * WP-86: after a Correlated resolution, re-match/classify/rollup so claim-level variance updates.
+   * WP-86: link an ERA remit line to a billed service line when IDs differ but same service.
    */
-  private async recomputeAfterException(
+  private applyCorrelatedMissingLineLink(
     recon: ReconciliationEntity,
     exception: ReconExceptionEntity,
-    tenantId: string,
+    eraActivityId: string,
   ) {
     const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
     const caseRef = this.cases.get(recon.caseId);
     if (!remittance || !caseRef) return;
 
-    const extraLine = (remittance.lines ?? []).find((l) => l.activityId === exception.activityId);
-    if (extraLine && !(caseRef.serviceLines ?? []).some((s) => s.activityId === extraLine.activityId)) {
-      caseRef.serviceLines = [
-        ...(caseRef.serviceLines ?? []),
-        {
-          id: `sline-correlated-${extraLine.activityId}`,
-          caseId: caseRef.id,
-          activityId: extraLine.activityId,
-          code: extraLine.code,
-          netAed: extraLine.netAed,
-        },
-      ];
-      this.cases.set(caseRef.id, caseRef);
+    const billedActivityId = String(exception.activityId).trim();
+    const serviceLine =
+      (caseRef.serviceLines ?? []).find((s) => String(s.activityId).trim() === billedActivityId) ??
+      (exception.serviceLineId
+        ? (caseRef.serviceLines ?? []).find((s) => s.id === exception.serviceLineId)
+        : undefined);
+    if (!serviceLine) return;
+
+    const lines = (remittance.lines ?? []).map((l) =>
+      String(l.activityId).trim() === eraActivityId
+        ? { ...l, serviceLineId: serviceLine.id }
+        : l,
+    );
+    this.remittances.set(remittance.id, { ...remittance, lines });
+  }
+
+  /** When a missing billed line is linked to an ERA line, clear the sibling ExtraRemitLine exception. */
+  private resolveCorrelatedExtraException(
+    recon: ReconciliationEntity,
+    eraActivityId: string,
+    actorId: string,
+    notes?: string,
+  ) {
+    const allExceptions = this.exceptionsForRecon(recon.id);
+    const extra = allExceptions.find(
+      (e) =>
+        e.status === ReconExceptionStatus.OPEN &&
+        e.kind === ReconExceptionKind.EXTRA_REMIT_LINE &&
+        String(e.activityId).trim() === eraActivityId,
+    );
+    if (!extra) return;
+
+    const result = this.exceptionGate.resolveException({
+      exception: extra,
+      resolutionKind: ReconExceptionResolutionKind.CORRELATED,
+      notes: notes ?? extra.resolutionNotes ?? undefined,
+      resolvedById: actorId,
+      allExceptionsForRecon: allExceptions,
+    });
+    this.exceptions.set(extra.id, result.resolvedException);
+    recon.investigationStatus = result.updatedInvestigationStatus;
+    this.reconciliations.set(recon.id, recon);
+  }
+
+  /**
+   * WP-86: after investigation gate clears, re-match/classify/rollup; UnpaidActivity → variance + Denials.
+   */
+  private async recomputeAfterException(
+    recon: ReconciliationEntity,
+    tenantId: string,
+    actorId: string,
+  ): Promise<Partial<ResolveExceptionResponseDto>> {
+    const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
+    let caseRef = this.cases.get(recon.caseId);
+    if (!remittance || !caseRef) return {};
+
+    if (!(caseRef.serviceLines ?? []).length && this.repo.canPersist(tenantId)) {
+      const loaded = await this.repo.findReconciliation(tenantId, recon.caseId);
+      if (loaded?.caseRef) {
+        caseRef = loaded.caseRef;
+        this.cases.set(caseRef.id, caseRef);
+      }
+    }
+
+    const unpaidActivityResolved = this.hasUnpaidActivityResolution(recon.id);
+    const dataDiscrepancyResolved = this.hasDataDiscrepancyResolution(recon.id);
+    const resolvedCorrelated = this.exceptionsForRecon(recon.id).filter(
+      (e) =>
+        e.status === ReconExceptionStatus.RESOLVED &&
+        e.resolutionKind === ReconExceptionResolutionKind.CORRELATED,
+    );
+    for (const exc of resolvedCorrelated) {
+      if (exc.kind !== ReconExceptionKind.EXTRA_REMIT_LINE) continue;
+      const extraLine = (remittance.lines ?? []).find(
+        (l) => String(l.activityId).trim() === String(exc.activityId).trim(),
+      );
+      if (
+        extraLine &&
+        !(caseRef.serviceLines ?? []).some(
+          (s) => String(s.activityId).trim() === String(extraLine.activityId).trim(),
+        )
+      ) {
+        caseRef.serviceLines = [
+          ...(caseRef.serviceLines ?? []),
+          {
+            id: `sline-correlated-${extraLine.activityId}`,
+            caseId: caseRef.id,
+            activityId: extraLine.activityId,
+            code: extraLine.code,
+            netAed: extraLine.netAed,
+          },
+        ];
+        this.cases.set(caseRef.id, caseRef);
+      }
     }
 
     const submission = this.submissions.get(recon.claimId) ?? {
@@ -1841,7 +2315,44 @@ export class ReconciliationService {
     this.reconciliations.set(recon.id, {
       ...agentResult.reconciliation,
       id: recon.id,
+      dataIssueFlag: dataDiscrepancyResolved ? true : recon.dataIssueFlag,
+      dataIssueNotes: dataDiscrepancyResolved
+        ? this.exceptionsForRecon(recon.id)
+            .filter(
+              (e) =>
+                e.status === ReconExceptionStatus.RESOLVED &&
+                coerceResolutionKind(String(e.resolutionKind ?? '')) ===
+                  ReconExceptionResolutionKind.DATA_DISCREPANCY,
+            )
+            .map((e) => e.resolutionNotes)
+            .filter(Boolean)
+            .join('; ') || 'ERA / remittance issue documented'
+        : recon.dataIssueNotes,
     });
+
+    if (dataDiscrepancyResolved) {
+      if (this.repo.canPersist(tenantId)) {
+        await this.repo.saveIngestGraph({
+          tenantId,
+          remittance: agentResult.remittance,
+          reconciliation: {
+            ...this.reconciliations.get(recon.id)!,
+            id: recon.id,
+          },
+          exceptions: agentResult.exceptions,
+          variance: null,
+          caseRef,
+          agentOutput: agentResult.agentOutput,
+        });
+      }
+      const flaggedRecon = this.reconciliations.get(recon.id)!;
+      this.emitReconEvent('reconciliation.data_issue.flagged', tenantId, {
+        reconciliationId: recon.id,
+        claimId: recon.claimId,
+        notes: flaggedRecon.dataIssueNotes,
+      });
+      return { data_issue_flag: true };
+    }
 
     let variance: VarianceEntity | null = null;
     if (autonomous && agentResult.variance) {
@@ -1861,14 +2372,188 @@ export class ReconciliationService {
       });
     }
 
+    for (const ex of agentResult.exceptions) {
+      const key = `${ex.kind}:${ex.activityId ?? ''}`;
+      const duplicate = this.exceptionsForRecon(recon.id).some(
+        (prior) => `${prior.kind}:${prior.activityId ?? ''}` === key,
+      );
+      if (!duplicate) {
+        this.exceptions.set(ex.id, ex);
+      }
+    }
+
+    const openExceptionCount = this.countOpenExceptions(recon.id);
+    if (openExceptionCount === 0) {
+      this.reconciliations.set(recon.id, {
+        ...this.reconciliations.get(recon.id)!,
+        investigationStatus: InvestigationStatus.RESOLVED,
+      });
+    }
+
+    const missingLines = this.collectUnpaidMissingLinesFromExceptions(caseRef, recon.id);
+
+    if (missingLines.length > 0) {
+      const resolvedUnpaidMissing = this.exceptionsForRecon(recon.id).filter(
+        (e) =>
+          e.status === ReconExceptionStatus.RESOLVED &&
+          coerceResolutionKind(String(e.resolutionKind ?? '')) ===
+            ReconExceptionResolutionKind.UNPAID_ACTIVITY &&
+          e.kind === ReconExceptionKind.MISSING_REMIT_LINE,
+      );
+      const flagResult = this.varianceService.flagUnpaidMissingLines({
+        reconciliation: { ...agentResult.reconciliation, id: recon.id },
+        caseRef,
+        missingLines,
+        reviewerId: actorId,
+        reasoning: resolvedUnpaidMissing
+          .map((e) => e.resolutionNotes)
+          .filter(Boolean)
+          .join('; ') || undefined,
+        existingOpenVariance: this.findOpenVarianceForRecon(recon.id),
+        openExceptionCount: 0,
+      });
+      return this.commitFlagVarianceResult(
+        tenantId,
+        { ...agentResult.reconciliation, id: recon.id },
+        caseRef,
+        remittance,
+        flagResult,
+        missingLines,
+      );
+    }
+
+    if (unpaidActivityResolved) {
+      this.logger.warn(
+        `UnpaidActivity resolved for ${recon.claimId} but no billed lines to flag — skipping auto-post.`,
+      );
+      return {};
+    }
+
     await this.applyAgentSideEffects({
       autonomous,
       tenantId,
       agentOutput: agentResult.agentOutput,
       variance,
       caseRef,
-      reconciliation: { ...agentResult.reconciliation, id: recon.id },
+      reconciliation: {
+        ...agentResult.reconciliation,
+        id: recon.id,
+        dataIssueFlag: this.reconciliations.get(recon.id)?.dataIssueFlag,
+      },
     });
+
+    return {};
+  }
+
+  private async commitFlagVarianceResult(
+    tenantId: string,
+    recon: ReconciliationEntity,
+    caseRef: CaseReference,
+    remittance: RemittanceEntity | null,
+    result: FlagVarianceResult,
+    unpaidMissingLines: Array<{ serviceLineId: string; activityId: string; netAed: number }> = [],
+  ): Promise<Partial<ResolveExceptionResponseDto>> {
+    this.variances.set(result.variance.id, result.variance);
+    this.cases.set(caseRef.id, result.updatedCase);
+    this.audits.push(result.auditPayload);
+
+    this.emitReconEvent('reconciliation.variance.flagged', tenantId, {
+      varianceId: result.variance.id,
+      reconciliationId: recon.id,
+      claimId: recon.claimId,
+      amountAed: result.variance.amountAed,
+      routedToAppeal: result.variance.routedToAppeal,
+    });
+    if (result.variance.routedToAppeal) {
+      this.emitReconEvent('variance.routed_to_appeal', tenantId, {
+        varianceId: result.variance.id,
+        claimId: recon.claimId,
+      });
+    }
+
+    if (this.repo.canPersist(tenantId)) {
+      await this.repo.upsertVariance(tenantId, result.variance);
+      if (isUuid(caseRef.id)) {
+        await this.repo.updateCasePayment(
+          tenantId,
+          caseRef.id,
+          result.updatedCase.paymentStatus,
+          result.updatedCase.status,
+        );
+      }
+    }
+
+    const variancePayload = {
+      id: result.variance.id,
+      reconciliation: result.variance.reconciliationId,
+      remit_line: result.variance.remitLineId,
+      amount_aed: result.variance.amountAed,
+      denial_code: result.variance.denialCodeId,
+      reason: result.variance.reason,
+      reason_code: result.variance.reasonCode,
+      status: result.variance.status,
+      routed_to_appeal: result.variance.routedToAppeal,
+      appeal_id: result.variance.appealId,
+      created_at: result.variance.createdAt.toISOString(),
+    };
+
+    const response: Partial<ResolveExceptionResponseDto> = {
+      denial_routed: result.variance.routedToAppeal,
+      variance: variancePayload,
+      denial: null,
+    };
+
+    if (result.variance.routedToAppeal) {
+      const denialCaseId = await this.ensureDenialForVariance(tenantId, result.variance);
+      if (denialCaseId) {
+        const serialized = this.denialsService.serializeDenial(
+          await this.denialsService.getById(denialCaseId),
+        );
+        response.denial = serialized.fe_case;
+        response.denial_routed = true;
+      } else {
+        const handoffDenial = (await this.denialsService.ingestReconHandoff({
+          claimId: recon.claimId,
+          caseId: recon.caseId,
+          payerId: recon.payerId,
+          amountAed: result.variance.amountAed,
+          denialCode: result.variance.denialCodeId ?? 'PRCE-002',
+          denialReason: result.variance.reason ?? 'Disputed shortfall',
+          reasonCode: String(result.variance.reasonCode),
+          remittanceId: remittance?.id ?? '',
+          tenantId,
+          varianceId: result.variance.id,
+          patientName: caseRef.patientName ?? '—',
+          payerName: caseRef.payerName ?? recon.payerId,
+        })) as unknown as Record<string, unknown>;
+        response.denial = {
+          id: handoffDenial.denial_number ?? handoffDenial.id,
+          denial_id: handoffDenial.denial_id ?? handoffDenial.id,
+          denial_number: handoffDenial.denial_number,
+          claimId: handoffDenial.claimId,
+          patientName: handoffDenial.patientName,
+          payer: handoffDenial.payer,
+          amountAed: handoffDenial.amountAed,
+          denialCode: handoffDenial.denialCode,
+          denialReason: handoffDenial.denialReason,
+          status: handoffDenial.status,
+          filedAt: handoffDenial.filedAt,
+        };
+        response.denial_routed = true;
+      }
+    }
+
+    if (unpaidMissingLines.length > 0) {
+      this.createUnpaidLedgerEntries(
+        tenantId,
+        recon,
+        remittance,
+        result.variance.id,
+        unpaidMissingLines,
+      );
+    }
+
+    return response;
   }
 
   /**
@@ -1921,10 +2606,10 @@ export class ReconciliationService {
       return null;
     }
     try {
-      const denial = await this.denialsService.createDenialFromVariance(
-        variance.id,
-        tenantId,
-      );
+      const denial = await this.repo.withTenantDb(tenantId, async (db) => {
+        await this.repo.upsertVarianceOnDb(db, tenantId, variance);
+        return this.denialsService.createDenialFromVariance(variance.id, tenantId, db);
+      });
       const appealId = (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id;
       if (appealId) {
         variance.appealId = appealId;
@@ -1956,9 +2641,7 @@ export class ReconciliationService {
       const status = recon?.status ?? ReconStatus.UNMATCHED;
       const investigationStatus = recon?.investigationStatus ?? InvestigationStatus.NONE;
       const caseRef = recon ? this.cases.get(recon.caseId) : null;
-      const varianceCase = recon
-        ? Array.from(this.variances.values()).find((v) => v.reconciliationId === recon.id)
-        : null;
+      const varianceCase = recon ? this.findVarianceForClaim(recon) : null;
       const exceptionsForRecon = recon
         ? Array.from(this.exceptions.values()).filter(
             (e) =>
@@ -2041,10 +2724,12 @@ export class ReconciliationService {
         denialCaseId,
         routedToAppeal: varianceCase?.routedToAppeal,
         hasShortfallLines,
+        dataIssueFlag: Boolean(recon?.dataIssueFlag),
       });
 
       const canPost =
         !recon?.postedAt &&
+        !recon?.dataIssueFlag &&
         exceptionsForRecon.length === 0 &&
         (nextAction === 'POST_PAYMENT' ||
           (Boolean(recon?.paidAed && recon.paidAed > 0) &&
@@ -2139,6 +2824,8 @@ export class ReconciliationService {
         hasShortfallLines,
         can_post: canPost,
         canPost,
+        data_issue_flag: Boolean(recon?.dataIssueFlag),
+        dataIssueFlag: Boolean(recon?.dataIssueFlag),
         investigation_status: formattedInvestigationStatus,
         investigationStatus: formattedInvestigationStatus,
         open_exception_count: exceptionsForRecon.length,

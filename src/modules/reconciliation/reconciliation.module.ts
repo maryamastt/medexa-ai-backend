@@ -14,6 +14,12 @@ import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
+import { ReversalNettingService } from './services/reversal-netting.service';
+import { CrossEraMatcherService } from './services/cross-era-matcher.service';
+import { RemittanceAdjustmentLedgerService } from './services/remittance-adjustment-ledger.service';
+import { OverpaymentCaseService } from './services/overpayment-case.service';
+import { PlbAllocationService } from './services/plb-allocation.service';
+import { CrossEraSuggestionService } from './services/cross-era-suggestion.service';
 
 @Module({
   imports: [CommonModule, DenialsModule],
@@ -31,6 +37,12 @@ import { VarianceService } from './services/variance.service';
     PaymentPostingService,
     VarianceService,
     AppealScoringService,
+    ReversalNettingService,
+    CrossEraMatcherService,
+    RemittanceAdjustmentLedgerService,
+    OverpaymentCaseService,
+    PlbAllocationService,
+    CrossEraSuggestionService,
   ],
   exports: [ReconciliationService, ReconciliationAgent, GraduationService],
 })
