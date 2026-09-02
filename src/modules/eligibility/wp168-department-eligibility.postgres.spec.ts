@@ -35,8 +35,6 @@ import { EligibilityCheckItem } from './entities/eligibility-check-item.entity';
 import { EligibilityReview } from './entities/eligibility-review.entity';
 import { EligibilityRoutingIntent } from './entities/eligibility-routing-intent.entity';
 import { buildCaseEligibilityHandoff } from './services/eligibility-case-handoff';
-import { ensureAppUserRow, ensurePrismaTenantRow } from './qa/eligibility-qa-db-sync';
-import { persistVisitEligibilityState } from './services/eligibility-outcome-sync';
 
 const runPostgres = Boolean(process.env.DATABASE_URL);
 const databaseTest = runPostgres ? describe : describe.skip;
@@ -67,12 +65,11 @@ databaseTest('WP-168 PostgreSQL department-scoped Eligibility', () => {
   };
 
   beforeAll(async () => {
-    for (const name of ['DEPLOYMENT_ENVIRONMENT', 'ELIGIBILITY_QA_MODE', 'ELIGIBILITY_DB_TESTS', 'PAYER_PROVIDER']) {
+    for (const name of ['DEPLOYMENT_ENVIRONMENT', 'ELIGIBILITY_QA_MODE', 'PAYER_PROVIDER']) {
       originalEnvironment[name] = process.env[name];
     }
     process.env.DEPLOYMENT_ENVIRONMENT = 'test';
     process.env.ELIGIBILITY_QA_MODE = 'true';
-    process.env.ELIGIBILITY_DB_TESTS = 'true';
     process.env.PAYER_PROVIDER = 'mock';
     app = await NestFactory.createApplicationContext(AppModule, { logger: false });
     dataSource = app.get(DataSource);
@@ -283,7 +280,6 @@ async function seedOwnedFixture(
         status: 'ACTIVE',
       }),
     );
-    await ensurePrismaTenantRow(manager, tenant);
 
     let role = await manager.getRepository(Role).findOne({ where: { name: 'ELIGIBILITY_QA_ADMIN' } });
     if (!role) {
@@ -319,17 +315,6 @@ async function seedOwnedFixture(
         role,
         isActive: true,
       }),
-    );
-    const checkedInByUserId = await ensureAppUserRow(
-      manager,
-      {
-        id: user.id,
-        tenantId: tenant.id,
-        cognitoSub: user.cognitoSub,
-        email: user.email,
-        displayName: `${user.firstName} ${user.lastName}`.trim(),
-      },
-      'wp168-postgres-spec',
     );
 
     const facility = await manager.getRepository(Facility).save(
@@ -398,8 +383,8 @@ async function seedOwnedFixture(
         serviceContextSource: 'MANUAL',
         registeredOn,
         checkedInAt: new Date(),
-        checkedInBy: checkedInByUserId,
-        eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
+        checkedInBy: user.id,
+        eligibilityState: EligibilityOutcome.PENDING,
         eligibilityReference: null,
         bypassReason: null,
         bypassReconciledAt: null,
@@ -423,8 +408,8 @@ async function seedOwnedFixture(
         serviceContextSource: 'MANUAL',
         registeredOn,
         checkedInAt: new Date(),
-        checkedInBy: checkedInByUserId,
-        eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
+        checkedInBy: user.id,
+        eligibilityState: EligibilityOutcome.PENDING,
         eligibilityReference: null,
         bypassReason: null,
         bypassReconciledAt: null,
@@ -475,9 +460,7 @@ async function cleanupOwnedRows(
   await dataSource.getRepository(Patient).delete({ tenantId });
   await dataSource.getRepository(Facility).delete({ tenantId });
   await dataSource.getRepository(User).delete({ cognitoSub });
-  await dataSource.query('DELETE FROM app_user WHERE tenant_id = $1', [tenantId]);
   await dataSource.getRepository(Tenant).delete({ id: tenantId });
-  await dataSource.query('DELETE FROM tenant WHERE id = $1', [tenantId]);
   await dataSource.getRepository(Payer).delete({ payerCode });
 }
 

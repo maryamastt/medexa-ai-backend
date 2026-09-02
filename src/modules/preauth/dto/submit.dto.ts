@@ -12,10 +12,24 @@ import { IsOptional, IsString } from 'class-validator';
  * persisted server-side, which is also what makes the decision reproducible
  * after the fact (HLD §7).
  *
- * Kept as a class rather than deleted so the route's Swagger contract stays
- * explicit about accepting no parameters.
+ * Optional fields below are accepted for FE compat and ignored server-side.
  */
-export class SubmitPreauthDto {}
+export class SubmitPreauthDto {
+  @ApiPropertyOptional({ description: 'Ignored — retained for client compat' })
+  @IsOptional()
+  @IsString()
+  disposition?: string;
+
+  @ApiPropertyOptional({ description: 'Ignored when Idempotency-Key header is set' })
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+
+  @ApiPropertyOptional({ description: 'Ignored — tenant comes from verified principal' })
+  @IsOptional()
+  @IsString()
+  tenantId?: string;
+}
 
 export class IngestDecisionXmlDto {
   @ApiProperty({ description: 'Official PriorAuthorization XML from payer/TPA' })

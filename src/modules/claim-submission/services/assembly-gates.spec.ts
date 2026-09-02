@@ -121,44 +121,6 @@ describe('assembly-gates (WP-71)', () => {
     expect(blockers[0]).toMatch(/^QUERY_OPEN:/);
   });
 
-  it('blocks answered documentation query with QUERY_ANSWERED', () => {
-    const blockers = collectUpstreamBlockers(
-      baseCase({
-        documentationQueries: [
-          {
-            id: 'q-answered',
-            tenantId: 'tenant-1',
-            caseId: 'case-1',
-            reason: 'MissingMDM',
-            status: QueryStatus.Answered,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-        ],
-      }),
-    );
-    expect(blockers[0]).toMatch(/^QUERY_ANSWERED:/);
-  });
-
-  it('does not block closed documentation query', () => {
-    const blockers = collectUpstreamBlockers(
-      baseCase({
-        documentationQueries: [
-          {
-            id: 'q-closed',
-            tenantId: 'tenant-1',
-            caseId: 'case-1',
-            reason: 'MissingMDM',
-            status: QueryStatus.Closed,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-        ],
-      }),
-    );
-    expect(blockers.some((b) => b.startsWith('QUERY_'))).toBe(false);
-  });
-
   it('blocks when no service lines', () => {
     const blockers = collectUpstreamBlockers(baseCase({ serviceLines: [] }));
     expect(blockers.some((b) => b.includes('service lines'))).toBe(true);

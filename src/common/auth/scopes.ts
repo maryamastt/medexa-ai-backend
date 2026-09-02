@@ -79,10 +79,6 @@ export enum Scope {
   ELIGIBILITY_RUN = 'eligibility:run',
   /** Overriding an eligibility block. Audited, reviewer-only. */
   ELIGIBILITY_BYPASS = 'eligibility:bypass',
-  /** WP-167 patient check-in / visit creation. */
-  VISITS_WRITE = 'visits:write',
-  /** WP-177 signed consultation note export / presentation. */
-  NOTES_READ = 'notes:read',
   VIEW_PATIENT = 'VIEW_PATIENT',
   VIEW_USERS = 'VIEW_USERS',
   MANAGE_USERS = 'MANAGE_USERS',
@@ -110,7 +106,6 @@ const READ_ONLY_DESK: readonly Scope[] = [
   Scope.INTEGRATION_READ,
   Scope.RAG_QUERY,
   Scope.ELIGIBILITY_READ,
-  Scope.NOTES_READ,
   Scope.VIEW_PATIENT,
 ];
 
@@ -127,7 +122,6 @@ const COORDINATOR_DESK: readonly Scope[] = [
   Scope.DENIAL_WRITE,
   Scope.RECONCILIATION_WRITE,
   Scope.ELIGIBILITY_RUN,
-  Scope.VISITS_WRITE,
 ];
 
 export const ROLE_SCOPES: Readonly<Record<string, readonly Scope[]>> = Object.freeze({

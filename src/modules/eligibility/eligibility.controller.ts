@@ -89,12 +89,6 @@ export class EligibilityController {
     return this.service.reconcile(tenant.id, visitId, user, scenario);
   }
 
-  @Get('eligibility/bypass/unreconciled')
-  @RequirePermission('eligibility:read')
-  unreconciledBypasses(@CurrentTenant() tenant: TenantContext) {
-    return this.service.unreconciledBypasses(tenant.id);
-  }
-
   @Get('reviewer-inbox/eligibility')
   @RequirePermission('eligibility:read')
   reviewerInbox(@CurrentTenant() tenant: TenantContext) {

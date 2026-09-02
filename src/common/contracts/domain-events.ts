@@ -4,21 +4,19 @@
  */
 
 export type DomainEventName =
-  | 'visit.registered'
-  | 'eligibility.bypassed'
-  | 'bypass.reconciled'
   | 'eligibility.check.completed'
   | 'preauth.assessment.ready'
   | 'preauth.packet.submitted'
   | 'preauth.payer.decision.received'
   | 'preauth.pending_review'
   | 'preauth.assessed'
+  | 'preauth.reassessed'
   | 'preauth.decided'
+  | 'preauth.review.sla_breached'
   | 'rules.learned.promoted'
   | 'rules.learned.activated'
   | 'case.status.changed'
   | 'case.created'
-  | 'case.ready_for_rcm'
   | 'encounter.attested';
 
 export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
@@ -29,30 +27,6 @@ export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
   correlationId?: string;
   causationId?: string;
   payload: TPayload;
-}
-
-export interface VisitRegisteredPayload {
-  visitId: string;
-  patientId: string;
-  facilityId: string;
-  department: string;
-  visitType: string;
-  coverageId?: string | null;
-  selfPay?: boolean;
-}
-
-export interface EligibilityBypassedPayload {
-  visitId: string;
-  eligibilityId: string;
-  authorizedBy: string;
-  justification: string;
-}
-
-export interface BypassReconciledPayload {
-  visitId: string;
-  eligibilityId: string;
-  reconciliationCheckId: string;
-  outcome: string;
 }
 
 export interface EligibilityCheckCompletedPayload {
@@ -74,23 +48,20 @@ export interface PreauthAssessmentReadyPayload {
   missingDocumentCount: number;
 }
 
+export interface PreauthReviewSlaBreachedPayload {
+  authorizationRequestId: string;
+  serviceOrderId: string;
+  reviewStatus: string;
+  dueAt: string;
+  minutesOverdue: number;
+  escalatedTo: string;
+}
+
 export interface LearnedRulePromotedPayload {
   ruleId: string;
   code: string;
   divergenceResolutionId: string;
   status: 'Under review';
-}
-
-/** WP-31 — clinical→revenue handoff (IDs only; no PHI). */
-export interface CaseReadyForRcmPayload {
-  schemaVersion: '1';
-  caseId: string;
-  consultationNoteId: string;
-  visitId: string;
-  encounterId: string;
-  workflowStep: string;
-  signedAt: string;
-  contentHashHex: string;
 }
 
 export function makeDomainEvent<T>(

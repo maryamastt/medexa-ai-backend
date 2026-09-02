@@ -4,12 +4,14 @@ import { TenantGuard } from './tenant.guard';
 import { isPublicApiPath } from '../tenancy/tenant-context';
 import { OpsAuthGuard } from '../../modules/ops/ops-auth.guard';
 import { ConfigService } from '@nestjs/config';
+import { buildPrincipal } from '../auth/principal.factory';
 
 describe('AuthGuard', () => {
   const request: {
     url?: string;
     headers: Record<string, string | string[] | undefined>;
     user?: unknown;
+    principal?: ReturnType<typeof buildPrincipal>;
   } = {
     headers: {},
     url: '/api/v1/visits',
@@ -25,7 +27,21 @@ describe('AuthGuard', () => {
   const reflector = {
     getAllAndOverride: jest.fn(),
   };
-  const guard = new AuthGuard(accounts as never, reflector as never);
+  const config = {
+    get: jest.fn((key: string) => {
+      if (key === 'cognito.issuer') return undefined;
+      return undefined;
+    }),
+  };
+  const cognitoVerifier = {
+    verify: jest.fn(),
+  };
+  const guard = new AuthGuard(
+    accounts as never,
+    reflector as never,
+    config as never,
+    cognitoVerifier as never,
+  );
 
   beforeEach(() => {
     request.headers = {};
@@ -71,6 +87,8 @@ describe('AuthGuard', () => {
     expect((request.user as { tenant: { id: string } }).tenant.id).toBe(
       '00000000-0000-4000-8000-000000000001',
     );
+    expect(request.principal?.tenantId).toBe('00000000-0000-4000-8000-000000000001');
+    expect(request.principal?.authMode).toBe('dev-local');
     process.env.AUTH_REQUIRED = prev;
   });
 
@@ -91,12 +109,19 @@ describe('AuthGuard', () => {
     request.headers = { 'x-user-sub': 'local-user' };
     accounts.findByCognitoSub.mockResolvedValue({
       id: 'user-id',
-      tenant: { id: 'tenant-id' },
+      email: 'u@test.com',
+      firstName: 'U',
+      lastName: 'Ser',
+      tenant: { id: 'tenant-id', name: 'T', slug: 't' },
+      role: { name: 'reviewer' },
+      permissions: [],
     });
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(accounts.findByCognitoSub).toHaveBeenCalledWith('local-user');
     expect((request.user as { id: string }).id).toBe('user-id');
+    expect(request.principal?.userId).toBe('user-id');
+    expect(request.principal?.scopes.has('preauth:read' as never)).toBe(true);
   });
 
   it('rejects when x-tenant-id does not match the resolved account tenant', async () => {

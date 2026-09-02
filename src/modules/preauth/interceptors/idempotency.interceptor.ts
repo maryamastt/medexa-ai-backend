@@ -26,7 +26,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     }
 
     // Usually principal is in request.user or request.principal depending on AuthGuard
-    const tenantId = request.user?.tenantId || request.principal?.tenantId;
+    const tenantId =
+      request.principal?.tenantId ??
+      (request.user as { tenant?: { id: string } } | undefined)?.tenant?.id;
     if (!tenantId) {
       return next.handle();
     }

@@ -25,7 +25,7 @@ import {
 /** Fixture tenant id — invalid RFC UUID version nibble; remapped on seed. */
 const LEGACY_FIXTURE_TENANT = '00000000-0000-0000-0000-000000000001';
 
-const databaseUrl = process.env.DATABASE_URL ?? '';
+const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
   console.error('DATABASE_URL is required');
   process.exit(1);

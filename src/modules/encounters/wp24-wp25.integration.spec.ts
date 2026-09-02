@@ -24,7 +24,6 @@ import { StubTerminologyValidator } from '../encounters/ports/terminology.valida
 describe('WP-24/WP-25 integration', () => {
   const tenantId = '11111111-1111-1111-1111-111111111111';
   const patientId = '22222222-2222-2222-2222-222222222222';
-  const visitId = '44444444-4444-4444-4444-444444444444';
   const encounterId = '33333333-3333-3333-3333-333333333333';
   const documentId = '55555555-5555-5555-5555-555555555555';
 
@@ -53,7 +52,7 @@ describe('WP-24/WP-25 integration', () => {
       id: encounterId,
       tenantId,
       patientId,
-      visitId,
+      visitId: null,
       coverageId: null,
       caseId: null,
       facilityId: 'DHA-F-1',
@@ -132,15 +131,6 @@ describe('WP-24/WP-25 integration', () => {
     const prisma = {
       patient: { findFirst: jest.fn().mockResolvedValue({ id: patientId }) },
       coverage: { findFirst: jest.fn().mockResolvedValue(null) },
-      visit: {
-        findFirst: jest.fn().mockResolvedValue({
-          id: visitId,
-          tenantId,
-          patientId,
-          eligibilityState: 'Eligible',
-          deletedAt: null,
-        }),
-      },
       encounter: {
         findFirst: jest.fn().mockImplementation(async () => detail()),
         findMany: jest.fn().mockImplementation(async () => [detail()]),
@@ -235,7 +225,6 @@ describe('WP-24/WP-25 integration', () => {
     const created = await encounters.create(
       {
         patientId,
-        visitId,
         class: 'OUTPATIENT',
         facilityId: 'DHA-F-1',
         clinician: 'DHA-P-1234567',

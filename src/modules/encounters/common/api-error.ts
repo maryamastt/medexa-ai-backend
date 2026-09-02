@@ -29,13 +29,6 @@ export function validationFailed(message: string, details?: Array<Record<string,
   return apiError('VALIDATION_FAILED', message, HttpStatus.UNPROCESSABLE_ENTITY, details);
 }
 
-export function domainRuleViolation(
-  message: string,
-  details?: Array<Record<string, unknown>>,
-): HttpException {
-  return apiError('DOMAIN_RULE_VIOLATION', message, HttpStatus.UNPROCESSABLE_ENTITY, details);
-}
-
 export function terminologyUnmapped(
   type: string,
   code: string,

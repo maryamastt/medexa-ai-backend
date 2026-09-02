@@ -23,6 +23,7 @@ import {
 import { FhirPacketService } from './fhir-packet.service';
 import { PriorRequestXmlService } from './prior-request-xml.service';
 import { ReviewAction } from '../dto/review.dto';
+import { PreauthMetricsService } from './preauth-metrics.service';
 
 /** Upper bound on the `topFactors` audit trail carried on one request row. */
 const MAX_TOP_FACTORS = 20;
@@ -42,6 +43,7 @@ export class SubmissionService {
     private readonly priorRequestXml: PriorRequestXmlService,
     private readonly s3: S3ClientService,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly metrics?: PreauthMetricsService,
   ) {}
 
   async submit(input: {
@@ -96,7 +98,14 @@ export class SubmissionService {
       missingDocCount,
       hasPreauthReview,
     });
-    if (!gate.ok) throw new UnprocessableEntityException(gate.reason);
+    if (!gate.ok) {
+      this.metrics?.record({
+        name: 'preauth_submit_blocked',
+        tenantId: input.tenantId,
+        dimensions: { reason: gate.reason ?? 'blocked' },
+      });
+      throw new UnprocessableEntityException(gate.reason);
+    }
 
     const transition = canTransitionSubmission(
       auth.submissionStatus,
@@ -210,6 +219,12 @@ export class SubmissionService {
           published: false,
         },
       });
+    });
+
+    this.metrics?.record({
+      name: 'preauth_submit_total',
+      tenantId: input.tenantId,
+      dimensions: { submissionStatus: SubmissionStatus.SUBMITTED },
     });
 
     return {

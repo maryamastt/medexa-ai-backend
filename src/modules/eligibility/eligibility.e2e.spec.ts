@@ -34,7 +34,6 @@ describe('Eligibility HTTP contract (e2e)', () => {
     resolve: jest.fn(async () => ({ ...result, outcome: EligibilityOutcome.ELIGIBLE })),
     bypass: jest.fn(async () => ({ id: 'bypass-1', visitId: 'visit-a', eligibilityCheckId: 'check-1', justification: 'Emergency stabilization', authorizedBy: 'user-a', bypassedAt: new Date().toISOString(), reconciledAt: null, financialDisposition: null })),
     reconcile: jest.fn(async () => ({ ...result, idempotentReplay: false })),
-    unreconciledBypasses: jest.fn(async () => []),
     reviewerInbox: jest.fn(async () => []),
     resolveReview: jest.fn(async () => ({ id: 'review-1', status: 'RESOLVED' })),
   };

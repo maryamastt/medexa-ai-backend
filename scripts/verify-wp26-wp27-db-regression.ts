@@ -1,9 +1,8 @@
 import 'dotenv/config';
 import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
-import { PrismaClient } from '@prisma/client';
+import { PrismaService as EncounterPrismaService } from '../src/infrastructure/database/prisma.service';
 import { PrismaService as TenantPrismaService } from '../src/infrastructure/prisma/prisma.service';
-import type { PrismaService as EncounterPrismaService } from '../src/infrastructure/database/prisma.service';
 import { PatientsService } from '../src/modules/patients/patients.service';
 import { generateCoherentEmiratesId } from '../src/modules/patients/utils/emirates-id.util';
 import { EncountersService } from '../src/modules/encounters/encounters.service';
@@ -34,13 +33,11 @@ async function main(): Promise<void> {
   const tag = randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
   const actor = `wp26-wp27-regression-${tag}`;
   const mrn = `WP-REG-${tag}`;
-  const encounterDb = new PrismaClient();
-  const encounterServicesDb = encounterDb as unknown as EncounterPrismaService;
+  const encounterDb = new EncounterPrismaService();
   const tenantDb = new TenantPrismaService(new ConfigService({
     database: { url: process.env.DATABASE_URL },
   }));
   let patientId: string | undefined;
-  let visitId: string | undefined;
   let encounterId: string | undefined;
 
   await encounterDb.$connect();
@@ -70,40 +67,21 @@ async function main(): Promise<void> {
       }, tenantId, actor),
     );
     patientId = createdPatient.id;
-    visitId = randomUUID();
-    await encounterDb.visit.create({
-      data: {
-        id: visitId,
-        tenantId,
-        patientId,
-        facilityId: 'QA-FACILITY',
-        department: 'General Medicine',
-        departmentKey: 'general medicine',
-        visitType: 'WALK_IN',
-        eligibilityState: 'Eligible',
-        registeredOn: new Date('2026-08-25'),
-        checkedInAt: new Date('2026-08-25T08:00:00.000Z'),
-        checkedInById: clinician.id,
-        createdBy: actor,
-        updatedBy: actor,
-      },
-    });
     const foundPatient = await tenantDb.runWithTenant(tenantContext, () =>
       patients.lookupPatient({ mrn }, tenantId),
     );
 
-    const terminology = new TerminologyMappingService(encounterServicesDb);
+    const terminology = new TerminologyMappingService(encounterDb);
     const encounters = new EncountersService(
-      encounterServicesDb,
+      encounterDb,
       new EncounterIdempotencyStore({ get: async () => null, set: async () => undefined } as never),
       new FhirR4StructuralValidator(
-        new FhirR4ValidationService(new QuarantineService(encounterServicesDb)),
+        new FhirR4ValidationService(new QuarantineService(encounterDb)),
       ),
       new CanonicalTerminologyValidator(terminology),
     );
     const createdEncounter = await encounters.create({
       patientId,
-      visitId,
       class: 'OUTPATIENT',
       facilityId: 'QA-FACILITY',
       clinician: clinician.cognitoSub,
@@ -169,11 +147,8 @@ async function main(): Promise<void> {
     if (patientId) {
       await encounterDb.patient.deleteMany({ where: { id: patientId, createdBy: actor } });
     }
-    if (visitId) {
-      await encounterDb.visit.deleteMany({ where: { id: visitId, createdBy: actor } });
-    }
     await tenantDb.onModuleDestroy();
-    await encounterDb.$disconnect();
+    await encounterDb.onModuleDestroy();
   }
 }
 

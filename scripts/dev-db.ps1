@@ -16,7 +16,7 @@ if (-not (Test-Path '.env')) {
 $envContent = Get-Content '.env' -Raw
 if ($envContent -match '(?m)^\s*DB_AUTH_MODE\s*=\s*iam\s*$') {
   Write-Host 'Your .env uses DB_AUTH_MODE=iam. Prisma Studio and local Nest need password mode.' -ForegroundColor Red
-  Write-Host 'Set DB_AUTH_MODE=password and DATABASE_URL=postgresql://medexa:medexa@localhost:5433/medexa' -ForegroundColor Yellow
+  Write-Host 'Set DB_AUTH_MODE=password and DATABASE_URL=postgresql://medexa:medexa@localhost:5432/medexa' -ForegroundColor Yellow
   exit 1
 }
 

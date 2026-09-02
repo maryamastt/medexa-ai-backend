@@ -1,13 +1,15 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { evaluateReleaseGate } from '../domain/release-gate';
 import { ReleaseState } from '../constants/preauth-enums';
-import { evaluateServiceOrderRelease } from '../../service-orders/domain/service-order-release.evaluator';
 
 /**
- * Applies the release gate to the ServiceOrder — WP-173 + WP-174.
+ * Applies the release gate to the ServiceOrder — WP-173.
  *
- * All release-state writes go through the canonical WP-174 evaluator so payer
- * approval alone cannot persist Released when patient notification is required.
+ * Finding C6 lived here: this service computed the requested release state
+ * from the presence of an authorization number, which no `NotRequired` order
+ * ever has. It now passes the determination to the gate and lets the gate
+ * derive the outcome, so the decision lives in one testable pure function.
  */
 @Injectable()
 export class ReleaseGateService {
@@ -36,16 +38,28 @@ export class ReleaseGateService {
     });
     if (!order) return null;
 
-    const gate = evaluateServiceOrderRelease({
+    const gate = evaluateReleaseGate({
       authRequirement: input.requirement,
       authorizationNumber: input.authorizationNumber ?? order.authorizationNumber,
       payerDecision: input.payerDecision,
-      patientNotifiedAt: order.patientNotifiedAt,
-      patientDecision: order.patientDecision,
-      releaseBlockCode: order.releaseBlockCode,
       requestedReleaseState: input.requestedReleaseState,
     });
 
+    /*
+      HLD §7 wants the gate decision *on the record*, not only in a log line.
+
+      This was the gap: the columns `release_block_code`, `release_block_reason`
+      and `release_evaluated_at` were added by the
+      `20260826010000_l2_criterion_and_release_reason` migration and then never
+      written, so the only trace of why an order was held was a log entry with no
+      tenant scoping, no retention guarantee, and no way to answer "why is this
+      order blocked?" from the API. A decision you cannot reproduce from the
+      database is not an auditable decision.
+
+      The reason is persisted for a *released* order too, with the code that
+      released it. Recording only failures would leave a release indistinguishable
+      from an order the gate never evaluated.
+    */
     this.logger.log(
       `release-gate order=${input.serviceOrderId} requirement=${input.requirement} ` +
         `→ ${gate.releaseState} (${gate.code})`,
@@ -57,6 +71,8 @@ export class ReleaseGateService {
         authRequirement: input.requirement,
         authorizationNumber:
           input.authorizationNumber ?? order.authorizationNumber,
+        // `allowed` and `releaseState` agree by construction; the redundant
+        // guard is kept so a future gate change cannot release by accident.
         releaseState: gate.allowed ? gate.releaseState : ReleaseState.BLOCKED,
         releaseBlockCode: gate.code,
         releaseBlockReason: gate.reason,

@@ -4,7 +4,7 @@
 const { execSync } = require('child_process');
 
 const LOCAL_DATABASE_URL =
-  'postgresql://medexa:medexa@localhost:5433/medexa';
+  'postgresql://medexa:medexa@localhost:5432/medexa';
 
 process.env.DATABASE_URL = LOCAL_DATABASE_URL;
 process.env.DB_AUTH_MODE = 'password';
@@ -15,5 +15,5 @@ if (!command) {
   process.exit(1);
 }
 
-console.log('Using local DATABASE_URL (localhost:5433/medexa)');
+console.log('Using local DATABASE_URL (localhost:5432/medexa)');
 execSync(command, { stdio: 'inherit', env: process.env, shell: true });

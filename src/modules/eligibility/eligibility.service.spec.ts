@@ -91,9 +91,9 @@ describe('EligibilityService transactional behavior', () => {
 
   it('enforces emergency-only, meaningful, single-open bypass semantics', async () => {
     const scheduled = setup();
-    await expect(scheduled.service.bypass('tenant-a', 'visit-a', 'Emergency stabilization', scheduled.user)).rejects.toMatchObject({ code: 'DOMAIN_RULE_VIOLATION' });
+    await expect(scheduled.service.bypass('tenant-a', 'visit-a', 'Emergency stabilization', scheduled.user)).rejects.toMatchObject({ code: 'EMERGENCY_ONLY' });
     const emergency = setup({ visitType: VisitType.EMERGENCY });
-    await expect(emergency.service.bypass('tenant-a', 'visit-a', '   ', emergency.user)).rejects.toMatchObject({ code: 'DOMAIN_RULE_VIOLATION' });
+    await expect(emergency.service.bypass('tenant-a', 'visit-a', '   ', emergency.user)).rejects.toMatchObject({ code: 'JUSTIFICATION_REQUIRED' });
     const bypass = await emergency.service.bypass('tenant-a', 'visit-a', 'Emergency stabilization cannot wait.', emergency.user);
     expect(bypass).toMatchObject({ visitId: 'visit-a', authorizedBy: emergency.user.id, reconciledAt: null });
     const current = await emergency.service.current('tenant-a', 'visit-a');
