@@ -33,6 +33,7 @@ export type ClaimResponseItem = {
   itemSequence: number;
   noteNumber?: number[];
   adjudication?: ClaimResponseItemAdjudication[];
+  extension?: Extension[];
 };
 
 export type FhirClaimResponse = FhirResourceBase & {

@@ -12,6 +12,7 @@ import { ClaimSubmissionService } from '../claim-submission/claim-submission.ser
 import { SubmissionAgent } from '../claim-submission/services/submission-agent';
 import { ReconciliationService } from '../reconciliation/reconciliation.service';
 import { AppealsAgent } from '../denials/services/appeals-agent';
+import { DenialsService } from '../denials/denials.service';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import type { LivePipelineLabActor } from './live-pipeline-lab-actor';
 import { actorAsEligibilityUser } from './live-pipeline-lab-actor';
@@ -72,6 +73,7 @@ export class LivePipelineOrchestratorService {
     private readonly submissionAgent: SubmissionAgent,
     private readonly reconciliation: ReconciliationService,
     private readonly appealsAgent: AppealsAgent,
+    private readonly denialsService: DenialsService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -319,7 +321,12 @@ export class LivePipelineOrchestratorService {
     const reconStarted = Date.now();
     let ingestResult: Record<string, unknown> = {};
     try {
-      ingestResult = verbatim(await this.reconciliation.ingestRemittance(eraDto, tenantId));
+      ingestResult = verbatim(
+        await this.reconciliation.ingestRemittance(
+          { ...eraDto, forceApplySideEffects: true },
+          tenantId,
+        ),
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const failStep = buildPipelineStep({
@@ -372,9 +379,29 @@ export class LivePipelineOrchestratorService {
     }
 
     if (routing.takenRoute === 'denials') {
-      const denialCaseId = await this.resolveDenialCaseId(caseId, tenantId);
+      const denialCaseId = await this.resolveDenialCaseForAppeals(
+        caseId,
+        tenantId,
+        ingestResult,
+      );
       if (denialCaseId) {
         await this.runAppeals(run, denialCaseId);
+      } else {
+        const msg = `Recon routed to denials but no DenialCase for case ${caseId}`;
+        this.logger.warn(
+          `${msg} (ingest denialCaseId=${String(ingestResult.denialCaseId ?? '')})`,
+        );
+        const skipStep = buildPipelineStep({
+          agent: 'DENIAL_APPEAL',
+          input: { caseId, routing: routing.flags },
+          output: {},
+          decision: 'SKIPPED',
+          narrative: msg,
+          error: msg,
+          durationMs: 0,
+        });
+        run.steps.push(skipStep);
+        run.attempts = appendAttempt(run.attempts, skipStep);
       }
       run.status = 'COMPLETE';
       run.awaitingAction = undefined;
@@ -562,7 +589,9 @@ export class LivePipelineOrchestratorService {
     const input = { denialCaseId };
     let output: Record<string, unknown> = {};
     try {
-      output = verbatim(await this.appealsAgent.run(input));
+      await this.prisma.runWithTenant({ tenantId: run.tenantId }, async () => {
+        output = verbatim(await this.appealsAgent.run(input));
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const failStep = buildPipelineStep({
@@ -694,12 +723,79 @@ export class LivePipelineOrchestratorService {
     };
   }
 
-  private async resolveDenialCaseId(caseId: string, tenantId: string): Promise<string | null> {
-    const denial = await this.prisma.denialCase.findFirst({
+  private async resolveDenialCaseForAppeals(
+    caseId: string,
+    tenantId: string,
+    ingestResult: Record<string, unknown>,
+  ): Promise<string | null> {
+    const fromIngest =
+      typeof ingestResult.denialCaseId === 'string'
+        ? ingestResult.denialCaseId
+        : typeof ingestResult.denial_id === 'string'
+          ? ingestResult.denial_id
+          : null;
+    if (fromIngest) return fromIngest;
+
+    const existing = await this.prisma.db.denialCase.findFirst({
       where: { caseId, tenantId, deletedAt: null },
       orderBy: { createdAt: 'desc' },
     });
-    return denial?.id ?? null;
+    if (existing) return existing.id;
+
+    const handoff = (
+      ingestResult.actions as { denialHandoff?: Record<string, unknown> } | undefined
+    )?.denialHandoff;
+    if (handoff) {
+      const variance = await this.prisma.db.variance.findFirst({
+        where: {
+          tenantId,
+          status: 'INVESTIGATING',
+          reconciliation: { caseId },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (variance) {
+        try {
+          const denial = await this.denialsService.createDenialFromVariance(
+            variance.id,
+            tenantId,
+          );
+          return denial.id;
+        } catch (err) {
+          this.logger.warn(
+            `createDenialFromVariance(${variance.id}) from handoff failed: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+    }
+
+    const variance = await this.prisma.db.variance.findFirst({
+      where: {
+        tenantId,
+        status: 'INVESTIGATING',
+        reconciliation: { caseId },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!variance) return null;
+
+    try {
+      const denial = await this.denialsService.createDenialFromVariance(
+        variance.id,
+        tenantId,
+        this.prisma.db,
+      );
+      return denial.id;
+    } catch (err) {
+      this.logger.warn(
+        `createDenialFromVariance(${variance.id}) failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return null;
+    }
   }
 
   private async resolveServiceOrderId(tenantId: string, visitId: string): Promise<string> {

@@ -519,6 +519,8 @@ export class ReconciliationService {
     this.remittances.set(remittanceForAgent.id, remittanceForAgent);
 
     const mode = await this.resolveAgentMode(tenantId, submission.payerId);
+    const forceApply =
+      dto.forceApplySideEffects === true || dto.force_apply_side_effects === true;
     remittanceForAgent = this.prepareRemittanceLinesForAgent(
       remittanceForAgent,
       tenantId,
@@ -533,6 +535,7 @@ export class ReconciliationService {
 
     // 4. Agent: build input from saved ERA + ACK claim → evaluate → parse output
     const autonomous = mode === AgentMode.AUTONOMOUS;
+    const mutateSideEffects = autonomous || forceApply;
     const existingOpenVariance = this.findOpenVarianceForClaim(tenantId, claimRef);
     const existingOpenVarianceFlag = Boolean(existingOpenVariance);
     const materialityToleranceAed = await this.resolveMaterialityTolerance(tenantId);
@@ -565,9 +568,9 @@ export class ReconciliationService {
       agentResult.remittance,
     );
 
-    // Operational mutations (variance case + payment axis) — AUTONOMOUS only
+    // Operational mutations (variance case + payment axis) — AUTONOMOUS or forced (live lab)
     let variance: VarianceEntity | null = null;
-    if (autonomous && agentResult.variance) {
+    if (mutateSideEffects && agentResult.variance) {
       variance = agentResult.variance;
       this.variances.set(variance.id, variance);
       caseRef!.paymentStatus = PaymentStatus.PARTIALLY_PAID;
@@ -588,7 +591,7 @@ export class ReconciliationService {
           caseId: spine!.caseId,
         },
         exceptions: agentResult.exceptions,
-        variance: autonomous ? variance : null,
+        variance: mutateSideEffects ? variance : null,
         caseRef: caseRef!,
         agentOutput: agentResult.agentOutput,
       });
@@ -599,13 +602,14 @@ export class ReconciliationService {
           agentResult.reconciliation,
         );
       }
-      if (autonomous && variance && isUuid(variance.id)) {
+      if (mutateSideEffects && variance && isUuid(variance.id)) {
         await this.repo.upsertVariance(tenantId, variance);
       }
     }
 
     const denialRecord = await this.applyAgentSideEffects({
       autonomous,
+      forceApply,
       tenantId,
       agentOutput: agentResult.agentOutput,
       variance,
@@ -643,6 +647,11 @@ export class ReconciliationService {
           ? ingestResult.quarantinedErrors
           : undefined,
       denialRouted: Boolean(denialRecord),
+      denialCaseId: denialRecord?.id
+        ? String(denialRecord.id)
+        : denialRecord?.denial_id
+          ? String(denialRecord.denial_id)
+          : undefined,
       ...agentOutputToApiFields(agentResult.agentOutput),
     };
   }

@@ -17,6 +17,12 @@ interface MemoryRow {
   expiresAt: number;
 }
 
+export type PreauthOperationLookup = {
+  operation: OperationStatus;
+  result?: Record<string, unknown>;
+  error?: { message: string; code?: string };
+};
+
 const TTL_MS = 60 * 60 * 1000;
 
 @Injectable()
@@ -26,7 +32,7 @@ export class PreauthOperationService {
 
   constructor(@Optional() private readonly prisma?: PrismaService) {}
 
-  async find(tenantId: string, operationId: string) {
+  async find(tenantId: string, operationId: string): Promise<PreauthOperationLookup | null> {
     if (this.prisma?.enabled) {
       const row = await this.prisma.db.preauthOperation.findFirst({
         where: { tenantId, operationId },
@@ -198,8 +204,8 @@ export class PreauthOperationService {
             command: input.command,
             phase: input.operation.phase,
             idempotencyKey: input.idempotencyKey ?? null,
-            resultJson: (input.result ?? null) as object | null,
-            errorJson: (input.error ?? null) as object | null,
+            resultJson: input.result ? (input.result as object) : undefined,
+            errorJson: input.error ? (input.error as object) : undefined,
             startedAt: new Date(input.operation.startedAt),
             completedAt: input.operation.completedAt
               ? new Date(input.operation.completedAt)
@@ -207,8 +213,8 @@ export class PreauthOperationService {
           },
           update: {
             phase: input.operation.phase,
-            resultJson: (input.result ?? null) as object | null,
-            errorJson: (input.error ?? null) as object | null,
+            resultJson: input.result ? (input.result as object) : undefined,
+            errorJson: input.error ? (input.error as object) : undefined,
             completedAt: input.operation.completedAt
               ? new Date(input.operation.completedAt)
               : new Date(),

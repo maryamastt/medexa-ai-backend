@@ -1,9 +1,19 @@
+import { execSync } from 'child_process';
+import { join } from 'path';
 import { NestFactory } from '@nestjs/core';
 import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 import { assertSecurityConfiguration } from './common/auth/security.bootstrap';
+
+/** Dev-only: nest --watch on Windows orphans the previous listener on :PORT. */
+function freeDevPort(port: number): void {
+  if (process.env.NODE_ENV === 'production') return;
+  execSync(`node "${join(__dirname, '..', 'scripts', 'free-port.js')}" ${port}`, {
+    stdio: 'inherit',
+  });
+}
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -95,6 +105,7 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   const port = config.get<number>('PORT', 8000);
+  freeDevPort(port);
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`Medexa API listening on http://localhost:${port}/${prefix}`);
