@@ -87,6 +87,11 @@ jobs:
       - name: Type-check
         run: npx tsc --noEmit
 
+      - name: Enable pgvector on shadow database
+        run: echo 'CREATE EXTENSION IF NOT EXISTS vector;' | npx prisma db execute --stdin
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
+
       - name: Prepare shadow database schema
         run: npx prisma db push --accept-data-loss
         env:
