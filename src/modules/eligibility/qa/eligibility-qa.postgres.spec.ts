@@ -1,11 +1,13 @@
 import 'dotenv/config';
 import { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { DataSource, In, IsNull } from 'typeorm';
+import { randomUUID } from 'crypto';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { AppModule } from '../../../app.module';
 import { User } from '../../accounts/entities/user.entity';
 import { CheckInReadService } from '../../encounters/check-in-read.service';
 import { Coverage } from '../../encounters/entities/coverage.entity';
+import { Facility } from '../../encounters/entities/facility.entity';
 import { Patient } from '../../encounters/entities/patient.entity';
 import { Visit } from '../../encounters/entities/visit.entity';
 import { EligibilityService } from '../eligibility.service';
@@ -14,11 +16,15 @@ import {
   EligibilityCheckResult,
   EligibilityCheckType,
   EligibilityOutcome,
+  VisitType,
 } from '../eligibility.types';
+import { EligibilityBenefit } from '../entities/eligibility-benefit.entity';
 import { EligibilityBypass } from '../entities/eligibility-bypass.entity';
 import { EligibilityCandidate } from '../entities/eligibility-candidate.entity';
 import { EligibilityCheck } from '../entities/eligibility-check.entity';
+import { EligibilityCheckItem } from '../entities/eligibility-check-item.entity';
 import { EligibilityReview } from '../entities/eligibility-review.entity';
+import { EligibilityRoutingIntent } from '../entities/eligibility-routing-intent.entity';
 import { hashPhi } from '../../../infrastructure/database/phi-crypto';
 import { EligibilityQaSeeder } from './eligibility-qa-seeder.service';
 import { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
@@ -30,6 +36,8 @@ databaseTest('Eligibility QA PostgreSQL matrix', () => {
 
   let app: INestApplicationContext;
   const originalEnvironment: Record<string, string | undefined> = {};
+  const runId = randomUUID().slice(0, 8);
+  const ownedRuns: Array<{ tenantId: string; visitId: string; checkIds: string[] }> = [];
 
   beforeAll(async () => {
     for (const name of ['DEPLOYMENT_ENVIRONMENT', 'ELIGIBILITY_QA_MODE', 'PAYER_PROVIDER']) {
@@ -42,9 +50,18 @@ databaseTest('Eligibility QA PostgreSQL matrix', () => {
   });
 
   afterAll(async () => {
-    await app?.close();
-    for (const [name, value] of Object.entries(originalEnvironment)) {
-      restoreEnvironment(name, value);
+    try {
+      if (app && ownedRuns.length) {
+        const dataSource = app.get(DataSource);
+        for (const owned of ownedRuns) {
+          await cleanupOwnedOutcomeVisit(dataSource, owned);
+        }
+      }
+    } finally {
+      await app?.close();
+      for (const [name, value] of Object.entries(originalEnvironment)) {
+        restoreEnvironment(name, value);
+      }
     }
   });
 
@@ -121,7 +138,6 @@ databaseTest('Eligibility QA PostgreSQL matrix', () => {
     const eligibility = app.get(EligibilityService);
     const patientRepository = dataSource.getRepository(Patient);
     const coverageRepository = dataSource.getRepository(Coverage);
-    const visitRepository = dataSource.getRepository(Visit);
     const user = await dataSource.getRepository(User).findOneOrFail({
       where: { cognitoSub: seeded.userSub },
     });
@@ -144,43 +160,89 @@ databaseTest('Eligibility QA PostgreSQL matrix', () => {
     }> = [];
 
     for (const scenario of ELIGIBILITY_QA_SCENARIOS) {
+      if (scenario.key === 'EMERGENCY_BYPASS') continue;
       const patient = await patientRepository.findOneOrFail({
         where: { tenantId: seeded.tenantId, mrn: scenario.mrn },
       });
-      const coverage = await coverageRepository.findOneOrFail({
+      let coverage = await coverageRepository.findOneOrFail({
         where: { tenantId: seeded.tenantId, patientId: patient.id },
+        relations: { payer: true, patient: true },
       });
-      const visit = await visitRepository.findOneOrFail({
-        where: {
-          tenantId: seeded.tenantId,
-          patientId: patient.id,
-          coverageId: coverage.id,
-          departmentKey: scenario.departmentKey,
-        },
+      coverage = await refreshScenarioCoverageDates(coverageRepository, coverage, scenario);
+      const visitId = await createOwnedOutcomeVisit(dataSource, {
+        tenantId: seeded.tenantId,
+        userId: user.id,
+        patient,
+        coverage,
+        scenario,
+        runId,
       });
-      const initial = await eligibility.run(seeded.tenantId, visit.id, actor);
-      let final = initial;
-      if (scenario.key === 'EMERGENCY_BYPASS') {
-        expect(initial.outcome).toBe(EligibilityOutcome.PENDING);
-        await eligibility.bypass(
-          seeded.tenantId,
-          visit.id,
-          'Emergency trauma activation requires immediate care',
-          actor,
-        );
-        final = { ...(await eligibility.current(seeded.tenantId, visit.id)), idempotentReplay: false };
-      }
+      const owned = { tenantId: seeded.tenantId, visitId, checkIds: [] as string[] };
+      ownedRuns.push(owned);
+      const initial = await eligibility.run(seeded.tenantId, visitId, actor);
+      owned.checkIds.push(initial.id);
       rows.push({
         key: scenario.key,
         patientId: patient.id,
         coverageId: coverage.id,
-        visitId: visit.id,
+        visitId,
         initialOutcome: initial.outcome,
-        finalOutcome: final.outcome,
-        checkId: final.id,
-        checks: Object.fromEntries(final.checks.map((check) => [check.type, check.result])),
+        finalOutcome: initial.outcome,
+        checkId: initial.id,
+        checks: Object.fromEntries(initial.checks.map((check) => [check.type, check.result])),
       });
     }
+
+    const bypassScenario = ELIGIBILITY_QA_SCENARIOS.find(
+      (scenario) => scenario.key === 'EMERGENCY_BYPASS',
+    )!;
+    const bypassPatient = await patientRepository.findOneOrFail({
+      where: { tenantId: seeded.tenantId, mrn: bypassScenario.mrn },
+    });
+    let bypassCoverage = await coverageRepository.findOneOrFail({
+      where: { tenantId: seeded.tenantId, patientId: bypassPatient.id },
+      relations: { payer: true, patient: true },
+    });
+    bypassCoverage = await refreshScenarioCoverageDates(
+      coverageRepository,
+      bypassCoverage,
+      bypassScenario,
+    );
+    const bypassVisitId = await createOwnedOutcomeVisit(dataSource, {
+      tenantId: seeded.tenantId,
+      userId: user.id,
+      patient: bypassPatient,
+      coverage: bypassCoverage,
+      scenario: bypassScenario,
+      runId,
+      emergency: true,
+    });
+    const ownedBypass = { tenantId: seeded.tenantId, visitId: bypassVisitId, checkIds: [] as string[] };
+    ownedRuns.push(ownedBypass);
+    const bypassInitial = await eligibility.run(seeded.tenantId, bypassVisitId, actor);
+    ownedBypass.checkIds.push(bypassInitial.id);
+    expect(bypassInitial.outcome).toBe(EligibilityOutcome.PENDING);
+    await eligibility.bypass(
+      seeded.tenantId,
+      bypassVisitId,
+      'Emergency trauma activation requires immediate care',
+      actor,
+    );
+    const bypassFinal = {
+      ...(await eligibility.current(seeded.tenantId, bypassVisitId)),
+      idempotentReplay: false,
+    };
+    ownedBypass.checkIds.push(bypassFinal.id);
+    rows.push({
+      key: 'EMERGENCY_BYPASS',
+      patientId: bypassPatient.id,
+      coverageId: bypassCoverage.id,
+      visitId: bypassVisitId,
+      initialOutcome: bypassInitial.outcome,
+      finalOutcome: bypassFinal.outcome,
+      checkId: bypassFinal.id,
+      checks: Object.fromEntries(bypassFinal.checks.map((check) => [check.type, check.result])),
+    });
 
     expect(new Set(rows.map((row) => row.patientId)).size).toBe(5);
     expect(new Set(rows.map((row) => row.coverageId)).size).toBe(5);
@@ -262,4 +324,122 @@ databaseTest('Eligibility QA PostgreSQL matrix', () => {
 function restoreEnvironment(name: string, value: string | undefined): void {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
+}
+
+async function refreshScenarioCoverageDates(
+  coverageRepository: Repository<Coverage>,
+  coverage: Coverage,
+  scenario: (typeof ELIGIBILITY_QA_SCENARIOS)[number],
+): Promise<Coverage> {
+  const today = new Date();
+  const start = new Date(today);
+  const end = new Date(today);
+  if (scenario.coverageWindow === 'EXPIRED') {
+    start.setUTCDate(start.getUTCDate() - 365);
+    end.setUTCDate(end.getUTCDate() - 1);
+  } else {
+    start.setUTCDate(start.getUTCDate() - 30);
+    end.setUTCDate(end.getUTCDate() + 30);
+  }
+  Object.assign(coverage, {
+    planName: `MEDEXA-QA-SCENARIO-${scenario.planMarker}`,
+    effectiveFrom: start.toISOString().slice(0, 10),
+    effectiveTo: end.toISOString().slice(0, 10),
+    status: scenario.coverageStatus,
+  });
+  return coverageRepository.save(coverage);
+}
+
+async function createOwnedOutcomeVisit(
+  dataSource: DataSource,
+  input: {
+    tenantId: string;
+    userId: string;
+    patient: Patient;
+    coverage: Coverage;
+    scenario: (typeof ELIGIBILITY_QA_SCENARIOS)[number];
+    runId: string;
+    emergency?: boolean;
+  },
+): Promise<string> {
+  const facility = await dataSource.getRepository(Facility).findOneOrFail({
+    where: { tenantId: input.tenantId, code: 'QA-FACILITY' },
+  });
+  const registeredOn = new Date().toISOString().slice(0, 10);
+  const departmentKey = `postgres-${input.scenario.key.toLowerCase()}-${input.runId}`;
+  const visit = await dataSource.getRepository(Visit).save(
+    dataSource.getRepository(Visit).create({
+      tenantId: input.tenantId,
+      patientId: input.patient.id,
+      patient: input.patient,
+      coverageId: input.coverage.id,
+      coverage: input.coverage,
+      facilityId: facility.code,
+      department: `Postgres ${input.scenario.key} ${input.runId}`,
+      departmentKey,
+      visitType: input.emergency ? VisitType.EMERGENCY : input.scenario.visitType,
+      requestedCptCode: input.scenario.requestedCptCode,
+      serviceDescription: input.scenario.serviceDescription,
+      benefitCategory: input.scenario.benefitCategory,
+      serviceContextSource: 'MANUAL',
+      registeredOn,
+      checkedInAt: new Date(),
+      checkedInBy: input.userId,
+      eligibilityState: EligibilityOutcome.PENDING,
+      eligibilityReference: null,
+      bypassReason: null,
+      bypassReconciledAt: null,
+      closedAt: null,
+    }),
+  );
+  return visit.id;
+}
+
+async function cleanupOwnedOutcomeVisit(
+  dataSource: DataSource,
+  owned: { tenantId: string; visitId: string; checkIds: string[] },
+): Promise<void> {
+  if (!owned.visitId) return;
+  const checkRepo = dataSource.getRepository(EligibilityCheck);
+  const checkIds = owned.checkIds.length
+    ? owned.checkIds
+    : (await checkRepo.find({ where: { tenantId: owned.tenantId, visitId: owned.visitId } }))
+        .map((row) => row.id);
+  if (checkIds.length) {
+    await dataSource.getRepository(EligibilityReview).delete({
+      tenantId: owned.tenantId,
+      eligibilityCheckId: In(checkIds),
+    });
+    await dataSource.getRepository(EligibilityBypass).delete({
+      tenantId: owned.tenantId,
+      visitId: owned.visitId,
+    });
+    await dataSource.getRepository(EligibilityRoutingIntent).delete({
+      tenantId: owned.tenantId,
+      eligibilityCheckId: In(checkIds),
+    });
+    await dataSource.getRepository(EligibilityCandidate).delete({
+      tenantId: owned.tenantId,
+      eligibilityCheckId: In(checkIds),
+    });
+    await dataSource.getRepository(EligibilityBenefit).delete({
+      tenantId: owned.tenantId,
+      eligibilityCheckId: In(checkIds),
+    });
+    await dataSource.getRepository(EligibilityCheckItem).delete({
+      tenantId: owned.tenantId,
+      eligibilityCheckId: In(checkIds),
+    });
+    await checkRepo.delete({ tenantId: owned.tenantId, visitId: owned.visitId });
+  } else {
+    await dataSource.getRepository(EligibilityBypass).delete({
+      tenantId: owned.tenantId,
+      visitId: owned.visitId,
+    });
+    await dataSource.getRepository(EligibilityReview).delete({
+      tenantId: owned.tenantId,
+      visitId: owned.visitId,
+    });
+  }
+  await dataSource.getRepository(Visit).delete({ tenantId: owned.tenantId, id: owned.visitId });
 }

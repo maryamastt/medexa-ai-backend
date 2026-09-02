@@ -5,12 +5,30 @@ import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // eslint-disable-next-line no-console
+  console.log(
+    `[boot] starting node=${process.version} port=${process.env.PORT ?? 'unset'} env=${process.env.NODE_ENV ?? 'unset'}`,
+  );
+  const app = await NestFactory.create(AppModule, { abortOnError: false });
   const config = app.get(ConfigService);
 
   const prefix = config.get<string>('API_PREFIX', 'api/v1');
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    prefix !== 'api/v1' &&
+    !process.env.API_PREFIX_WARNED
+  ) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[Medexa] API_PREFIX="${prefix}" — frontend expects http://127.0.0.1:8000/api/v1. Set API_PREFIX=api/v1 in backend/.env`,
+    );
+    process.env.API_PREFIX_WARNED = '1';
+  }
   app.setGlobalPrefix(prefix, {
-    exclude: [{ path: '/', method: RequestMethod.GET }],
+    exclude: [
+      { path: '/', method: RequestMethod.GET },
+      { path: 'ops', method: RequestMethod.GET },
+    ],
   });
 
   app.useGlobalPipes(
@@ -74,9 +92,13 @@ async function bootstrap() {
     .setVersion('0.1.0')
     .addBearerAuth()
     .build();
-  SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
+  if (process.env.NODE_ENV !== 'production') {
+    SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
+  }
 
-  const port = config.get<number>('PORT', 3000);
+  app.enableShutdownHooks();
+
+  const port = Number(process.env.PORT ?? config.get<number>('port', 3000));
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`Medexa API listening on http://localhost:${port}/${prefix}`);
@@ -84,4 +106,8 @@ async function bootstrap() {
   console.log(`Swagger: http://localhost:${port}/api/docs`);
 }
 
-void bootstrap();
+void bootstrap().catch((err) => {
+  // eslint-disable-next-line no-console
+  console.error('[boot] fatal', err);
+  process.exit(1);
+});

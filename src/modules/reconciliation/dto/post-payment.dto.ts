@@ -1,11 +1,16 @@
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
-import { IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsOptional, IsString } from 'class-validator';
 
 export class PostPaymentDto {
   @ApiPropertyOptional({ description: 'Optional specific remittance ID to post', example: '3fa85f64-5717-4562-b3fc-2c963f66afa6' })
-  @IsUUID()
+  @IsString()
   @IsOptional()
   remittanceId?: string;
+
+  /** FE snake_case alias for remittanceId (optional — case spine resolves remittance). */
+  @IsString()
+  @IsOptional()
+  remittance_id?: string;
 
   @ApiPropertyOptional({ description: 'Biller or supervisor sign-off notes', example: 'Verified EOB batch settlement' })
   @IsString()
@@ -37,4 +42,8 @@ export class PostPaymentResponseDto {
 
   @ApiPropertyOptional({ example: '3fa85f64-5717-4562-b3fc-2c963f66afa6' })
   reconciliation_id?: string;
+
+  /** Minimal FHIR PaymentReconciliation artifact (P4 stub). */
+  @ApiPropertyOptional()
+  fhirPaymentReconciliation?: Record<string, unknown>;
 }

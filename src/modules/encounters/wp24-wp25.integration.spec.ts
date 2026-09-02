@@ -196,6 +196,7 @@ describe('WP-24/WP-25 integration', () => {
         if (key === 's3.uploadUrlExpiresSeconds') return 900;
         if (key === 's3.maxDocumentBytes') return 10 * 1024 * 1024;
         if (key === 'aws.region') return 'me-central-1';
+        if (key === 'nodeEnv') return 'test';
         return undefined;
       },
     } as unknown as ConfigService;
@@ -208,6 +209,15 @@ describe('WP-24/WP-25 integration', () => {
     );
 
     return { encounters, documentsSvc, scanner, prisma };
+  }
+
+  function withS3SignedUrlMode<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = process.env.S3_LOCAL_UPLOAD;
+    process.env.S3_LOCAL_UPLOAD = 'false';
+    return fn().finally(() => {
+      if (prev === undefined) delete process.env.S3_LOCAL_UPLOAD;
+      else process.env.S3_LOCAL_UPLOAD = prev;
+    });
   }
 
   it('creates, reads, and patches an encounter', async () => {
@@ -274,63 +284,70 @@ describe('WP-24/WP-25 integration', () => {
 
   it('creates document upload slot and lists metadata only', async () => {
     const { documentsSvc } = build();
-    const slot = await documentsSvc.createUploadSlot(
-      encounterId,
-      {
-        kind: DocumentKind.LAB_REPORT,
-        filename: 'lab.pdf',
-        contentType: 'application/pdf',
-        sizeBytes: 2048,
-      },
-      tenantId,
-      'tester',
-    );
-    expect(slot.documentId).toBe(documentId);
-    expect(slot.uploadUrl).toMatch(/^https:\/\//);
-    expect(slot.maxBytes).toBe(10 * 1024 * 1024);
+    await withS3SignedUrlMode(async () => {
+      const slot = await documentsSvc.createUploadSlot(
+        encounterId,
+        {
+          kind: DocumentKind.LAB_REPORT,
+          filename: 'lab.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 2048,
+        },
+        tenantId,
+        'tester',
+      );
+      expect(slot.documentId).toBe(documentId);
+      expect(slot.uploadUrl).toMatch(/^https:\/\//);
+      expect(slot.uploadUrl).toContain('X-Amz-Expires=900');
+      expect(slot.maxBytes).toBe(10 * 1024 * 1024);
 
-    const listed = await documentsSvc.listForEncounter(encounterId, tenantId);
-    expect(listed.data[0].scanStatus).toBe(DocumentScanStatus.PENDING_SCAN);
-    expect(listed.data[0].submissionReady).toBe(false);
-    expect(JSON.stringify(listed)).not.toMatch(/s3Key|s3Bucket|downloadUrl|presigned/i);
+      const listed = await documentsSvc.listForEncounter(encounterId, tenantId);
+      expect(listed.data[0].scanStatus).toBe(DocumentScanStatus.PENDING_SCAN);
+      expect(listed.data[0].submissionReady).toBe(false);
+      expect(JSON.stringify(listed)).not.toMatch(/s3Key|s3Bucket|downloadUrl|presigned/i);
+    });
   });
 
   it('PENDING_SCAN → CLEAN marks submission-ready', async () => {
     const { documentsSvc, scanner } = build();
-    await documentsSvc.createUploadSlot(
-      encounterId,
-      {
-        kind: 'CLINICAL_NOTES',
-        filename: 'notes.pdf',
-        contentType: 'application/pdf',
-        sizeBytes: 100,
-      },
-      tenantId,
-      'tester',
-    );
-    scanner.mode = 'CLEAN';
-    const scanned = await documentsSvc.processUploadedDocument(documentId, tenantId);
-    expect(scanned.scanStatus).toBe(DocumentScanStatus.CLEAN);
-    expect(isDocumentSubmissionReady(scanned.scanStatus as DocumentScanStatus)).toBe(true);
+    await withS3SignedUrlMode(async () => {
+      await documentsSvc.createUploadSlot(
+        encounterId,
+        {
+          kind: 'CLINICAL_NOTES',
+          filename: 'notes.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 100,
+        },
+        tenantId,
+        'tester',
+      );
+      scanner.mode = 'CLEAN';
+      const scanned = await documentsSvc.processUploadedDocument(documentId, tenantId);
+      expect(scanned.scanStatus).toBe(DocumentScanStatus.CLEAN);
+      expect(isDocumentSubmissionReady(scanned.scanStatus as DocumentScanStatus)).toBe(true);
+    });
   });
 
   it('PENDING_SCAN → QUARANTINED is not submission-ready', async () => {
     const { documentsSvc, scanner } = build();
-    await documentsSvc.createUploadSlot(
-      encounterId,
-      {
-        kind: 'IMAGING',
-        filename: 'scan.png',
-        contentType: 'image/png',
-        sizeBytes: 100,
-      },
-      tenantId,
-      'tester',
-    );
-    scanner.mode = 'MALWARE';
-    const scanned = await documentsSvc.processUploadedDocument(documentId, tenantId);
-    expect(scanned.scanStatus).toBe(DocumentScanStatus.QUARANTINED);
-    expect(scanned.submissionReady).toBe(false);
+    await withS3SignedUrlMode(async () => {
+      await documentsSvc.createUploadSlot(
+        encounterId,
+        {
+          kind: 'IMAGING',
+          filename: 'scan.png',
+          contentType: 'image/png',
+          sizeBytes: 100,
+        },
+        tenantId,
+        'tester',
+      );
+      scanner.mode = 'MALWARE';
+      const scanned = await documentsSvc.processUploadedDocument(documentId, tenantId);
+      expect(scanned.scanStatus).toBe(DocumentScanStatus.QUARANTINED);
+      expect(scanned.submissionReady).toBe(false);
+    });
   });
 
   it('Group H encounter-type map covers all WP-24 classes', () => {

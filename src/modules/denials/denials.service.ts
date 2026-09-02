@@ -17,20 +17,77 @@ import {
   denialFePayload,
   DenialFePayload,
 } from './denials.helpers';
+import { isUuid, uuidFromSeed } from '../../common/tenancy/tenant-context';
 
 const denialListInclude = {
   case: { include: { patient: true } },
   payer: true,
   appeals: { orderBy: { createdAt: 'asc' as const } },
-} satisfies Prisma.DenialCaseInclude;
+} as const;
 
-type DenialWithRelations = Prisma.DenialCaseGetPayload<{
-  include: typeof denialListInclude;
-}>;
+/** PrismaService wraps the client; resolve raw PrismaClient for queries. */
+type DenialAppealRow = {
+  id: string;
+  denialCaseId?: string;
+  status?: string;
+  draftedBy?: unknown;
+  evidence?: unknown;
+  regulatoryCitation?: unknown;
+  urgencyScore?: unknown;
+  valueScore?: unknown;
+  winnabilityScore?: unknown;
+  priorityScore?: unknown;
+  submittedAt?: unknown;
+  outcomeAt?: unknown;
+  recoveredAed?: unknown;
+  createdAt?: unknown;
+};
+
+type DenialRow = {
+  id: string;
+  claimId: string;
+  denialCodeId: string;
+  amountAed: Prisma.Decimal | number;
+  status: string;
+  createdAt: Date;
+  updatedAt: Date;
+  appeals?: DenialAppealRow[];
+  case?: { status?: string; patient?: { mrn?: string } };
+  payer?: { name?: string | null };
+  [key: string]: unknown;
+};
 
 @Injectable()
 export class DenialsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Underlying PrismaClient (throws if DB disabled). */
+  private client(): any {
+    return (this.prisma as any).raw;
+  }
+
+  private async resolvePayerDbId(tx: any, payerIdOrCode: string): Promise<string> {
+    if (isUuid(payerIdOrCode)) return payerIdOrCode;
+    const payer = await tx.payer.upsert({
+      where: { payerCode: payerIdOrCode },
+      create: {
+        id: uuidFromSeed(`payer:${payerIdOrCode}`),
+        payerCode: payerIdOrCode,
+        name: payerIdOrCode,
+      },
+      update: {},
+    });
+    return payer.id;
+  }
+
+  private async ensureDenialCode(tx: any, code: string): Promise<void> {
+    if (!code) return;
+    await tx.denialCode.upsert({
+      where: { code },
+      create: { code, description: code, family: 'CODE' },
+      update: {},
+    });
+  }
 
   status() {
     return {
@@ -41,21 +98,21 @@ export class DenialsService {
   }
 
   async list(tenantId?: string, limit = 200) {
-    const where: Prisma.DenialCaseWhereInput = {
+    const where: Record<string, unknown> = {
       deletedAt: null,
       ...(tenantId ? { tenantId } : {}),
     };
-    const rows = await this.prisma.denialCase.findMany({
+    const rows = await this.client().denialCase.findMany({
       where,
       include: denialListInclude,
       orderBy: { createdAt: 'desc' },
       take: limit,
     });
-    return rows.map((d) => this.serializeDenial(d));
+    return rows.map((d: DenialRow) => this.serializeDenial(d));
   }
 
-  async getById(id: string): Promise<DenialWithRelations> {
-    const denial = await this.prisma.denialCase.findFirst({
+  async getById(id: string): Promise<DenialRow> {
+    const denial = await this.client().denialCase.findFirst({
       where: { id, deletedAt: null },
       include: denialListInclude,
     });
@@ -67,11 +124,15 @@ export class DenialsService {
 
   /**
    * Materialize DenialCase + draft Appeal from a recon variance.
-   * Port of Django create_denial_from_variance.
+   * Pass tenantId when RLS is enabled (recon handoff always has it).
    */
-  async createDenialFromVariance(varianceId: string) {
-    return this.prisma.$transaction(async (tx) => {
-      const variance = await tx.variance.findUnique({
+  async createDenialFromVariance(
+    varianceId: string,
+    tenantId?: string,
+    tx?: unknown,
+  ) {
+    const work = async (client: any) => {
+      const variance = await client.variance.findUnique({
         where: { id: varianceId },
         include: {
           reconciliation: true,
@@ -84,34 +145,56 @@ export class DenialsService {
         throw new BadRequestException('Variance has no reconciliation');
       }
 
-      if (variance.appealId) {
-        const existing = await tx.denialCase.findFirst({
+      if (variance.appealId && isUuid(String(variance.appealId))) {
+        const existing = await client.denialCase.findFirst({
           where: { appeals: { some: { id: variance.appealId } } },
           include: denialListInclude,
         });
         if (existing) return existing;
       }
 
+      const existingByClaim = await client.denialCase.findFirst({
+        where: {
+          tenantId: variance.tenantId,
+          claimId: variance.reconciliation.claimId,
+          deletedAt: null,
+        },
+        include: denialListInclude,
+        orderBy: { createdAt: 'desc' },
+      });
+      if (existingByClaim) {
+        await client.variance.update({
+          where: { id: variance.id },
+          data: {
+            routedToAppeal: true,
+            appealId: existingByClaim.appeals?.[0]?.id ?? variance.appealId,
+          },
+        });
+        return existingByClaim;
+      }
+
       const denialCode = variance.denialCodeId || 'PRCE-002';
+      await this.ensureDenialCode(client, denialCode);
+      const payerDbId = await this.resolvePayerDbId(client, variance.reconciliation.payerId);
       const rootCause = categoryForCode(denialCode);
       const deadlineAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
 
-      const denial = await tx.denialCase.create({
+      const denial = await client.denialCase.create({
         data: {
           tenantId: variance.tenantId,
           caseId: variance.reconciliation.caseId,
           claimId: variance.reconciliation.claimId,
-          payerId: variance.reconciliation.payerId,
+          payerId: payerDbId,
           denialCodeId: denialCode,
           rootCause,
           amountAed: variance.amountAed,
           deadlineAt,
           winnability: new Prisma.Decimal('55.00'),
-          status: AppealStatus.PENDING,
+          status: AppealStatus.DRAFT,
         },
       });
 
-      const appeal = await tx.appeal.create({
+      const appeal = await client.appeal.create({
         data: {
           tenantId: variance.tenantId,
           denialCaseId: denial.id,
@@ -125,7 +208,7 @@ export class DenialsService {
         },
       });
 
-      await tx.variance.update({
+      await client.variance.update({
         where: { id: variance.id },
         data: {
           routedToAppeal: true,
@@ -133,11 +216,17 @@ export class DenialsService {
         },
       });
 
-      return tx.denialCase.findUniqueOrThrow({
+      return client.denialCase.findUniqueOrThrow({
         where: { id: denial.id },
         include: denialListInclude,
       });
-    });
+    };
+
+    if (tx) return work(tx);
+    if (tenantId && isUuid(tenantId)) {
+      return this.prisma.runWithTenant({ tenantId }, async () => work(this.prisma.db));
+    }
+    return this.client().$transaction(work);
   }
 
   /**
@@ -152,7 +241,7 @@ export class DenialsService {
   }) {
     const { denialCaseId, newStatus, actorId, actorName, reason } = params;
 
-    return this.prisma.$transaction(async (tx) => {
+    const refreshed = await this.client().$transaction(async (tx: any) => {
       const denial = await tx.denialCase.findFirst({
         where: { id: denialCaseId, deletedAt: null },
         include: { appeals: { orderBy: { createdAt: 'asc' } } },
@@ -224,11 +313,13 @@ export class DenialsService {
         include: denialListInclude,
       });
     });
+
+    return refreshed;
   }
 
   /**
    * Mark denial/appeal Won|Lost and close linked variance when possible.
-   * Port of Django resolve_denial (recon resolve_variance stubbed inline).
+   * Resolve denial and close linked variance when appeal outcome is recorded.
    */
   async resolveDenial(params: {
     denialId: string;
@@ -240,7 +331,7 @@ export class DenialsService {
       throw new BadRequestException(`Invalid outcome=${outcome}`);
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    return this.client().$transaction(async (tx: any) => {
       const denial = await tx.denialCase.findFirst({
         where: { id: denialId, deletedAt: null },
         include: denialListInclude,
@@ -309,7 +400,7 @@ export class DenialsService {
         if (remittance) {
           remittanceId = remittance.id;
           // Nest reconciliation.resolve_variance not implemented yet —
-          // apply minimal variance close matching Django outcomes.
+          // apply minimal variance close matching denial resolve outcomes.
           const updatedVar = await tx.variance.update({
             where: { id: variance.id },
             data: {
@@ -352,8 +443,8 @@ export class DenialsService {
     });
   }
 
-  serializeDenial(denial: DenialWithRelations) {
-    const appeals = denial.appeals.map((a) => ({
+  serializeDenial(denial: DenialRow) {
+    const appeals = (denial.appeals ?? []).map((a) => ({
       id: a.id,
       denial_case: a.denialCaseId,
       status: a.status,
@@ -418,8 +509,86 @@ export class DenialsService {
   }
 
   /**
+   * Ingest denial from reconciliation agent output.actions.denialHandoff.
+   * Assigns stable UUIDs; persists when tenant/case/payer are UUIDs and Prisma is up.
+   */
+  async ingestReconHandoff(input: {
+    claimId: string;
+    caseId: string;
+    payerId: string;
+    amountAed: number;
+    denialCode: string;
+    denialReason: string;
+    reasonCode: string;
+    remittanceId: string;
+    tenantId: string;
+    varianceId?: string;
+    patientName?: string;
+    payerName?: string;
+  }) {
+    const id = randomUUID();
+    const display = input.claimId.startsWith('APL-')
+      ? input.claimId
+      : `APL-${input.claimId.replace(/^(CLM|clm)[-_]?/, '')}`;
+
+    if (
+      isUuid(input.tenantId) &&
+      isUuid(input.caseId) &&
+      input.varianceId &&
+      isUuid(input.varianceId)
+    ) {
+      try {
+        const created = await this.createDenialFromVariance(
+          input.varianceId,
+          input.tenantId,
+        );
+        const fe = denialFePayload(created);
+        return {
+          id: fe.id,
+          denial_id: created.id,
+          denial_number: fe.denial_number,
+          claimId: created.claimId,
+          patientName: (fe.patientName || input.patientName) ?? '—',
+          payer: (fe.payer || input.payerName) ?? input.payerId,
+          amountAed: fe.amountAed,
+          denialCode: fe.denialCode,
+          denialReason: fe.denialReason || input.denialReason,
+          status: fe.status,
+          filedAt: fe.filedAt,
+          tenantId: input.tenantId,
+          payerId: input.payerId,
+          caseId: input.caseId,
+          reasonCode: input.reasonCode,
+          remittanceId: input.remittanceId,
+        };
+      } catch {
+        /* fall through to echo record */
+      }
+    }
+
+    return {
+      id,
+      denial_id: input.varianceId ?? id,
+      denial_number: display,
+      claimId: input.claimId,
+      patientName: input.patientName ?? '—',
+      payer: input.payerName ?? input.payerId,
+      amountAed: input.amountAed,
+      denialCode: input.denialCode,
+      denialReason: input.denialReason,
+      status: 'Pending',
+      filedAt: new Date().toISOString(),
+      tenantId: input.tenantId,
+      payerId: input.payerId,
+      caseId: input.caseId,
+      reasonCode: input.reasonCode,
+      remittanceId: input.remittanceId,
+    };
+  }
+
+  /**
    * Compatibility for reconciliation's in-memory flagVariance path.
-   * Real persistence uses createDenialFromVariance.
+   * Prefer ingestReconHandoff / createDenialFromVariance.
    */
   async upsertDenial(input: {
     id: string;
@@ -436,21 +605,19 @@ export class DenialsService {
     payerId?: string;
     caseId?: string;
   }) {
-    return {
-      id: input.id,
-      denial_id: input.denial_id,
-      denial_number: input.denial_number,
+    return this.ingestReconHandoff({
       claimId: input.claimId,
-      patientName: input.patientName,
-      payer: input.payer,
+      caseId: input.caseId ?? '',
+      payerId: input.payerId ?? '',
       amountAed: input.amountAed,
       denialCode: input.denialCode,
       denialReason: input.denialReason,
-      status: input.status,
-      filedAt: new Date().toISOString(),
+      reasonCode: 'GENUINE_UNDERPAYMENT',
+      remittanceId: '',
       tenantId: input.tenantId,
-      payerId: input.payerId,
-      caseId: input.caseId,
-    };
+      varianceId: isUuid(input.denial_id) ? input.denial_id : undefined,
+      patientName: input.patientName,
+      payerName: input.payer,
+    });
   }
 }

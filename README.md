@@ -43,19 +43,32 @@ Each domain is a Nest module with controller, service, DTO, entity, and agent st
 
 ## Local setup
 
+Every developer uses **local Docker Postgres** (password mode). **Aurora IAM is only for the deployed ECS service** — do not point your laptop `.env` at Aurora unless you also have VPN/tunnel and your own AWS SSO login.
+
 From the repository root:
 
 ```powershell
 Copy-Item .env.example .env
 npm install
+npm run db:setup
 npm run start:dev
 ```
 
-- API: `http://localhost:3000/api/v1`
-- Health: `http://localhost:3000/api/v1/health/ready`
-- Swagger: `http://localhost:3000/api/docs`
+- API: `http://localhost:8000/api/v1`
+- Health: `http://localhost:8000/api/v1/health/ready`
+- Swagger: `http://localhost:8000/api/docs`
+- Prisma Studio: `npm run db:studio` (uses `DATABASE_URL` on `localhost:5432`)
 
-Optional Docker (Postgres + Redis + API):
+Useful DB commands:
+
+| Command | Purpose |
+| --- | --- |
+| `npm run db:setup` | Start Postgres + Redis, apply schema + migrations |
+| `npm run db:studio` | Open Prisma Studio |
+| `npm run db:seed` | Load local seed data |
+| `npm run db:down` | Stop local Postgres + Redis |
+
+Optional full stack in Docker (API + Postgres + Redis):
 
 ```powershell
 docker compose up --build

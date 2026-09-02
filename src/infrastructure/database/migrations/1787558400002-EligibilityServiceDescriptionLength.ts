@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * Aligns legacy Django-created columns with the 600-character Eligibility
+ * Aligns legacy-created columns with the 600-character Eligibility
  * contract already used by the Visit DTO, TypeORM entities, and fresh schema.
  */
 export class EligibilityServiceDescriptionLength1787558400002 implements MigrationInterface {

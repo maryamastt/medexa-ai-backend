@@ -60,7 +60,7 @@ export class Visit {
   @Column({ name: 'checked_in_by', type: 'uuid' })
   checkedInBy: string;
 
-  @Column({ name: 'eligibility_state', length: 32, default: EligibilityOutcome.PENDING })
+  @Column({ name: 'eligibility_state', length: 32, default: 'Pending' })
   eligibilityState: EligibilityOutcome;
 
   @Column({ name: 'eligibility_reference', type: 'varchar', length: 128, nullable: true })

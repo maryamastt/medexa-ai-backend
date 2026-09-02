@@ -1,11 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import {
-  CaseStatus,
-  CaseSubmissionStatus,
-  ClaimSubmissionStatus,
-  Prisma,
-} from '@prisma/client';
-import { createHash } from 'crypto';
+import { Prisma } from '@prisma/client';
+import { createHash, randomUUID } from 'crypto';
 import {
   decryptField,
   encryptField,
@@ -39,6 +34,12 @@ import {
   VarianceReasonCode,
   VarianceStatus,
 } from './enums';
+import {
+  applyEraMetaToLines,
+  eraMetaFromRemittance,
+  type EraMetaStored,
+} from './services/recon-agent-payload';
+import type { ReconAgentOutput } from './contracts/recon-agent.contracts';
 
 function bytes(buf: Buffer): Uint8Array<ArrayBuffer> {
   const copy = new Uint8Array(buf.byteLength);
@@ -51,47 +52,47 @@ function num(v: Prisma.Decimal | number | null | undefined): number {
   return Number(v);
 }
 
-function dbCaseSubmissionStatus(value: SubmissionStatus): CaseSubmissionStatus {
-  switch (value) {
-    case SubmissionStatus.SUBMITTED:
-      return CaseSubmissionStatus.Submitted;
-    case SubmissionStatus.ACKNOWLEDGED:
-      return CaseSubmissionStatus.Acknowledged;
-    case SubmissionStatus.REJECTED:
-      return CaseSubmissionStatus.Rejected;
-    case SubmissionStatus.READY:
-    case SubmissionStatus.VALIDATED:
-      return CaseSubmissionStatus.Ready;
-    default:
-      return CaseSubmissionStatus.NotReady;
-  }
-}
-
-function dbClaimSubmissionStatus(
-  value: SubmissionStatus,
-): ClaimSubmissionStatus {
-  switch (value) {
-    case SubmissionStatus.SUBMITTED:
-      return ClaimSubmissionStatus.Submitted;
-    case SubmissionStatus.ACKNOWLEDGED:
-      return ClaimSubmissionStatus.Acknowledged;
-    case SubmissionStatus.REJECTED:
-      return ClaimSubmissionStatus.Rejected;
-    default:
-      return ClaimSubmissionStatus.Scrubbing;
-  }
-}
-
-function dbCaseStatus(value: string): CaseStatus {
-  switch (value.toUpperCase()) {
+function dbCaseStatus(status: string): 'Pending' | 'Approved' | 'Overridden' | 'Escalated' {
+  switch (status.toUpperCase()) {
     case 'APPROVED':
-      return CaseStatus.Approved;
+      return 'Approved';
     case 'OVERRIDDEN':
-      return CaseStatus.Overridden;
+      return 'Overridden';
     case 'ESCALATED':
-      return CaseStatus.Escalated;
+      return 'Escalated';
     default:
-      return CaseStatus.Pending;
+      return 'Pending';
+  }
+}
+
+function dbCaseSubmission(
+  status: string,
+): 'NotReady' | 'Ready' | 'Submitted' | 'Acknowledged' | 'Rejected' {
+  switch (status.toUpperCase()) {
+    case 'READY':
+    case 'VALIDATED':
+      return 'Ready';
+    case 'SUBMITTED':
+      return 'Submitted';
+    case 'ACKNOWLEDGED':
+      return 'Acknowledged';
+    case 'REJECTED':
+      return 'Rejected';
+    default:
+      return 'NotReady';
+  }
+}
+
+function dbClaimStatus(status: string): 'Scrubbing' | 'Submitted' | 'Acknowledged' | 'Rejected' {
+  switch (status.toUpperCase()) {
+    case 'SUBMITTED':
+      return 'Submitted';
+    case 'ACKNOWLEDGED':
+      return 'Acknowledged';
+    case 'REJECTED':
+      return 'Rejected';
+    default:
+      return 'Scrubbing';
   }
 }
 
@@ -107,6 +108,49 @@ export interface SpineResult {
   serviceLines: ServiceLineReference[];
 }
 
+export interface GraduationCellRow {
+  id: string;
+  tenantId: string;
+  agentId: string;
+  payer: string;
+  mode: string;
+  accuracy: number;
+  cases: number;
+}
+
+export interface DivergenceListRow {
+  id: string;
+  tenantId: string;
+  caseId: string;
+  claimId?: string;
+  agent: string;
+  payer: string;
+  status: string;
+  agentDecision: string;
+  humanDecision: string;
+  reasonCategory?: string | null;
+  notes?: string | null;
+  detectedAt: string;
+  shadowComparisonId?: string;
+  resolution?: {
+    category: string;
+    notes: string;
+    resolvedAt: string;
+    resolvedBy: string;
+  } | null;
+}
+
+export interface LearningEventRow {
+  id: string;
+  tenantId: string;
+  date: string;
+  kind: string;
+  title: string;
+  detail: string;
+  impact?: string | null;
+  href?: string | null;
+}
+
 /**
  * Prisma persistence for remittance / reconciliation graphs.
  * Ensures the Case FK spine, then upserts remittance lines + recon rows.
@@ -115,10 +159,85 @@ export interface SpineResult {
 export class ReconciliationRepository {
   private readonly logger = new Logger(ReconciliationRepository.name);
 
+  /** In-memory Group L fallbacks when !canPersist (Jest / local Maps). */
+  private readonly memCells = new Map<string, GraduationCellRow>();
+  private readonly memShadows: Array<{
+    id: string;
+    tenantId: string;
+    caseId: string;
+    agentDecision: string;
+    humanDecision: string;
+    isDivergence: boolean;
+    resolved: boolean;
+    detectedAt: string;
+  }> = [];
+  private readonly memDivergences = new Map<string, DivergenceListRow>();
+  private readonly memLearning: LearningEventRow[] = [];
+
   constructor(@Optional() private readonly prisma?: PrismaService) {}
 
   canPersist(tenantId: string): boolean {
     return Boolean(this.prisma?.canPersist(tenantId));
+  }
+
+  /**
+   * Load an existing ACKNOWLEDGED claim submission + case activities.
+   * Agent input (docs/reconciliation_agent_input.json) is stripped from real rows — not invented.
+   */
+  async findAcknowledgedSpine(
+    tenantId: string,
+    claimRef: string,
+  ): Promise<SpineResult | null> {
+    if (!this.canPersist(tenantId)) return null;
+    return this.withTenantDb(tenantId, async (db) => {
+      const submission = await db.claimSubmission.findUnique({
+        where: {
+          uniq_claim_submission_tenant_claim_id: { tenantId, claimId: claimRef },
+        },
+        include: {
+          case: {
+            include: {
+              payer: true,
+              patient: true,
+              serviceLines: true,
+            },
+          },
+          payer: true,
+        },
+      });
+      if (!submission || submission.status !== 'Acknowledged') return null;
+      const caseRow = submission.case;
+      if (!caseRow?.patientId) return null;
+
+      let patientName = '—';
+      try {
+        if (caseRow.patient?.fullNameEnc) {
+          patientName = decryptField(caseRow.patient.fullNameEnc) || '—';
+        }
+      } catch {
+        patientName = '—';
+      }
+
+      const serviceLines: ServiceLineReference[] = (caseRow.serviceLines ?? []).map((sl) => ({
+        id: sl.id,
+        caseId: caseRow.id,
+        activityId: sl.activityId,
+        code: sl.code,
+        netAed: num(sl.netAed),
+      }));
+
+      return {
+        tenantId,
+        payerId: submission.payerId,
+        payerCode: submission.payer?.payerCode ?? caseRow.payer?.payerCode ?? 'UNKNOWN',
+        payerName: submission.payer?.name ?? caseRow.payer?.name ?? '—',
+        patientId: caseRow.patientId,
+        patientName,
+        caseId: caseRow.id,
+        claimSubmissionId: submission.id,
+        serviceLines,
+      };
+    });
   }
 
   private requirePrisma(): PrismaService {
@@ -191,7 +310,7 @@ export class ReconciliationRepository {
         1000000;
       const eidSeed = `784-1990-${seq}-1`;
       const eidHash = hashValue(eidSeed);
-      const patientName = 'Sara Al-Nuaimi';
+      const patientName = '—';
       const existingPatient = await db.patient.findUnique({
         where: {
           uniq_patient_tenant_emirates_id_hash: {
@@ -306,12 +425,12 @@ export class ReconciliationRepository {
           agentDecision: 'SUBMIT',
           agentExplanation: 'Auto-created for remittance ingest',
           slaMinutesRemaining: 1440,
-          submissionStatus: CaseSubmissionStatus.Acknowledged,
+          submissionStatus: dbCaseSubmission(SubmissionStatus.ACKNOWLEDGED),
           paymentStatus: PaymentStatus.NOT_DUE,
-          status: CaseStatus.Pending,
+          status: dbCaseStatus('PENDING'),
         },
         update: {
-          submissionStatus: CaseSubmissionStatus.Acknowledged,
+          submissionStatus: dbCaseSubmission(SubmissionStatus.ACKNOWLEDGED),
         },
       });
       const resolvedCaseId = caseRow.id;
@@ -332,11 +451,11 @@ export class ReconciliationRepository {
           payerId: payer.id,
           grossAed: billedTotal,
           netAed: billedTotal,
-          status: ClaimSubmissionStatus.Acknowledged,
+          status: dbClaimStatus(SubmissionStatus.ACKNOWLEDGED),
           acknowledgedAt: now,
         },
         update: {
-          status: ClaimSubmissionStatus.Acknowledged,
+          status: dbClaimStatus(SubmissionStatus.ACKNOWLEDGED),
           netAed: billedTotal,
           grossAed: billedTotal,
         },
@@ -414,6 +533,21 @@ export class ReconciliationRepository {
     });
   }
 
+  /** mapRecon exposes payerCode on entity.payerId — Prisma FK needs UUID. */
+  private async resolvePayerDbId(db: DbClient, payerIdOrCode: string): Promise<string> {
+    if (isUuid(payerIdOrCode)) return payerIdOrCode;
+    const payer = await db.payer.upsert({
+      where: { payerCode: payerIdOrCode },
+      create: {
+        id: uuidFromSeed(`payer:${payerIdOrCode}`),
+        payerCode: payerIdOrCode,
+        name: payerIdOrCode === 'INS026' ? 'Daman Insurance' : payerIdOrCode,
+      },
+      update: {},
+    });
+    return payer.id;
+  }
+
   async hasTransactionReference(
     tenantId: string,
     transactionReference: string,
@@ -427,6 +561,84 @@ export class ReconciliationRepository {
     });
   }
 
+  /**
+   * P0: persist ERA on arrival (before agent run) so input is built from DB rows.
+   * Stores doc era fields: paymentReference, dateSettlement, idPayer, lines, parseErrors + quantity/type/start in eraMeta.
+   */
+  async saveRemittanceArrival(
+    tenantId: string,
+    remittance: RemittanceEntity,
+    parseErrors: string[] = [],
+  ): Promise<RemittanceEntity> {
+    const eraMeta = eraMetaFromRemittance(remittance, parseErrors);
+    await this.withTenantDb(tenantId, async (db) => {
+      for (const line of remittance.lines ?? []) {
+        if (line.denialCodeId) await this.ensureDenialCode(db, line.denialCodeId);
+      }
+      await db.remittance.upsert({
+        where: { id: remittance.id },
+        create: {
+          id: remittance.id,
+          tenantId,
+          claimSubmissionId: remittance.claimSubmissionId,
+          paymentReference: remittance.paymentReference,
+          transactionReference: remittance.transactionReference ?? null,
+          idPayer: remittance.idPayer ?? null,
+          dateSettlement: remittance.dateSettlement,
+          xmlS3Key: remittance.xmlS3Key || `era/${remittance.paymentReference}.json`,
+          receivedAt: remittance.receivedAt,
+          parseStatus: remittance.parseStatus,
+          parseError:
+            remittance.parseError ??
+            (parseErrors.length ? parseErrors.join('\n') : null),
+          eraMeta: eraMeta as object,
+        },
+        update: {
+          parseStatus: remittance.parseStatus,
+          parseError:
+            remittance.parseError ??
+            (parseErrors.length ? parseErrors.join('\n') : null),
+          idPayer: remittance.idPayer ?? null,
+          eraMeta: eraMeta as object,
+        },
+      });
+      for (const line of remittance.lines ?? []) {
+        await db.remitLine.upsert({
+          where: { id: line.id },
+          create: {
+            id: line.id,
+            tenantId,
+            remittanceId: remittance.id,
+            activityId: line.activityId,
+            code: line.code,
+            netAed: line.netAed,
+            paymentAmountAed: line.paymentAmountAed,
+            varianceAed: line.varianceAed,
+            denialCodeId: line.denialCodeId ?? null,
+            status: line.status,
+            serviceLineId: isUuid(line.serviceLineId) ? line.serviceLineId : null,
+            adjustmentReason: line.adjustmentReason ?? null,
+            createdAt: line.createdAt,
+          },
+          update: {
+            netAed: line.netAed,
+            paymentAmountAed: line.paymentAmountAed,
+            varianceAed: line.varianceAed,
+            denialCodeId: line.denialCodeId ?? null,
+            status: line.status,
+            serviceLineId: isUuid(line.serviceLineId) ? line.serviceLineId : null,
+            adjustmentReason: line.adjustmentReason ?? null,
+          },
+        });
+      }
+    });
+    const loaded = await this.getRemittance(tenantId, remittance.id);
+    if (!loaded) {
+      throw new Error(`Remittance ${remittance.id} missing after save`);
+    }
+    return loaded;
+  }
+
   async saveIngestGraph(input: {
     tenantId: string;
     remittance: RemittanceEntity;
@@ -434,9 +646,11 @@ export class ReconciliationRepository {
     exceptions: ReconExceptionEntity[];
     variance?: VarianceEntity | null;
     caseRef: CaseReference;
-  }): Promise<void> {
-    const { tenantId, remittance, reconciliation, exceptions, variance, caseRef } =
+    agentOutput?: ReconAgentOutput | null;
+  }): Promise<{ agentDecisionId: string | null }> {
+    const { tenantId, remittance, reconciliation, exceptions, variance, caseRef, agentOutput } =
       input;
+    let agentDecisionId: string | null = reconciliation.agentDecisionId ?? null;
     await this.withTenantDb(tenantId, async (db) => {
       for (const line of remittance.lines ?? []) {
         if (line.denialCodeId) await this.ensureDenialCode(db, line.denialCodeId);
@@ -444,6 +658,8 @@ export class ReconciliationRepository {
       if (variance?.denialCodeId) {
         await this.ensureDenialCode(db, variance.denialCodeId);
       }
+
+      const eraMeta = remittance.eraMeta ?? eraMetaFromRemittance(remittance, []);
 
       await db.remittance.upsert({
         where: { id: remittance.id },
@@ -455,15 +671,17 @@ export class ReconciliationRepository {
           transactionReference: remittance.transactionReference ?? null,
           idPayer: remittance.idPayer ?? null,
           dateSettlement: remittance.dateSettlement,
-          xmlS3Key: remittance.xmlS3Key,
+          xmlS3Key: remittance.xmlS3Key || `era/${remittance.paymentReference}.json`,
           receivedAt: remittance.receivedAt,
           parseStatus: remittance.parseStatus,
           parseError: remittance.parseError ?? null,
+          eraMeta: eraMeta as object,
         },
         update: {
           parseStatus: remittance.parseStatus,
           parseError: remittance.parseError ?? null,
           idPayer: remittance.idPayer ?? null,
+          eraMeta: eraMeta as object,
         },
       });
 
@@ -497,6 +715,51 @@ export class ReconciliationRepository {
         });
       }
 
+      const payerDbId = await this.resolvePayerDbId(db, reconciliation.payerId);
+
+      if (agentOutput) {
+        const decisionId = agentDecisionId && isUuid(agentDecisionId)
+          ? agentDecisionId
+          : uuidFromSeed(`recon-decision:${reconciliation.id}`);
+        agentDecisionId = decisionId;
+        await db.agentDecision.upsert({
+          where: { id: decisionId },
+          create: {
+            id: decisionId,
+            tenantId,
+            caseId: isUuid(reconciliation.caseId) ? reconciliation.caseId : undefined,
+            agent: 'reconciliation',
+            decision: agentOutput.decision,
+            explanation: agentOutput.explanation,
+            ruleCited: agentOutput.citedRuleIds.join(',') || null,
+            readinessScore: Math.round((agentOutput.confidence ?? 0) * 100),
+            inputsRef: {
+              recommendedAction: agentOutput.recommendedAction,
+              citedRuleIds: agentOutput.citedRuleIds,
+              confidence: agentOutput.confidence,
+              rollup: agentOutput.rollup,
+              // Full actions for Assist Accept replay (HLD Assist)
+              actions: agentOutput.actions,
+              humanReviewStatus: 'pending',
+            } as Prisma.InputJsonValue,
+          },
+          update: {
+            decision: agentOutput.decision,
+            explanation: agentOutput.explanation,
+            ruleCited: agentOutput.citedRuleIds.join(',') || null,
+            readinessScore: Math.round((agentOutput.confidence ?? 0) * 100),
+            inputsRef: {
+              recommendedAction: agentOutput.recommendedAction,
+              citedRuleIds: agentOutput.citedRuleIds,
+              confidence: agentOutput.confidence,
+              rollup: agentOutput.rollup,
+              actions: agentOutput.actions,
+              humanReviewStatus: 'pending',
+            } as Prisma.InputJsonValue,
+          },
+        });
+      }
+
       await db.reconciliation.upsert({
         where: { id: reconciliation.id },
         create: {
@@ -504,13 +767,14 @@ export class ReconciliationRepository {
           tenantId,
           caseId: reconciliation.caseId,
           claimId: reconciliation.claimId,
-          payerId: reconciliation.payerId,
+          payerId: payerDbId,
           billedAed: reconciliation.billedAed,
           paidAed: reconciliation.paidAed,
           varianceAed: reconciliation.varianceAed,
           status: reconciliation.status,
           postedAt: reconciliation.postedAt ?? null,
           remittanceId: remittance.id,
+          agentDecisionId: agentDecisionId && isUuid(agentDecisionId) ? agentDecisionId : null,
           investigationStatus: reconciliation.investigationStatus,
         },
         update: {
@@ -520,6 +784,7 @@ export class ReconciliationRepository {
           status: reconciliation.status,
           postedAt: reconciliation.postedAt ?? null,
           remittanceId: remittance.id,
+          agentDecisionId: agentDecisionId && isUuid(agentDecisionId) ? agentDecisionId : null,
           investigationStatus: reconciliation.investigationStatus,
         },
       });
@@ -572,7 +837,6 @@ export class ReconciliationRepository {
             resolvedAed: variance.resolvedAed ?? null,
             resolvedAt: variance.resolvedAt ?? null,
             routedToAppeal: variance.routedToAppeal,
-            // appealId is an Appeal FK UUID — in-memory appeal ids are not UUIDs
             appealId: isUuid(variance.appealId) ? variance.appealId : null,
           },
           update: {
@@ -594,11 +858,12 @@ export class ReconciliationRepository {
         where: { id: caseRef.id },
         data: {
           paymentStatus: caseRef.paymentStatus,
-          status: dbCaseStatus(caseRef.status),
-          submissionStatus: dbCaseSubmissionStatus(caseRef.submissionStatus),
+          status: dbCaseStatus(String(caseRef.status)),
+          submissionStatus: dbCaseSubmission(String(caseRef.submissionStatus)),
         },
       });
     });
+    return { agentDecisionId };
   }
 
   async updateReconciliation(
@@ -639,10 +904,19 @@ export class ReconciliationRepository {
 
   async upsertVariance(tenantId: string, variance: VarianceEntity): Promise<void> {
     await this.withTenantDb(tenantId, async (db) => {
-      if (variance.denialCodeId) {
-        await this.ensureDenialCode(db, variance.denialCodeId);
-      }
-      await db.variance.upsert({
+      await this.upsertVarianceOnDb(db, tenantId, variance);
+    });
+  }
+
+  async upsertVarianceOnDb(
+    db: DbClient,
+    tenantId: string,
+    variance: VarianceEntity,
+  ): Promise<void> {
+    if (variance.denialCodeId) {
+      await this.ensureDenialCode(db, variance.denialCodeId);
+    }
+    await db.variance.upsert({
         where: { id: variance.id },
         create: {
           id: variance.id,
@@ -663,6 +937,8 @@ export class ReconciliationRepository {
           resolvedAt: variance.resolvedAt ?? null,
           routedToAppeal: variance.routedToAppeal,
           appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          createdBy: (variance.ownerDisplayName ?? '').slice(0, 128),
+          updatedBy: (variance.ownerDisplayName ?? '').slice(0, 128),
         },
         update: {
           status: variance.status,
@@ -674,9 +950,11 @@ export class ReconciliationRepository {
           amountAed: variance.amountAed,
           denialCodeId: variance.denialCodeId ?? null,
           appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          ...(variance.ownerDisplayName
+            ? { createdBy: variance.ownerDisplayName.slice(0, 128), updatedBy: variance.ownerDisplayName.slice(0, 128) }
+            : {}),
         },
       });
-    });
   }
 
   async upsertException(
@@ -768,6 +1046,7 @@ export class ReconciliationRepository {
           remittance: { include: { lines: true } },
           variances: true,
           exceptions: true,
+          agentDecision: true,
           case: {
             include: {
               patient: true,
@@ -814,6 +1093,7 @@ export class ReconciliationRepository {
           payer: true,
           variances: true,
           exceptions: true,
+          agentDecision: true,
         },
       });
       const remittances = remRows.map((r) => this.mapRemittance(r));
@@ -843,6 +1123,7 @@ export class ReconciliationRepository {
     receivedAt: Date;
     parseStatus: string;
     parseError: string | null;
+    eraMeta?: unknown;
     createdAt: Date;
     updatedAt: Date;
     lines?: Array<{
@@ -861,6 +1142,24 @@ export class ReconciliationRepository {
       createdAt: Date;
     }>;
   }): RemittanceEntity {
+    const eraMeta = (r.eraMeta ?? {}) as EraMetaStored;
+    const baseLines = (r.lines ?? []).map(
+      (l): RemitLineEntity => ({
+        id: l.id,
+        tenantId: l.tenantId,
+        remittanceId: l.remittanceId,
+        activityId: l.activityId,
+        code: l.code,
+        netAed: num(l.netAed),
+        paymentAmountAed: num(l.paymentAmountAed),
+        varianceAed: num(l.varianceAed),
+        denialCodeId: l.denialCodeId,
+        status: l.status as RemitLineStatus,
+        serviceLineId: l.serviceLineId,
+        adjustmentReason: l.adjustmentReason,
+        createdAt: l.createdAt,
+      }),
+    );
     return {
       id: r.id,
       tenantId: r.tenantId,
@@ -873,25 +1172,10 @@ export class ReconciliationRepository {
       receivedAt: r.receivedAt,
       parseStatus: r.parseStatus as RemittanceEntity['parseStatus'],
       parseError: r.parseError,
+      eraMeta,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
-      lines: (r.lines ?? []).map(
-        (l): RemitLineEntity => ({
-          id: l.id,
-          tenantId: l.tenantId,
-          remittanceId: l.remittanceId,
-          activityId: l.activityId,
-          code: l.code,
-          netAed: num(l.netAed),
-          paymentAmountAed: num(l.paymentAmountAed),
-          varianceAed: num(l.varianceAed),
-          denialCodeId: l.denialCodeId,
-          status: l.status as RemitLineStatus,
-          serviceLineId: l.serviceLineId,
-          adjustmentReason: l.adjustmentReason,
-          createdAt: l.createdAt,
-        }),
-      ),
+      lines: applyEraMetaToLines(baseLines, eraMeta),
     };
   }
 
@@ -908,13 +1192,29 @@ export class ReconciliationRepository {
       status: string;
       postedAt: Date | null;
       remittanceId: string | null;
+      agentDecisionId?: string | null;
       investigationStatus: string;
       createdAt: Date;
       updatedAt: Date;
       payer?: { payerCode: string };
+      agentDecision?: {
+        decision: string;
+        explanation: string;
+        ruleCited: string | null;
+        readinessScore: number | null;
+        inputsRef: unknown;
+      } | null;
     },
     remittance: RemittanceEntity | null,
   ): ReconciliationEntity {
+    const inputs = (r.agentDecision?.inputsRef ?? {}) as {
+      recommendedAction?: string;
+      citedRuleIds?: string[];
+      actions?: ReconciliationEntity['pendingActions'];
+      humanReviewStatus?: ReconciliationEntity['humanReviewStatus'];
+      humanDecision?: string | null;
+      overrideReason?: string | null;
+    };
     return {
       id: r.id,
       tenantId: r.tenantId,
@@ -927,10 +1227,27 @@ export class ReconciliationRepository {
       status: r.status as ReconStatus,
       postedAt: r.postedAt,
       remittanceId: r.remittanceId,
+      agentDecisionId: r.agentDecisionId ?? null,
       investigationStatus: r.investigationStatus as InvestigationStatus,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
       remittance,
+      decision: r.agentDecision?.decision ?? null,
+      explanation: r.agentDecision?.explanation ?? null,
+      confidence:
+        r.agentDecision?.readinessScore != null
+          ? r.agentDecision.readinessScore / 100
+          : null,
+      recommendedAction: inputs.recommendedAction ?? null,
+      citedRuleIds:
+        inputs.citedRuleIds ??
+        (r.agentDecision?.ruleCited
+          ? r.agentDecision.ruleCited.split(',').filter(Boolean)
+          : []),
+      pendingActions: inputs.actions ?? null,
+      humanReviewStatus: inputs.humanReviewStatus ?? 'pending',
+      humanDecision: inputs.humanDecision ?? null,
+      overrideReason: inputs.overrideReason ?? null,
     };
   }
 
@@ -943,18 +1260,18 @@ export class ReconciliationRepository {
       paymentStatus: string;
       status: string;
       submissionStatus: string;
-      patient?: { fullNameEnc: Buffer | Uint8Array } | null;
+      patient?: { fullNameEnc?: Buffer | Uint8Array | null } | null;
       serviceLines?: Array<{
         id: string;
         caseId: string | null;
         activityId: string;
         code: string;
         netAed: Prisma.Decimal;
-      }>;
+      }> | null;
     },
     payerCode: string,
   ): CaseReference {
-    let patientName = 'Sara Al-Nuaimi';
+    let patientName = '—';
     if (c.patient?.fullNameEnc) {
       patientName = decryptField(c.patient.fullNameEnc) || patientName;
     }
@@ -995,6 +1312,7 @@ export class ReconciliationRepository {
     resolvedAt: Date | null;
     routedToAppeal: boolean;
     appealId: string | null;
+    createdBy: string;
     createdAt: Date;
     updatedAt: Date;
   }): VarianceEntity {
@@ -1010,11 +1328,12 @@ export class ReconciliationRepository {
       reasonCode: v.reasonCode as VarianceReasonCode,
       status: v.status as VarianceStatus,
       ownerId: v.ownerId,
+      ownerDisplayName: v.createdBy || null,
       dueAt: v.dueAt ?? undefined,
       resolvedAed: v.resolvedAed != null ? num(v.resolvedAed) : null,
       resolvedAt: v.resolvedAt,
       routedToAppeal: v.routedToAppeal,
-      appealId: v.appealId ?? (v.routedToAppeal ? `appeal-${v.id}` : null),
+      appealId: v.appealId && isUuid(String(v.appealId)) ? v.appealId : null,
       createdAt: v.createdAt,
       updatedAt: v.updatedAt,
     };
@@ -1081,5 +1400,604 @@ export class ReconciliationRepository {
       submissionStatus: SubmissionStatus.ACKNOWLEDGED,
       serviceLines: spine.serviceLines,
     };
+  }
+
+  /** Best-effort AgentDecision + learning feedback (Group L). */
+  async saveAgentDecisionFeedback(
+    tenantId: string,
+    input: {
+      caseId: string | null;
+      claimId: string;
+      payerId: string;
+      decision: string;
+      explanation: string;
+      humanDecision: string;
+      overrideReason: string;
+      accepted: boolean;
+      reasonCategory?: string;
+      humanReviewStatus?: string;
+      pendingActions?: unknown;
+      agentDecisionId?: string | null;
+    },
+  ): Promise<void> {
+    if (!this.canPersist(tenantId)) return;
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const patchInputs = {
+          claimId: input.claimId,
+          humanDecision: input.humanDecision,
+          accepted: input.accepted,
+          overrideReason: input.overrideReason,
+          reasonCategory: input.reasonCategory ?? null,
+          humanReviewStatus: input.humanReviewStatus ?? null,
+          actions: input.pendingActions ?? undefined,
+        };
+        if (input.agentDecisionId && isUuid(input.agentDecisionId)) {
+          const existing = await db.agentDecision.findUnique({
+            where: { id: input.agentDecisionId },
+          });
+          const prev =
+            existing?.inputsRef && typeof existing.inputsRef === 'object'
+              ? (existing.inputsRef as Record<string, unknown>)
+              : {};
+          await db.agentDecision.update({
+            where: { id: input.agentDecisionId },
+            data: {
+              explanation:
+                input.explanation +
+                (input.overrideReason
+                  ? ` | human: ${input.humanDecision} ${input.overrideReason}`
+                  : ''),
+              inputsRef: { ...prev, ...patchInputs },
+            },
+          });
+        } else {
+          await db.agentDecision.create({
+            data: {
+              tenantId,
+              caseId: input.caseId ?? undefined,
+              agent: 'reconciliation',
+              decision: input.decision,
+              explanation:
+                input.explanation +
+                (input.overrideReason
+                  ? ` | human: ${input.humanDecision} ${input.overrideReason}`
+                  : ''),
+              inputsRef: patchInputs,
+            },
+          });
+        }
+      } catch {
+        /* schema / FK may block in partial envs */
+      }
+      try {
+        await db.learningEvent.create({
+          data: {
+            tenantId,
+            date: new Date(),
+            kind: input.accepted ? 'agreement' : 'divergence',
+            title: input.accepted
+              ? 'Reconciliation agent decision accepted'
+              : 'Reconciliation agent decision rejected',
+            detail: `claim=${input.claimId}; decision=${input.decision}; human=${input.humanDecision}; cat=${input.reasonCategory ?? ''}`,
+            impact: input.accepted ? 'accuracy+' : 'divergence_open',
+          },
+        });
+      } catch {
+        /* optional */
+      }
+    });
+  }
+
+  async bumpGraduationAccuracy(
+    tenantId: string,
+    payerId: string,
+    accuracy: number,
+    cases: number,
+  ): Promise<void> {
+    await this.upsertGraduationCell(tenantId, {
+      agentId: 'reconciliation',
+      payer: payerId,
+      mode: 'SHADOW',
+      accuracy,
+      cases,
+      preserveMode: true,
+    });
+  }
+
+  async createDivergenceRecord(
+    tenantId: string,
+    input: {
+      caseId: string;
+      payer: string;
+      agentDecision: string;
+      humanDecision: string;
+      notes: string;
+      reasonCategory?: string;
+      createdBy: string;
+    },
+  ): Promise<void> {
+    const shadow = await this.writeShadowComparison(tenantId, {
+      caseId: input.caseId,
+      agentDecision: input.agentDecision,
+      humanDecision: input.humanDecision,
+      isDivergence: true,
+      resolved: false,
+    });
+    const id = randomUuidLike();
+    const row: DivergenceListRow = {
+      id,
+      tenantId,
+      caseId: input.caseId,
+      agent: 'reconciliation',
+      payer: input.payer,
+      status: 'OPEN',
+      agentDecision: input.agentDecision,
+      humanDecision: input.humanDecision,
+      reasonCategory: input.reasonCategory ?? null,
+      notes: input.notes,
+      detectedAt: new Date().toISOString(),
+      shadowComparisonId: shadow?.id,
+      resolution: null,
+    };
+    this.memDivergences.set(id, row);
+
+    if (!this.canPersist(tenantId) || !shadow?.id || !isUuid(shadow.id)) {
+      if (input.reasonCategory) {
+        await this.createLearningEvent(tenantId, {
+          kind: 'divergence',
+          title: `Recon divergence: ${input.reasonCategory}`,
+          detail: input.notes,
+          impact: 'divergence_open',
+        });
+      }
+      return;
+    }
+
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const created = await db.divergence.create({
+          data: {
+            tenantId,
+            caseId: input.caseId,
+            shadowComparisonId: shadow.id,
+            agent: 'reconciliation',
+            payer: input.payer,
+            status: 'OPEN',
+            detectedAt: new Date(),
+            createdBy: input.createdBy,
+            updatedBy: input.createdBy,
+          },
+        });
+        row.id = created.id;
+        this.memDivergences.set(created.id, row);
+        this.memDivergences.delete(id);
+        if (input.reasonCategory) {
+          await this.createLearningEvent(tenantId, {
+            kind: 'divergence',
+            title: `Recon divergence: ${input.reasonCategory}`,
+            detail: input.notes,
+            impact: 'divergence_open',
+          });
+        }
+      } catch {
+        /* optional when case FK missing */
+      }
+    });
+  }
+
+  // --- Group L: graduation / shadow / divergence / learning ---
+
+  async getGraduationCellMode(
+    tenantId: string,
+    agentId: string,
+    payer: string,
+  ): Promise<string | null> {
+    const cell = await this.findGraduationCell(tenantId, agentId, payer);
+    return cell?.mode ?? null;
+  }
+
+  async listGraduationCells(
+    tenantId: string,
+    agentId?: string,
+  ): Promise<GraduationCellRow[]> {
+    if (!this.canPersist(tenantId)) {
+      return Array.from(this.memCells.values()).filter(
+        (c) => c.tenantId === tenantId && (!agentId || c.agentId === agentId),
+      );
+    }
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const rows = await db.graduationCell.findMany({
+          where: { tenantId, ...(agentId ? { agentId } : {}) },
+        });
+        return rows.map((r) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          agentId: r.agentId,
+          payer: r.payer,
+          mode: r.mode,
+          accuracy: num(r.accuracy),
+          cases: r.cases,
+        }));
+      } catch {
+        return Array.from(this.memCells.values()).filter(
+          (c) => c.tenantId === tenantId && (!agentId || c.agentId === agentId),
+        );
+      }
+    });
+  }
+
+  async findGraduationCell(
+    tenantId: string,
+    agentId: string,
+    payer: string,
+  ): Promise<GraduationCellRow | null> {
+    const key = `${tenantId}:${agentId}:${payer}`;
+    if (!this.canPersist(tenantId)) return this.memCells.get(key) ?? null;
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const existing = await db.graduationCell.findFirst({
+          where: { tenantId, agentId, payer },
+        });
+        if (!existing) return this.memCells.get(key) ?? null;
+        const row: GraduationCellRow = {
+          id: existing.id,
+          tenantId: existing.tenantId,
+          agentId: existing.agentId,
+          payer: existing.payer,
+          mode: existing.mode,
+          accuracy: num(existing.accuracy),
+          cases: existing.cases,
+        };
+        this.memCells.set(key, row);
+        return row;
+      } catch {
+        return this.memCells.get(key) ?? null;
+      }
+    });
+  }
+
+  async getOrCreateGraduationCell(
+    tenantId: string,
+    agentId: string,
+    payer: string,
+  ): Promise<GraduationCellRow> {
+    const existing = await this.findGraduationCell(tenantId, agentId, payer);
+    if (existing) return existing;
+    return this.upsertGraduationCell(tenantId, {
+      agentId,
+      payer,
+      mode: 'SHADOW',
+      accuracy: 0,
+      cases: 0,
+    });
+  }
+
+  async upsertGraduationCell(
+    tenantId: string,
+    input: {
+      agentId: string;
+      payer: string;
+      mode: string;
+      accuracy: number;
+      cases: number;
+      /** When true, keep existing mode if cell already present. */
+      preserveMode?: boolean;
+    },
+  ): Promise<GraduationCellRow> {
+    const key = `${tenantId}:${input.agentId}:${input.payer}`;
+    const prev = this.memCells.get(key);
+    const mode =
+      input.preserveMode && prev ? prev.mode : input.mode;
+    const row: GraduationCellRow = {
+      id: prev?.id ?? randomUuidLike(),
+      tenantId,
+      agentId: input.agentId,
+      payer: input.payer,
+      mode,
+      accuracy: input.accuracy,
+      cases: input.cases,
+    };
+    this.memCells.set(key, row);
+
+    if (!this.canPersist(tenantId)) return row;
+
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const existing = await db.graduationCell.findFirst({
+          where: {
+            tenantId,
+            agentId: input.agentId,
+            payer: input.payer,
+          },
+        });
+        if (existing) {
+          const updated = await db.graduationCell.update({
+            where: { id: existing.id },
+            data: {
+              accuracy: input.accuracy,
+              cases: input.cases,
+              ...(input.preserveMode ? {} : { mode: input.mode }),
+            },
+          });
+          row.id = updated.id;
+          row.mode = updated.mode;
+        } else {
+          const created = await db.graduationCell.create({
+            data: {
+              tenantId,
+              agentId: input.agentId,
+              payer: input.payer,
+              mode: input.mode,
+              accuracy: input.accuracy,
+              cases: input.cases,
+            },
+          });
+          row.id = created.id;
+        }
+        this.memCells.set(key, row);
+      } catch {
+        /* optional */
+      }
+    });
+    return row;
+  }
+
+  async writeShadowComparison(
+    tenantId: string,
+    input: {
+      caseId: string;
+      agentDecision: string;
+      humanDecision: string;
+      isDivergence: boolean;
+      resolved: boolean;
+    },
+  ): Promise<{ id: string } | null> {
+    if (!isUuid(input.caseId)) return null;
+    const memId = randomUuidLike();
+    this.memShadows.push({
+      id: memId,
+      tenantId,
+      caseId: input.caseId,
+      agentDecision: input.agentDecision,
+      humanDecision: input.humanDecision,
+      isDivergence: input.isDivergence,
+      resolved: input.resolved,
+      detectedAt: new Date().toISOString(),
+    });
+
+    if (!this.canPersist(tenantId)) return { id: memId };
+
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const created = await db.shadowComparison.create({
+          data: {
+            tenantId,
+            caseId: input.caseId,
+            humanDecision: input.humanDecision,
+            agentDecision: input.agentDecision,
+            isDivergence: input.isDivergence,
+            resolved: input.resolved,
+            detectedAt: new Date(),
+          },
+        });
+        return { id: created.id };
+      } catch {
+        return { id: memId };
+      }
+    });
+  }
+
+  async listDivergences(
+    tenantId: string,
+    filter?: { agent?: string; status?: string },
+  ): Promise<DivergenceListRow[]> {
+    const mem = Array.from(this.memDivergences.values()).filter((d) => {
+      if (d.tenantId !== tenantId) return false;
+      if (filter?.agent && d.agent !== filter.agent) return false;
+      if (filter?.status && d.status !== filter.status) return false;
+      return true;
+    });
+
+    if (!this.canPersist(tenantId)) return mem;
+
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const rows = await db.divergence.findMany({
+          where: {
+            tenantId,
+            ...(filter?.agent ? { agent: filter.agent } : {}),
+            ...(filter?.status ? { status: filter.status } : {}),
+          },
+          include: {
+            shadowComparison: true,
+            resolution: true,
+            case: true,
+          },
+          orderBy: { detectedAt: 'desc' },
+        });
+        return rows.map((r) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          caseId: r.caseId,
+          claimId: r.case?.caseRef,
+          agent: r.agent,
+          payer: r.payer,
+          status: r.status,
+          agentDecision: r.shadowComparison?.agentDecision ?? '',
+          humanDecision: r.shadowComparison?.humanDecision ?? '',
+          reasonCategory: r.resolution?.category ?? null,
+          notes: r.resolution?.notes ?? null,
+          detectedAt: r.detectedAt.toISOString(),
+          shadowComparisonId: r.shadowComparisonId,
+          resolution: r.resolution
+            ? {
+                category: r.resolution.category,
+                notes: r.resolution.notes,
+                resolvedAt: r.resolution.resolvedAt.toISOString(),
+                resolvedBy: r.resolution.resolvedById,
+              }
+            : null,
+        }));
+      } catch {
+        return mem;
+      }
+    });
+  }
+
+  async getDivergence(
+    tenantId: string,
+    id: string,
+  ): Promise<DivergenceListRow | null> {
+    const mem = this.memDivergences.get(id);
+    if (mem && mem.tenantId === tenantId) return mem;
+    if (!this.canPersist(tenantId)) return null;
+    const list = await this.listDivergences(tenantId);
+    return list.find((d) => d.id === id) ?? null;
+  }
+
+  async resolveDivergence(
+    tenantId: string,
+    id: string,
+    input: { category: string; notes: string; resolvedBy: string },
+  ): Promise<DivergenceListRow | null> {
+    const existing = await this.getDivergence(tenantId, id);
+    if (!existing) return null;
+
+    const resolved: DivergenceListRow = {
+      ...existing,
+      status: 'RESOLVED',
+      reasonCategory: input.category,
+      notes: input.notes,
+      resolution: {
+        category: input.category,
+        notes: input.notes,
+        resolvedAt: new Date().toISOString(),
+        resolvedBy: input.resolvedBy,
+      },
+    };
+    this.memDivergences.set(id, resolved);
+
+    if (!this.canPersist(tenantId)) return resolved;
+
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        await db.divergence.update({
+          where: { id },
+          data: { status: 'RESOLVED', updatedBy: input.resolvedBy },
+        });
+        if (existing.shadowComparisonId) {
+          await db.shadowComparison.update({
+            where: { id: existing.shadowComparisonId },
+            data: { resolved: true },
+          });
+        }
+        // DivergenceResolution.resolvedById requires AppUser UUID — skip when not UUID
+        if (isUuid(input.resolvedBy)) {
+          await db.divergenceResolution.create({
+            data: {
+              tenantId,
+              divergenceId: id,
+              category: input.category,
+              notes: input.notes,
+              rulesEngineChange:
+                input.category === 'agent-gap' || input.category === 'new-payer-rule',
+              resolvedById: input.resolvedBy,
+            },
+          });
+        }
+      } catch {
+        /* FK / category seed may be missing — mem row still returned */
+      }
+    });
+    return resolved;
+  }
+
+  async listLearningEvents(
+    tenantId: string,
+    limit = 50,
+  ): Promise<LearningEventRow[]> {
+    const mem = this.memLearning
+      .filter((e) => e.tenantId === tenantId)
+      .slice(-limit)
+      .reverse();
+
+    if (!this.canPersist(tenantId)) return mem;
+
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const rows = await db.learningEvent.findMany({
+          where: { tenantId },
+          orderBy: { date: 'desc' },
+          take: limit,
+        });
+        return rows.map((r) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          date: r.date.toISOString(),
+          kind: r.kind,
+          title: r.title,
+          detail: r.detail,
+          impact: r.impact,
+          href: r.href,
+        }));
+      } catch {
+        return mem;
+      }
+    });
+  }
+
+  async createLearningEvent(
+    tenantId: string,
+    input: {
+      kind: string;
+      title: string;
+      detail: string;
+      impact?: string;
+      href?: string;
+    },
+  ): Promise<LearningEventRow> {
+    const row: LearningEventRow = {
+      id: randomUuidLike(),
+      tenantId,
+      date: new Date().toISOString(),
+      kind: input.kind,
+      title: input.title,
+      detail: input.detail,
+      impact: input.impact ?? null,
+      href: input.href ?? null,
+    };
+    this.memLearning.push(row);
+
+    if (!this.canPersist(tenantId)) return row;
+
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const created = await db.learningEvent.create({
+          data: {
+            tenantId,
+            date: new Date(),
+            kind: input.kind,
+            title: input.title,
+            detail: input.detail,
+            impact: input.impact,
+            href: input.href,
+          },
+        });
+        row.id = created.id;
+      } catch {
+        /* optional */
+      }
+    });
+    return row;
+  }
+}
+
+function randomUuidLike(): string {
+  try {
+    return randomUUID();
+  } catch {
+    return uuidFromSeed(`recon-mem-${Date.now()}-${Math.random()}`);
   }
 }

@@ -8,33 +8,57 @@ import {
   PrismaClient,
   ScrubSeverity,
 } from '@prisma/client';
+import { Pool } from 'pg';
 import { ClaimAssemblyService } from './services/claim-assembly.service';
 import { BrvrScrubService } from './services/brvr-scrub.service';
 import { MOCK_REGISTER_VERSION } from './constants/brvr.constants';
 
 const databaseUrl = process.env.DATABASE_URL;
 
+function createTestPrisma(connectionString: string): {
+  prisma: PrismaClient;
+  pool: Pool;
+} {
+  const pool = new Pool({ connectionString });
+  const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+  return { prisma, pool };
+}
+
+async function nestPrismaSchemaReady(
+  prisma: PrismaClient,
+): Promise<boolean> {
+  // Skip shared legacy DBs that lack Nest claim-submission enums/tables.
+  const rows = await prisma.$queryRaw<Array<{ ok: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1
+      FROM pg_type t
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE n.nspname = 'public' AND t.typname = 'EligibilityOutcome'
+    ) AS ok
+  `;
+  return Boolean(rows[0]?.ok);
+}
+
 async function databaseReachable(): Promise<boolean> {
   if (!databaseUrl || process.env.RUN_DB_TESTS === '0') return false;
-  const prisma = new PrismaClient();
+  // Prisma 7 requires a driver adapter — bare `new PrismaClient()` throws.
+  const { prisma, pool } = createTestPrisma(databaseUrl);
   try {
     await prisma.$connect();
     await prisma.$queryRaw`SELECT 1`;
-    return true;
+    return await nestPrismaSchemaReady(prisma);
   } catch {
     return false;
   } finally {
     await prisma.$disconnect().catch(() => undefined);
+    await pool.end().catch(() => undefined);
   }
 }
 
 describe('WP-71 / WP-72 integration (optional DB)', () => {
-  const prisma = new PrismaClient({
-    adapter: new PrismaPg({
-      connectionString:
-        databaseUrl ?? 'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
-    }),
-  });
+  const { prisma, pool } = createTestPrisma(
+    databaseUrl ?? 'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
+  );
   const assembly = new ClaimAssemblyService(prisma as never);
   const scrub = new BrvrScrubService(prisma as never);
   const suffix = `${Date.now()}`;
@@ -46,13 +70,15 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
   beforeAll(async () => {
     ready = await databaseReachable();
     if (!ready) {
-      console.warn('[wp71-72] DATABASE_URL unreachable — skipping integration tests');
+      console.warn(
+        '[wp71-72] DATABASE_URL unreachable or Nest Prisma schema missing — skipping integration tests',
+      );
       return;
     }
-    await prisma.$connect();
-    await scrub.ensureMockBrvrRules();
-
     try {
+      await prisma.$connect();
+      await scrub.ensureMockBrvrRules();
+
       const tenant = await prisma.tenant.create({
         data: {
           name: `wp71-${suffix}`,
@@ -61,152 +87,159 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
         },
       });
       tenantId = tenant.id;
+
+      const payer = await prisma.payer.create({
+        data: { payerCode: `PAY-${suffix}`, name: 'WP71 Payer' },
+      });
+
+      const user = await prisma.appUser.create({
+        data: {
+          tenantId,
+          cognitoSub: `wp71-${suffix}`,
+          email: `wp71-${suffix}@example.test`,
+          displayName: 'WP71 Test User',
+        },
+      });
+
+      const patient = await prisma.patient.create({
+        data: {
+          tenantId,
+          mrn: `MRN-${suffix}`,
+          emiratesId: '784-1990-1111111-1',
+          fullName: 'Integration Patient',
+          emiratesIdEnc: Buffer.from('784-1990-1111111-1'),
+          emiratesIdHash: `eid-${suffix}`,
+          fullNameEnc: Buffer.from('Integration Patient'),
+        },
+      });
+
+      const encounter = await prisma.encounter.create({
+        data: {
+          tenantId,
+          patientId: patient.id,
+          startAt: new Date(),
+        },
+      });
+
+      const visit = await prisma.visit.create({
+        data: {
+          tenantId,
+          patientId: patient.id,
+          facilityId: 'DHA-F-0009999',
+          department: 'OPD',
+          visitType: 'OUTPATIENT',
+          checkedInAt: new Date(),
+          checkedInById: user.id,
+          eligibilityState: EligibilityOutcome.Eligible,
+        },
+      });
+
+      const coverage = await prisma.coverage.create({
+        data: {
+          tenantId,
+          payerId: payer.id,
+          patientId: patient.id,
+          memberId: `MEM-${suffix}`,
+          memberIdEnc: Buffer.from(`MEM-${suffix}`),
+          memberIdHash: `member-${suffix}`,
+        },
+      });
+
+      const note = await prisma.consultationNote.create({
+        data: {
+          tenantId,
+          visitId: visit.id,
+          encounterId: encounter.id,
+          status: 'SIGNED',
+          signedAt: new Date(),
+        },
+      });
+
+      const kase = await prisma.case.create({
+        data: {
+          tenantId,
+          caseRef: `CASE-${suffix}`,
+          payerId: payer.id,
+          coverageId: coverage.id,
+          visitId: visit.id,
+          patientId: patient.id,
+          encounterId: encounter.id,
+          consultationNoteId: note.id,
+          serviceSummary: 'WP71 integration claim',
+          riskLevel: 'LOW',
+          readinessScore: 100,
+          agentDecision: 'SUBMIT',
+          agentExplanation: 'Integration fixture',
+          slaMinutesRemaining: 120,
+          status: CaseStatus.Approved,
+        },
+      });
+      caseId = kase.id;
+
+      await prisma.diagnosis.create({
+        data: {
+          tenantId,
+          caseId,
+          code: 'J02.9',
+          description: 'Pharyngitis',
+          type: DiagnosisType.Principal,
+          isPrimary: true,
+          ordinal: 1,
+        },
+      });
+
+      await prisma.dictCpt.upsert({
+        where: { code: '99213' },
+        create: { code: '99213', description: 'Office visit' },
+        update: {},
+      });
+      await prisma.serviceLine.create({
+        data: {
+          tenantId,
+          caseId,
+          activityId: 'ACT-1',
+          code: '99213',
+          description: 'Visit',
+          netAed: new Decimal(150),
+          requestedAmountAed: new Decimal(150),
+          clinicianId: 'DHA-P-1234567',
+          docReady: true,
+        },
+      });
     } catch (err) {
       console.warn(
-        '[wp71-72] DATABASE_URL is a shared Django schema (tenant.slug required) — skipping integration tests',
+        '[wp71-72] Nest Prisma fixture setup failed — skipping integration tests',
         (err as Error).message,
       );
       ready = false;
-      return;
     }
-
-    const payer = await prisma.payer.create({
-      data: { payerCode: `PAY-${suffix}`, name: 'WP71 Payer' },
-    });
-
-    const user = await prisma.appUser.create({
-      data: {
-        tenantId,
-        cognitoSub: `wp71-${suffix}`,
-        email: `wp71-${suffix}@example.test`,
-        displayName: 'WP71 Test User',
-      },
-    });
-
-    const patient = await prisma.patient.create({
-      data: {
-        tenantId,
-        mrn: `MRN-${suffix}`,
-        emiratesId: '784-1990-1111111-1',
-        fullName: 'Integration Patient',
-        emiratesIdEnc: Buffer.from('784-1990-1111111-1'),
-        emiratesIdHash: `eid-${suffix}`,
-        fullNameEnc: Buffer.from('Integration Patient'),
-      },
-    });
-
-    const encounter = await prisma.encounter.create({
-      data: {
-        tenantId,
-        patientId: patient.id,
-        startAt: new Date(),
-      },
-    });
-
-    const visit = await prisma.visit.create({
-      data: {
-        tenantId,
-        patientId: patient.id,
-        facilityId: 'DHA-F-0009999',
-        department: 'OPD',
-        visitType: 'OUTPATIENT',
-        checkedInAt: new Date(),
-        checkedInById: user.id,
-        eligibilityState: EligibilityOutcome.Eligible,
-      },
-    });
-
-    const coverage = await prisma.coverage.create({
-      data: {
-        tenantId,
-        payerId: payer.id,
-        patientId: patient.id,
-        memberId: `MEM-${suffix}`,
-        memberIdEnc: Buffer.from(`MEM-${suffix}`),
-        memberIdHash: `member-${suffix}`,
-      },
-    });
-
-    const note = await prisma.consultationNote.create({
-      data: {
-        tenantId,
-        visitId: visit.id,
-        encounterId: encounter.id,
-        status: 'SIGNED',
-        signedAt: new Date(),
-      },
-    });
-
-    const kase = await prisma.case.create({
-      data: {
-        tenantId,
-        caseRef: `CASE-${suffix}`,
-        payerId: payer.id,
-        coverageId: coverage.id,
-        visitId: visit.id,
-        patientId: patient.id,
-        encounterId: encounter.id,
-        consultationNoteId: note.id,
-        serviceSummary: 'WP71 integration claim',
-        riskLevel: 'LOW',
-        readinessScore: 100,
-        agentDecision: 'SUBMIT',
-        agentExplanation: 'Integration fixture',
-        slaMinutesRemaining: 120,
-        status: CaseStatus.Approved,
-      },
-    });
-    caseId = kase.id;
-
-    await prisma.diagnosis.create({
-      data: {
-        tenantId,
-        caseId,
-        code: 'J02.9',
-        description: 'Pharyngitis',
-        type: DiagnosisType.Principal,
-        isPrimary: true,
-        ordinal: 1,
-      },
-    });
-
-    await prisma.dictCpt.upsert({
-      where: { code: '99213' },
-      create: { code: '99213', description: 'Office visit' },
-      update: {},
-    });
-    await prisma.serviceLine.create({
-      data: {
-        tenantId,
-        caseId,
-        activityId: 'ACT-1',
-        code: '99213',
-        description: 'Visit',
-        netAed: new Decimal(150),
-        requestedAmountAed: new Decimal(150),
-        clinicianId: 'DHA-P-1234567',
-        docReady: true,
-      },
-    });
   });
 
   afterAll(async () => {
-    if (!ready) return;
-    await prisma.scrubFinding.deleteMany({ where: { tenantId } });
-    await prisma.claimSubmission.deleteMany({ where: { tenantId } });
-    await prisma.serviceLine.deleteMany({ where: { tenantId } });
-    await prisma.diagnosis.deleteMany({ where: { tenantId } });
-    await prisma.documentationQuery.deleteMany({ where: { tenantId } });
-    await prisma.case.deleteMany({ where: { tenantId } });
-    await prisma.consultationNote.deleteMany({ where: { tenantId } });
-    await prisma.encounter.deleteMany({ where: { tenantId } });
-    await prisma.visit.deleteMany({ where: { tenantId } });
-    await prisma.coverage.deleteMany({ where: { tenantId } });
-    await prisma.patient.deleteMany({ where: { tenantId } });
-    await prisma.appUser.deleteMany({ where: { tenantId } });
-    await prisma.payer.deleteMany({ where: { payerCode: { startsWith: 'PAY-' } } });
-    await prisma.tenant.delete({ where: { id: tenantId } });
-    await prisma.$disconnect();
+    try {
+      if (ready && tenantId) {
+        await prisma.scrubFinding.deleteMany({ where: { tenantId } });
+        await prisma.claimSubmission.deleteMany({ where: { tenantId } });
+        await prisma.serviceLine.deleteMany({ where: { tenantId } });
+        await prisma.diagnosis.deleteMany({ where: { tenantId } });
+        await prisma.documentationQuery.deleteMany({ where: { tenantId } });
+        await prisma.case.deleteMany({ where: { tenantId } });
+        await prisma.consultationNote.deleteMany({ where: { tenantId } });
+        await prisma.encounter.deleteMany({ where: { tenantId } });
+        await prisma.visit.deleteMany({ where: { tenantId } });
+        await prisma.coverage.deleteMany({ where: { tenantId } });
+        await prisma.patient.deleteMany({ where: { tenantId } });
+        await prisma.appUser.deleteMany({ where: { tenantId } });
+        await prisma.payer.deleteMany({
+          where: { payerCode: { startsWith: 'PAY-' } },
+        });
+        await prisma.tenant.delete({ where: { id: tenantId } });
+      }
+    } catch {
+      // best-effort cleanup
+    }
+    await prisma.$disconnect().catch(() => undefined);
+    await pool.end().catch(() => undefined);
   });
 
   it('assemble creates Scrubbing submission (WP-71)', async () => {

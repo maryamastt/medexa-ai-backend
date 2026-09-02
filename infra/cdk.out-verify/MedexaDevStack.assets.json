@@ -1,0 +1,36 @@
+{
+  "version": "54.0.0",
+  "files": {
+    "c0d9f24649426c60a1bc01108070535a40353ae6cd8ceccb812969319b936e5d": {
+      "displayName": "MedexaDevStack/Custom::AWSCDKOpenIdConnectProviderCustomResourceProvider Code",
+      "source": {
+        "path": "asset.c0d9f24649426c60a1bc01108070535a40353ae6cd8ceccb812969319b936e5d",
+        "packaging": "zip"
+      },
+      "destinations": {
+        "732681370746-us-east-1-9e1daceb": {
+          "bucketName": "cdk-hnb659fds-assets-732681370746-us-east-1",
+          "objectKey": "c0d9f24649426c60a1bc01108070535a40353ae6cd8ceccb812969319b936e5d.zip",
+          "region": "us-east-1",
+          "assumeRoleArn": "arn:${AWS::Partition}:iam::732681370746:role/cdk-hnb659fds-file-publishing-role-732681370746-us-east-1"
+        }
+      }
+    },
+    "28296b810bd32b89b69c8daaa791dc851b1bc4a19ff3ea6dfd59959f0e3ebd3b": {
+      "displayName": "MedexaDevStack Template",
+      "source": {
+        "path": "MedexaDevStack.template.json",
+        "packaging": "file"
+      },
+      "destinations": {
+        "732681370746-us-east-1-2554ecf8": {
+          "bucketName": "cdk-hnb659fds-assets-732681370746-us-east-1",
+          "objectKey": "28296b810bd32b89b69c8daaa791dc851b1bc4a19ff3ea6dfd59959f0e3ebd3b.json",
+          "region": "us-east-1",
+          "assumeRoleArn": "arn:${AWS::Partition}:iam::732681370746:role/cdk-hnb659fds-file-publishing-role-732681370746-us-east-1"
+        }
+      }
+    }
+  },
+  "dockerImages": {}
+}

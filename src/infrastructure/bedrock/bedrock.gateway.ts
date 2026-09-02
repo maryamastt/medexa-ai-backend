@@ -6,6 +6,14 @@ import {
 } from '@aws-sdk/client-bedrock-runtime';
 import { BedrockModelRole } from './models';
 
+const SAFE_AWS_ERROR_CATEGORIES = new Set([
+  'AccessDeniedException',
+  'ThrottlingException',
+  'ValidationException',
+  'ServiceUnavailableException',
+  'ModelTimeoutException',
+]);
+
 export interface BedrockInvokeInput {
   /** Must be tokenized / de-identified text only — never clear PHI. */
   tokenizedPrompt: string;
@@ -79,11 +87,16 @@ export class BedrockGateway {
           .join('') ?? '';
       return { text, modelId, stub: false };
     } catch (err) {
+      const errorName = err instanceof Error ? err.name : undefined;
+      const errorCategory =
+        errorName && SAFE_AWS_ERROR_CATEGORIES.has(errorName)
+          ? errorName
+          : 'UnknownError';
       this.logger.warn(
-        `Bedrock Converse failed model=${modelId}: ${err instanceof Error ? err.message : String(err)}`,
+        `Bedrock Converse failed model=${modelId} category=${errorCategory}`,
       );
       return {
-        text: `[stub] Bedrock invoke failed: ${err instanceof Error ? err.message : String(err)}`,
+        text: '[stub] Bedrock invoke failed. Retry later.',
         modelId,
         stub: true,
       };

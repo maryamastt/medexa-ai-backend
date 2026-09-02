@@ -13,7 +13,7 @@ export function isUuid(value: string | null | undefined): value is string {
 }
 
 export type TenantStore = {
-  tenantId: string;
+  tenantId?: string | null;
   userId?: string;
   role?: string;
   tx?: Prisma.TransactionClient;
@@ -21,21 +21,24 @@ export type TenantStore = {
 
 export const tenantAls = new AsyncLocalStorage<TenantStore>();
 
+/** Alias used by the HTTP tenant middleware. */
+export const tenantContextStorage = tenantAls;
+
 export function currentTenantId(): string | undefined {
-  return tenantAls.getStore()?.tenantId;
+  return tenantAls.getStore()?.tenantId ?? undefined;
 }
 
-/** Compatibility API used by the FHIR layer introduced on master. */
+/** FHIR + mappers; null when ALS has no tenant. */
 export function getCurrentTenantId(): string | null {
   return currentTenantId() ?? null;
 }
 
 export function requireCurrentTenantId(): string {
-  const tenantId = currentTenantId();
-  if (!tenantId) {
+  const id = currentTenantId();
+  if (!id) {
     throw new Error('tenant context required');
   }
-  return tenantId;
+  return id;
 }
 
 export function runWithTenant<T>(tenantId: string, fn: () => T): T {
@@ -52,10 +55,26 @@ export function uuidFromSeed(seed: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** Prefer request ALS/header tenant over JWT user home tenant (check-in + patient lookup). */
+export function resolveRequestTenantId(opts: {
+  userTenantId?: string | null;
+  headerTenant?: string | null;
+}): string {
+  for (const candidate of [currentTenantId(), opts.headerTenant, opts.userTenantId]) {
+    if (candidate && isUuid(candidate)) return candidate.trim();
+  }
+  return DEV_TENANT_UUID;
+}
+
 export function isPublicApiPath(url: string): boolean {
   const path = (url.split('?')[0] || '/').replace(/\/+$/, '') || '/';
   if (path === '/') return true;
   if (path === '/health' || path.endsWith('/health') || path.includes('/health/')) {
+    return true;
+  }
+  // /ops is exempt from application AuthGuard/tenant identity, but OpsAuthGuard
+  // (HTTP Basic) still rejects unauthenticated access — see ops-auth.guard.spec.ts.
+  if (path === '/ops' || path.endsWith('/ops') || path.includes('/ops/')) {
     return true;
   }
   if (path.includes('/api/docs')) return true;

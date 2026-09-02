@@ -1,4 +1,5 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { AddressInfo } from 'net';
@@ -9,6 +10,7 @@ import { AuthGuard } from '../../common/guards/auth.guard';
 import { PermissionGuard } from '../../common/guards/permission.guard';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { CognitoJwtVerifier } from '../../infrastructure/identity/cognito.guard';
 import { EligibilityController } from './eligibility.controller';
 import { EligibilityError } from './eligibility.error';
 import { EligibilityService } from './eligibility.service';
@@ -46,12 +48,24 @@ describe('Eligibility HTTP contract (e2e)', () => {
   };
 
   beforeAll(async () => {
+    process.env.AUTH_REQUIRED = 'true';
     const module = await Test.createTestingModule({
       controllers: [EligibilityController],
       providers: [
         { provide: EligibilityService, useValue: service },
         { provide: AccountsService, useValue: accounts },
         { provide: AuditService, useValue: { log: auditLog } },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: (key: string) =>
+              key === 'nodeEnv' ? 'development' : undefined,
+          },
+        },
+        {
+          provide: CognitoJwtVerifier,
+          useValue: { verify: jest.fn() },
+        },
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_GUARD, useClass: TenantGuard },
         { provide: APP_GUARD, useClass: PermissionGuard },
@@ -67,7 +81,10 @@ describe('Eligibility HTTP contract (e2e)', () => {
     httpBaseUrl = `http://127.0.0.1:${address.port}/api/v1`;
   });
 
-  afterAll(async () => app.close());
+  afterAll(async () => {
+    delete process.env.AUTH_REQUIRED;
+    await app.close();
+  });
 
   beforeEach(() => {
     auditLog.mockClear();

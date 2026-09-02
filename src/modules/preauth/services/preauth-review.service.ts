@@ -1,0 +1,361 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type { Principal } from '../../../common/auth/principal';
+import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { ReviewStatus, SubmissionStatus } from '../constants/preauth-enums';
+import { ReviewAction, type ReviewDecisionDto } from '../dto/review.dto';
+import { canSubmitPacket } from '../domain/submission-state';
+import {
+  ConflictingPreconditionError,
+  MalformedIfMatchError,
+  formatETag,
+  isCasLoss,
+  isStale,
+  reconcilePrecondition,
+  staleMessage,
+} from '../domain/concurrency';
+
+/**
+ * WP-69 human-in-the-loop review — finding C4.
+ *
+ * ── What was wrong ─────────────────────────────────────────────────────────
+ * HITL was a boolean in the submit request body (`hitlConfirmed`). The caller
+ * asserting its own approval is not a control: any client that could submit
+ * could also claim to have been reviewed, and nothing durable recorded *who*
+ * approved *what*. HLD §7 requires the decision record to carry override
+ * status; a request-scoped boolean cannot.
+ *
+ * ── The shape now ──────────────────────────────────────────────────────────
+ * Approval is a separate, separately-scoped state transition that writes a
+ * `preauth_review` row. `SubmissionService` reads that row
+ * (`hasPreauthReview: auth.preauthReviews.length > 0`); it cannot be told the
+ * answer by its caller. The two authorities are distinct scopes:
+ * `preauth:approve` to review, `preauth:submit` to send — so no single
+ * credential both consents and acts.
+ *
+ * ── Why the write is a transaction ─────────────────────────────────────────
+ * The review row and the authorization request's `reviewStatus` / `version` are
+ * one fact. A crash between them would leave either an approval nobody can see
+ * or a case marked Approved with no evidence of who approved it. Both are audit
+ * failures, so the pair is atomic.
+ */
+@Injectable()
+export class PreauthReviewService {
+  private readonly logger = new Logger(PreauthReviewService.name);
+
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  private requireDb(): PrismaService {
+    if (!this.prisma?.enabled) {
+      throw new BadRequestException('Database is not configured');
+    }
+    return this.prisma;
+  }
+
+  /**
+   * Run a transaction whose write is narrowed by `version`, translating the lost
+   * race into a 409.
+   *
+   * Separated from the body of `recordReview` because the translation is the
+   * subtle part: `P2025` normally means "not found", and a global filter would
+   * report this as a 404 — telling the caller the case does not exist when in
+   * fact someone else just decided it. It is only readable as a concurrency loss
+   * because the row's existence was established by the read immediately before
+   * and the write was deliberately narrowed.
+   */
+  private async casTx<T>(
+    authId: string,
+    version: number,
+    work: (tx: any) => Promise<T>,
+  ): Promise<T> {
+    const db = this.requireDb();
+    try {
+      return await db.withTenantTx(work);
+    } catch (err) {
+      if (isCasLoss(err)) {
+        throw new ConflictException({
+          code: 'VERSION_CONFLICT',
+          message: staleMessage('Assessment', version + 1, version),
+          currentVersion: null,
+          authorizationRequestId: authId,
+        });
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Record a reviewer's decision.
+   *
+   * Approval does not release the order. It removes exactly one of the gates in
+   * `canSubmitPacket`; missing documents and submission status still hold. That
+   * is the blocked-by-default posture the SOW requires — a human saying yes
+   * cannot conjure a document that is not there.
+   */
+  async recordReview(
+    principal: Principal,
+    serviceOrderId: string,
+    dto: ReviewDecisionDto,
+    /**
+     * The HTTP `If-Match` validator, when the caller sent one.
+     *
+     * Optional, and reconciled with the body's older `expectedVersion` field so
+     * both forms keep working — see `domain/concurrency.ts` for why the header is
+     * not made mandatory on a route that is already live.
+     */
+    ifMatch?: string,
+  ) {
+    const db = this.requireDb();
+    const tenantId = principal.tenantId;
+
+    /*
+      `preauth_review.actor_id` is a uuid column. Rejecting a non-uuid subject
+      here produces a clear 403 instead of a driver-level 500, and it means an
+      unprovisioned machine identity cannot be recorded as a human reviewer.
+    */
+    const actorId = principal.userId ?? principal.subject;
+    if (!isUuid(actorId)) {
+      throw new ForbiddenException(
+        'Review requires a provisioned user identity; this principal has no user id',
+      );
+    }
+
+    if (dto.action === ReviewAction.OVERRIDE && !dto.resolutionCategory) {
+      /*
+        An override without a resolution category is a lost training signal: the
+        L3 divergence loop learns from *why* a human disagreed, not merely that
+        they did. Refusing the write is cheaper than accumulating unlabelled
+        divergences that can never be turned into a rule proposal.
+      */
+      throw new BadRequestException(
+        'resolutionCategory is required when action is Override',
+      );
+    }
+
+    const auth = await db.db.authorizationRequest.findFirst({
+      where: { serviceOrderId, tenantId, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        documentRequirements: { where: { deletedAt: null } },
+      },
+    });
+    if (!auth) {
+      throw new NotFoundException(
+        `No assessment for order ${serviceOrderId} — run assess before review`,
+      );
+    }
+
+    /*
+      Optimistic concurrency (API Spec If-Match / ETag). Two reviewers with the
+      same case open must not both approve: the second one is approving text and
+      layer results they never saw. Version is compared, not the row's mtime,
+      because a re-assessment bumps it deliberately.
+
+      The stated precondition is only half of it — this check is a
+      time-of-check-to-time-of-use window on its own, so the write below narrows
+      by `version` as well. Two callers who each pass this check still cannot
+      both land.
+    */
+    let expected: number | null;
+    try {
+      expected = reconcilePrecondition(ifMatch, dto.expectedVersion);
+    } catch (err) {
+      if (err instanceof MalformedIfMatchError || err instanceof ConflictingPreconditionError) {
+        throw new UnprocessableEntityException(err.message);
+      }
+      throw err;
+    }
+    if (isStale(auth.version, expected)) {
+      throw new ConflictException({
+        code: 'VERSION_CONFLICT',
+        message: staleMessage('Assessment', auth.version, expected as number),
+        currentVersion: auth.version,
+      });
+    }
+
+    if (auth.submissionStatus === SubmissionStatus.SUBMITTED) {
+      // Reviewing something already sent to the payer cannot change it; the
+      // correct instrument after submission is a decision ingest or an appeal.
+      throw new UnprocessableEntityException(
+        'Order already submitted — review cannot be recorded after submission',
+      );
+    }
+
+    const nextReviewStatus = REVIEW_STATUS_FOR[dto.action];
+
+    const [review, updated] = await this.casTx(auth.id, auth.version, async (tx) => {
+      const created = await tx.preauthReview.create({
+        data: {
+          tenantId,
+          authorizationRequestId: auth.id,
+          actorId,
+          decision: dto.action,
+          rationale: composeRationale(dto),
+          taskToken: dto.taskToken ?? null,
+        },
+      });
+      const bumped = await tx.authorizationRequest.update({
+        /*
+          Narrowed by `version`, not by id alone: this is the half of optimistic
+          concurrency the client cannot supply. If another writer bumped the row
+          between the read above and here, no row matches, Prisma raises P2025 and
+          the transaction rolls the review row back with it — rather than
+          recording a review against state that has already changed.
+        */
+        where: { id: auth.id, version: auth.version },
+        data: {
+          reviewStatus: nextReviewStatus,
+          version: { increment: 1 },
+          /*
+            A fresh ETag on every state change. `@default(uuid())` fires on
+            insert only, so without this an If-Match client would keep matching a
+            stale representation after the review landed.
+          */
+          eTag: randomUUID(),
+          updatedBy: actorId,
+        },
+      });
+      return [created, bumped] as const;
+    });
+
+    this.logger.log(
+      `preauth review ${dto.action} recorded for order ${serviceOrderId} by ${actorId} (v${updated.version})`,
+    );
+
+    const missingDocCount = auth.documentRequirements.filter(
+      (d) => d.state !== 'Provided',
+    ).length;
+
+    return {
+      reviewId: review.id,
+      serviceOrderId,
+      authorizationRequestId: auth.id,
+      action: dto.action,
+      reviewStatus: updated.reviewStatus,
+      version: updated.version,
+      /*
+        The validator to send back as `If-Match` on the next transition. Returned
+        rather than left for the client to construct, so there is one authority on
+        the token's shape.
+      */
+      eTag: formatETag(updated.version),
+      reviewedAt: review.reviewedAt.toISOString(),
+      /*
+        Returned so the caller learns immediately that approval alone did not
+        open the gate — rather than discovering it on a failed submit.
+      */
+      submitGate: canSubmitPacket({
+        submissionStatus: updated.submissionStatus,
+        reviewStatus: updated.reviewStatus,
+        missingDocCount,
+        hasPreauthReview: dto.action === ReviewAction.APPROVE,
+      }),
+    };
+  }
+
+  /**
+   * Current review state plus the outstanding submit gates.
+   *
+   * Read-only, and deliberately reports *why* submission is blocked rather than
+   * a bare boolean: the reviewer's next action is only actionable if they can
+   * see which gate is closed.
+   */
+  async reviewState(tenantId: string, serviceOrderId: string) {
+    const db = this.requireDb();
+    if (!tenantId) throw new BadRequestException('tenant context required');
+
+    const auth = await db.db.authorizationRequest.findFirst({
+      where: { serviceOrderId, tenantId, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        documentRequirements: { where: { deletedAt: null } },
+        // Total order on a paged read (finding H7): never a bare take on an
+        // unordered set.
+        preauthReviews: { orderBy: [{ reviewedAt: 'desc' }, { id: 'desc' }] },
+      },
+    });
+    if (!auth) {
+      throw new NotFoundException(
+        `No assessment for order ${serviceOrderId} — run assess first`,
+      );
+    }
+
+    const missingDocs = auth.documentRequirements.filter(
+      (d) => d.state !== 'Provided',
+    );
+    const approvals = auth.preauthReviews.filter(
+      (r) => r.decision === ReviewAction.APPROVE,
+    );
+
+    return {
+      serviceOrderId,
+      authorizationRequestId: auth.id,
+      version: auth.version,
+      requirement: auth.requirement,
+      reviewStatus: auth.reviewStatus,
+      submissionStatus: auth.submissionStatus,
+      decisionCode: auth.decisionCode,
+      approved: approvals.length > 0,
+      /** Full history — HLD §7 wants override status, not just the last word. */
+      reviews: auth.preauthReviews.map((r) => ({
+        id: r.id,
+        action: r.decision,
+        actorId: r.actorId,
+        rationale: r.rationale,
+        reviewedAt: r.reviewedAt.toISOString(),
+      })),
+      missingDocuments: missingDocs.map((d) => ({
+        label: d.label,
+        kind: d.kind,
+        state: d.state,
+      })),
+      submitGate: canSubmitPacket({
+        submissionStatus: auth.submissionStatus,
+        reviewStatus: auth.reviewStatus,
+        missingDocCount: missingDocs.length,
+        hasPreauthReview: approvals.length > 0,
+      }),
+    };
+  }
+}
+
+/**
+ * Closed action → status map. A `Record` over the enum rather than a switch, so
+ * adding a `ReviewAction` without deciding its resulting status is a compile
+ * error instead of a silent fallthrough.
+ */
+const REVIEW_STATUS_FOR: Record<ReviewAction, ReviewStatus> = {
+  [ReviewAction.APPROVE]: ReviewStatus.APPROVED,
+  [ReviewAction.OVERRIDE]: ReviewStatus.APPROVED,
+  [ReviewAction.REJECT]: ReviewStatus.REJECTED,
+  [ReviewAction.ESCALATE]: ReviewStatus.ESCALATED,
+};
+
+/**
+ * The resolution category is kept machine-readable at the front of the
+ * rationale so the divergence loop can parse it without a schema migration,
+ * while the free-text note stays human-readable behind it.
+ */
+function composeRationale(dto: ReviewDecisionDto): string | null {
+  const parts = [
+    dto.resolutionCategory ? `[${dto.resolutionCategory}]` : '',
+    dto.note?.trim() ?? '',
+  ].filter(Boolean);
+  return parts.length ? parts.join(' ') : null;
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string): boolean {
+  return UUID_RE.test(value);
+}

@@ -9,13 +9,12 @@ import {
   type ClaimSubmission,
   type Encounter,
   type Patient,
-  type Payer,
   type Resubmission,
   type ServiceLine,
   type Tenant,
   type Tpa,
 } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/client';
+import { Prisma } from '@prisma/client';
 import {
   ACTIVITY_TYPE_CODE,
   DEFAULT_ENCOUNTER_END_TYPE,
@@ -28,113 +27,21 @@ import {
 
 import type { CaseAssemblyContext } from './assembly-gates';
 
-export type XmlServiceLine = Pick<
-  ServiceLine,
-  | 'id'
-  | 'activityId'
-  | 'code'
-  | 'codeSystem'
-  | 'quantity'
-  | 'netAed'
-  | 'clinicianId'
-  | 'priorAuthorizationId'
-  | 'encounterId'
-  | 'caseId'
-  | 'description'
-  | 'authRequired'
-  | 'docReady'
-  | 'createdAt'
-  | 'updatedAt'
-  | 'deletedAt'
-  | 'createdBy'
-  | 'updatedBy'
-> & {
-  observations: Array<
-    Pick<
-      ActivityObservation,
-      | 'id'
-      | 'tenantId'
-      | 'serviceLineId'
-      | 'obsType'
-      | 'code'
-      | 'value'
-      | 'valueType'
-      | 'fileS3Key'
-      | 'createdAt'
-      | 'updatedAt'
-      | 'deletedAt'
-    >
-  >;
-};
+type Decimal = Prisma.Decimal;
+
+export type XmlServiceLine = ServiceLine & { observations: ActivityObservation[] };
 
 export type XmlCaseContext = CaseAssemblyContext & {
-  tenant: Pick<
-    Tenant,
-    | 'id'
-    | 'name'
-    | 'facilityLicense'
-    | 'createdAt'
-    | 'updatedAt'
-    | 'deletedAt'
-  >;
-  patient: Pick<
-    Patient,
-    | 'id'
-    | 'tenantId'
-    | 'mrn'
-    | 'emiratesId'
-    | 'fullName'
-    | 'createdAt'
-    | 'updatedAt'
-    | 'deletedAt'
-  > | null;
-  encounter: Pick<
-    Encounter,
-    | 'id'
-    | 'tenantId'
-    | 'patientId'
-    | 'visitId'
-    | 'coverageId'
-    | 'caseId'
-    | 'facilityId'
-    | 'clinicianId'
-    | 'encounterType'
-    | 'startAt'
-    | 'endAt'
-    | 'attestedAt'
-    | 'version'
-    | 'createdAt'
-    | 'updatedAt'
-    | 'deletedAt'
-    | 'createdBy'
-    | 'updatedBy'
-  > | null;
+  tenant: Tenant;
+  patient: Patient | null;
+  encounter: Encounter | null;
   serviceLines: XmlServiceLine[];
 };
 
 export type SubmissionXmlFields = {
   claimId: string;
-  payer: Pick<
-    Payer,
-    | 'id'
-    | 'payerCode'
-    | 'name'
-    | 'license'
-    | 'active'
-    | 'createdAt'
-    | 'updatedAt'
-    | 'deletedAt'
-  >;
-  tpa?: Pick<
-    Tpa,
-    | 'id'
-    | 'tpaCode'
-    | 'name'
-    | 'active'
-    | 'createdAt'
-    | 'updatedAt'
-    | 'deletedAt'
-  > | null;
+  payer: XmlCaseContext['payer'];
+  tpa?: Tpa | null;
   grossAed: Decimal;
   patientShareAed: Decimal;
   netAed: Decimal;
@@ -445,9 +352,9 @@ export function submissionFieldsFromCase(
     claimId: caseRow.caseRef,
     payer: caseRow.payer,
     tpa: caseRow.coverage?.tpa ?? null,
-    grossAed: new Decimal(net),
-    patientShareAed: new Decimal(0),
-    netAed: new Decimal(net),
+    grossAed: new Prisma.Decimal(net),
+    patientShareAed: new Prisma.Decimal(0),
+    netAed: new Prisma.Decimal(net),
     dispositionFlag: 'PRODUCTION',
   };
 }

@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CommonModule } from '../../common/common.module';
 import { CacheModule } from '../../infrastructure/cache/cache.module';
@@ -30,7 +30,7 @@ import { CanonicalTerminologyValidator } from './adapters/canonical-terminology.
     CommonModule,
     CacheModule,
     TypeOrmModule.forFeature([Facility, Patient, Payer, Coverage, Visit]),
-    EligibilityModule,
+    forwardRef(() => EligibilityModule),
     FhirModule,
   ],
   controllers: [EncountersController, VisitsController, CheckInReadController],
@@ -42,6 +42,6 @@ import { CanonicalTerminologyValidator } from './adapters/canonical-terminology.
     { provide: FhirStructuralValidator, useClass: FhirR4StructuralValidator },
     { provide: TerminologyValidator, useClass: CanonicalTerminologyValidator },
   ],
-  exports: [EncountersService, VisitService, CheckInReadService],
+  exports: [EncountersService, VisitService, CheckInReadService, forwardRef(() => EligibilityModule)],
 })
 export class EncountersModule {}

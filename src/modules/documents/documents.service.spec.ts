@@ -9,7 +9,25 @@ describe('DocumentsService (WP-25)', () => {
   const encounterId = '33333333-3333-3333-3333-333333333333';
   const documentId = '55555555-5555-5555-5555-555555555555';
 
-  function setup() {
+  type UploadMode = 's3' | 'local';
+
+  function setup(mode: UploadMode = 's3') {
+    const envSnapshot = {
+      S3_LOCAL_UPLOAD: process.env.S3_LOCAL_UPLOAD,
+      AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID,
+      AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY,
+    };
+
+    // Force S3 signed-URL path for production-like coverage without real AWS secrets.
+    // Local mode exercises the intentional Nest /content PUT fallback.
+    if (mode === 's3') {
+      process.env.S3_LOCAL_UPLOAD = 'false';
+    } else {
+      process.env.S3_LOCAL_UPLOAD = 'true';
+      delete process.env.AWS_ACCESS_KEY_ID;
+      delete process.env.AWS_SECRET_ACCESS_KEY;
+    }
+
     const docRow = {
       id: documentId,
       tenantId,
@@ -64,6 +82,7 @@ describe('DocumentsService (WP-25)', () => {
         if (key === 's3.maxDocumentBytes') return 25 * 1024 * 1024;
         if (key === 'aws.region') return 'me-central-1';
         if (key === 's3.kmsKeyId') return 'kms-stub';
+        if (key === 'nodeEnv') return 'test';
         return undefined;
       },
     } as unknown as ConfigService;
@@ -71,76 +90,130 @@ describe('DocumentsService (WP-25)', () => {
     const s3 = new S3ClientService(config);
     const scanner = new MockDocumentScanner();
     const service = new DocumentsService(prisma as never, s3, scanner);
-    return { service, prisma, scanner, docRow };
+
+    const restoreEnv = () => {
+      for (const [key, value] of Object.entries(envSnapshot)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    };
+
+    return { service, prisma, scanner, docRow, restoreEnv };
   }
 
   it('creates upload slot with presigned PUT URL', async () => {
-    const { service, prisma } = setup();
-    const result = await service.createUploadSlot(
-      encounterId,
-      {
-        kind: 'LAB_REPORT',
-        filename: 'lab.pdf',
-        contentType: 'application/pdf',
-        sizeBytes: 1024,
-      },
-      tenantId,
-      'tester',
-    );
-    expect(result.documentId).toBe(documentId);
-    expect(result.uploadUrl).toContain('X-Amz-Expires=900');
-    expect(result.expiresAt).toBeTruthy();
-    expect(result.maxBytes).toBe(25 * 1024 * 1024);
-    expect(prisma.supportingDocument.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          caseId: null,
-          scanStatus: DocumentScanStatus.PENDING_SCAN,
-        }),
-      }),
-    );
-  });
-
-  it('rejects disallowed contentType', async () => {
-    const { service } = setup();
-    await expect(
-      service.createUploadSlot(
+    const { service, prisma, restoreEnv } = setup('s3');
+    try {
+      const result = await service.createUploadSlot(
         encounterId,
         {
           kind: 'LAB_REPORT',
-          filename: 'x.exe',
-          contentType: 'application/x-msdownload',
-          sizeBytes: 10,
+          filename: 'lab.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 1024,
         },
         tenantId,
-        't',
-      ),
-    ).rejects.toMatchObject({ response: { error: { code: 'VALIDATION_FAILED' } } });
+        'tester',
+      );
+      expect(result.documentId).toBe(documentId);
+      expect(result.uploadUrl).toMatch(/^https:\/\//);
+      expect(result.uploadUrl).toContain('X-Amz-Expires=900');
+      expect(result.uploadUrl).not.toContain('AWS_SECRET');
+      expect(result.uploadUrl).not.toContain('medexa-local-secret');
+      expect(result.expiresAt).toBeTruthy();
+      expect(result.maxBytes).toBe(25 * 1024 * 1024);
+      expect(prisma.supportingDocument.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            caseId: null,
+            scanStatus: DocumentScanStatus.PENDING_SCAN,
+          }),
+        }),
+      );
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  it('returns local /content upload URL when S3 local mode is enabled', async () => {
+    const { service, restoreEnv } = setup('local');
+    try {
+      const result = await service.createUploadSlot(
+        encounterId,
+        {
+          kind: 'LAB_REPORT',
+          filename: 'lab.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: 1024,
+        },
+        tenantId,
+        'tester',
+      );
+      expect(result.uploadUrl).toContain(
+        `/encounters/${encounterId}/documents/${documentId}/content`,
+      );
+      expect(result.uploadUrl).not.toContain('X-Amz-');
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  it('rejects disallowed contentType', async () => {
+    const { service, restoreEnv } = setup('s3');
+    try {
+      await expect(
+        service.createUploadSlot(
+          encounterId,
+          {
+            kind: 'LAB_REPORT',
+            filename: 'x.exe',
+            contentType: 'application/x-msdownload',
+            sizeBytes: 10,
+          },
+          tenantId,
+          't',
+        ),
+      ).rejects.toMatchObject({ response: { error: { code: 'VALIDATION_FAILED' } } });
+    } finally {
+      restoreEnv();
+    }
   });
 
   it('lists metadata without storage internals', async () => {
-    const { service } = setup();
-    const result = await service.listForEncounter(encounterId, tenantId);
-    expect(result.data).toHaveLength(1);
-    expect(result.data[0]).not.toHaveProperty('s3Key');
-    expect(result.data[0]).not.toHaveProperty('s3Bucket');
-    expect(result.data[0]).not.toHaveProperty('uploadUrl');
-    expect(result.data[0].submissionReady).toBe(false);
+    const { service, restoreEnv } = setup('s3');
+    try {
+      const result = await service.listForEncounter(encounterId, tenantId);
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0]).not.toHaveProperty('s3Key');
+      expect(result.data[0]).not.toHaveProperty('s3Bucket');
+      expect(result.data[0]).not.toHaveProperty('uploadUrl');
+      expect(result.data[0].submissionReady).toBe(false);
+    } finally {
+      restoreEnv();
+    }
   });
 
   it('transitions PENDING_SCAN → CLEAN', async () => {
-    const { service, scanner } = setup();
-    scanner.mode = 'CLEAN';
-    const result = await service.processUploadedDocument(documentId, tenantId);
-    expect(result.scanStatus).toBe(DocumentScanStatus.CLEAN);
-    expect(result.submissionReady).toBe(true);
+    const { service, scanner, restoreEnv } = setup('s3');
+    try {
+      scanner.mode = 'CLEAN';
+      const result = await service.processUploadedDocument(documentId, tenantId);
+      expect(result.scanStatus).toBe(DocumentScanStatus.CLEAN);
+      expect(result.submissionReady).toBe(true);
+    } finally {
+      restoreEnv();
+    }
   });
 
   it('transitions PENDING_SCAN → QUARANTINED on malware', async () => {
-    const { service, scanner } = setup();
-    scanner.mode = 'MALWARE';
-    const result = await service.processUploadedDocument(documentId, tenantId);
-    expect(result.scanStatus).toBe(DocumentScanStatus.QUARANTINED);
-    expect(result.submissionReady).toBe(false);
+    const { service, scanner, restoreEnv } = setup('s3');
+    try {
+      scanner.mode = 'MALWARE';
+      const result = await service.processUploadedDocument(documentId, tenantId);
+      expect(result.scanStatus).toBe(DocumentScanStatus.QUARANTINED);
+      expect(result.submissionReady).toBe(false);
+    } finally {
+      restoreEnv();
+    }
   });
 });

@@ -3,6 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { HealthCheck, HealthCheckService, HealthIndicatorResult } from '@nestjs/terminus';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { RedisClient } from '../../infrastructure/cache/redis.client';
+import { Public } from '../../common/decorators/public.decorator';
 
 @ApiTags('health')
 @Controller('health')
@@ -14,6 +15,7 @@ export class HealthController {
   ) {}
 
   @Get()
+  @Public()
   @HealthCheck()
   check() {
     return this.health.check([
@@ -55,6 +57,7 @@ export class HealthController {
   }
 
   @Get('ready')
+  @Public()
   ready() {
     return {
       status: 'ok',

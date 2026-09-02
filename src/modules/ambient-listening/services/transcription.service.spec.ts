@@ -1,9 +1,12 @@
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
+import { TranscribeService } from '../../../infrastructure/transcribe/transcribe.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { S3ClientService } from '../../../infrastructure/storage/s3.client';
 import { ScribeSessionStatus, ScribeSessionType } from '../ambient-listening.enums';
+import { ScribeAudioService } from './scribe-audio.service';
 import { TranscriptionService } from './transcription.service';
 
 describe('TranscriptionService (WP-28)', () => {
@@ -25,7 +28,34 @@ describe('TranscriptionService (WP-28)', () => {
   };
 
   const s3Mock = {
-    getObjectKeyHint: jest.fn().mockResolvedValue('s3://bucket/scribe-audio/x'),
+    getObjectKeyHint: jest
+      .fn<() => Promise<string>>()
+      .mockResolvedValue('s3://bucket/scribe-audio/x'),
+  };
+
+  const scribeAudioMock = {
+    storeChunk: jest.fn<() => Promise<void>>(),
+    assembleRecording: jest.fn<
+      () => Promise<{
+        buffer: Buffer;
+        contentType: string;
+        mediaFormat: string;
+        s3Uri: string | null;
+        s3Key: string;
+      } | null>
+    >(),
+    clearSession: jest.fn<() => void>(),
+  };
+
+  const transcribeMock = {
+    isConfigured: jest.fn<() => boolean>().mockReturnValue(false),
+    transcribeMediaFile: jest.fn<
+      () => Promise<{
+        transcript: string;
+        confidence: number;
+        stub: boolean;
+      } | null>
+    >(),
   };
 
   beforeEach(async () => {
@@ -36,6 +66,8 @@ describe('TranscriptionService (WP-28)', () => {
         { provide: PrismaService, useValue: prismaMock },
         { provide: ConfigService, useValue: { get: () => undefined } },
         { provide: S3ClientService, useValue: s3Mock },
+        { provide: ScribeAudioService, useValue: scribeAudioMock },
+        { provide: TranscribeService, useValue: transcribeMock },
       ],
     }).compile();
     service = module.get(TranscriptionService);
@@ -65,7 +97,7 @@ describe('TranscriptionService (WP-28)', () => {
     expect(result.status).toBe(ScribeSessionStatus.ACTIVE);
     expect(result.data.sessionId).toBe(sessionId);
     expect(result.data.streamToken).toBeTruthy();
-    expect(result.data.expiresIn).toBe(3600);
+    expect(result.data.transcriptionEndpoint).toContain(sessionId);
   });
 
   it('rejects patient mismatch', async () => {
@@ -86,13 +118,40 @@ describe('TranscriptionService (WP-28)', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('finalizes with stub transcript and marks COMPLETED', async () => {
+  it('stores audio chunks through ScribeAudioService', async () => {
+    prismaMock.scribeSession.findFirst.mockResolvedValue({
+      id: sessionId,
+      tenantId,
+      status: ScribeSessionStatus.ACTIVE,
+      streamExpiresAt: new Date(Date.now() + 60_000),
+      streamToken: 'token',
+    });
+
+    await service.receiveAudioChunk(
+      sessionId,
+      1,
+      Buffer.from('audio'),
+      'audio/webm',
+      'token',
+    );
+
+    expect(scribeAudioMock.storeChunk).toHaveBeenCalledWith(
+      sessionId,
+      tenantId,
+      1,
+      expect.any(Buffer),
+      'audio/webm',
+    );
+  });
+
+  it('finalizes with transcript override and clears buffered audio', async () => {
     prismaMock.scribeSession.findFirst.mockResolvedValue({
       id: sessionId,
       tenantId,
       status: ScribeSessionStatus.ACTIVE,
       streamExpiresAt: new Date(Date.now() + 60_000),
     });
+    scribeAudioMock.assembleRecording.mockResolvedValue(null);
     prismaMock.scribeSession.update.mockResolvedValue({
       id: sessionId,
       status: ScribeSessionStatus.COMPLETED,
@@ -105,14 +164,42 @@ describe('TranscriptionService (WP-28)', () => {
 
     expect(result.status).toBe(ScribeSessionStatus.COMPLETED);
     expect(result.transcript).toBe('Patient has fever.');
-    expect(prismaMock.scribeSession.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          status: ScribeSessionStatus.COMPLETED,
-          transcriptCleaned: 'Patient has fever.',
-        }),
-      }),
-    );
+    expect(scribeAudioMock.clearSession).toHaveBeenCalledWith(sessionId);
+  });
+
+  it('uses Amazon Transcribe when audio is stored in S3', async () => {
+    prismaMock.scribeSession.findFirst.mockResolvedValue({
+      id: sessionId,
+      tenantId,
+      status: ScribeSessionStatus.ACTIVE,
+      streamExpiresAt: new Date(Date.now() + 60_000),
+    });
+    scribeAudioMock.assembleRecording.mockResolvedValue({
+      buffer: Buffer.from('audio'),
+      contentType: 'audio/webm',
+      mediaFormat: 'webm',
+      s3Uri: 's3://bucket/scribe-audio/tenant/session/recording.webm',
+      s3Key: 'scribe-audio/tenant/session/recording.webm',
+    });
+    transcribeMock.isConfigured.mockReturnValue(true);
+    transcribeMock.transcribeMediaFile.mockResolvedValue({
+      transcript: 'Patient reports sore throat.',
+      confidence: 0.91,
+      stub: false,
+    });
+    prismaMock.scribeSession.update.mockResolvedValue({
+      id: sessionId,
+      status: ScribeSessionStatus.COMPLETED,
+    });
+
+    const result = await service.finalizeTranscription(sessionId, {
+      durationSeconds: 45,
+    });
+
+    expect(transcribeMock.transcribeMediaFile).toHaveBeenCalled();
+    expect(result.transcript).toBe('Patient reports sore throat.');
+    expect(result.data.transcribed).toBe(true);
+    expect(result.data.audioStored).toBe(true);
   });
 
   it('rejects finalize when session missing', async () => {

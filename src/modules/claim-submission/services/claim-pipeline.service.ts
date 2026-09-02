@@ -112,6 +112,13 @@ export class ClaimPipelineService {
         where: { id: pendingResub.id },
         data: { status: ResubmissionStatus.Acknowledged, resolvedAt: ack.timestamp },
       });
+      await this.prisma.claimSubmission.update({
+        where: { id: submission.id },
+        data: {
+          status: ClaimSubmissionStatus.Acknowledged,
+          acknowledgedAt: ack.timestamp,
+        },
+      });
     } else {
       await this.prisma.claimSubmission.update({
         where: { id: submission.id },

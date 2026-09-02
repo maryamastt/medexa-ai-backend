@@ -20,7 +20,18 @@ export class SqsClient {
   }
 
   async enqueueAgentTask(body: Record<string, unknown>) {
-    const url = this.config.get<string>('sqs.agentTasksUrl');
+    return this.send(this.config.get<string>('sqs.agentTasksUrl'), body);
+  }
+
+  /**
+   * P3 appeal-gen-q — WP-85 async appeal generation after actions.denialHandoff.
+   * No-op (stub) when SQS_APPEAL_GEN_QUEUE_URL is unset; P0/P1 denials stay in-process.
+   */
+  async enqueueAppealGen(body: Record<string, unknown>) {
+    return this.send(this.config.get<string>('sqs.appealGenQueueUrl'), body);
+  }
+
+  private async send(url: string | undefined, body: Record<string, unknown>) {
     if (!url) {
       this.logger.debug('SQS stub enqueue url=unset');
       return { messageId: `stub-${Date.now()}`, stub: true, body };

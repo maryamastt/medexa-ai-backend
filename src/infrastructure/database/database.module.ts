@@ -1,18 +1,30 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { DataSource, type DataSourceOptions } from 'typeorm';
 
 import { databaseConfig } from './database.config';
+import { PrismaModule } from './prisma.module';
 
+const log = new Logger('DatabaseModule');
 
 @Module({
   imports: [
-    TypeOrmModule.forRoot(
-      databaseConfig(),
-    ),
+    PrismaModule,
+    TypeOrmModule.forRootAsync({
+      useFactory: () => databaseConfig(),
+      dataSourceFactory: async (options) => {
+        const ds = new DataSource(options as DataSourceOptions);
+        try {
+          if (!ds.isInitialized) await ds.initialize();
+        } catch (err) {
+          log.warn(
+            `TypeORM not connected: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        return ds;
+      },
+    }),
   ],
-
-  exports: [
-    TypeOrmModule,
-  ],
+  exports: [TypeOrmModule, PrismaModule],
 })
 export class DatabaseModule {}

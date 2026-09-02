@@ -8,12 +8,7 @@ import { DenialsService } from './denials.service';
 import { AppealsAgent } from './services/appeals-agent';
 
 @Module({
-  imports: [
-    CommonModule,
-    PrismaModule,
-    BedrockModule,
-    DeidentificationModule,
-  ],
+  imports: [CommonModule, PrismaModule, BedrockModule, DeidentificationModule],
   controllers: [DenialsController],
   providers: [DenialsService, AppealsAgent],
   exports: [DenialsService, AppealsAgent],

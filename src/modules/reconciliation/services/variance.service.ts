@@ -7,9 +7,6 @@ import {
   VarianceEntity,
 } from '../entities/reconciliation.types';
 import {
-  AppealStatus,
-  DenialCategory,
-  DenialFamily,
   PaymentStatus,
   RemitLineStatus,
   VarianceReasonCode,
@@ -26,10 +23,12 @@ export interface FlagVarianceInput {
   reasonCode?: VarianceReasonCode;
   reasoning?: string;
   ownerId?: string;
+  ownerDisplayName?: string;
   dueDate?: Date | string;
   existingOpenVariance?: VarianceEntity | null;
   payerApprovalRate?: number | null;
   appealWindowDays?: number;
+  openExceptionCount?: number;
 }
 
 export interface RouteToAppealResult {
@@ -57,7 +56,6 @@ export interface ResolveVarianceInput {
 
 export interface ResolveVarianceResult {
   resolvedVariance: VarianceEntity;
-  appealStatusUpdate?: AppealStatus;
   auditPayload: Record<string, unknown>;
 }
 
@@ -77,7 +75,10 @@ export class VarianceService {
 
   flagVariance(input: FlagVarianceInput): FlagVarianceResult {
     // 1. WP-86 Hard Investigation Gate
-    this.exceptionGate.assertGateCleared(input.reconciliation);
+    this.exceptionGate.assertGateCleared(
+      input.reconciliation,
+      input.openExceptionCount ?? 0,
+    );
 
     // 2. Uniqueness: At most one Open (INVESTIGATING) variance per reconciliation
     if (input.existingOpenVariance && input.existingOpenVariance.status === VarianceStatus.INVESTIGATING) {
@@ -92,7 +93,9 @@ export class VarianceService {
     );
 
     if (shortfallLines.length === 0) {
-      throw new BadRequestException('No underpaid or short-paid lines found to flag as variance.');
+      throw new BadRequestException(
+        'No underpaid or short-paid remit lines to flag. Unmatched variance (missing/extra ERA line) must be resolved via exception investigation first.',
+      );
     }
 
     let totalShortfallAed = 0;
@@ -127,6 +130,7 @@ export class VarianceService {
       // WP-84: flag opens Investigating; WrittenOff/Recovered are resolve outcomes.
       status: VarianceStatus.INVESTIGATING,
       ownerId: input.ownerId ?? null,
+      ownerDisplayName: input.ownerDisplayName ?? null,
       dueAt: finalDueDate,
       resolvedAed: null,
       resolvedAt: null,
@@ -186,11 +190,11 @@ export class VarianceService {
   }): RouteToAppealResult {
     let { variance, reconciliation, payerApprovalRate, windowDays = 30 } = params;
 
-    // Idempotency check
+    // Idempotency check — only when a real appeal UUID is already linked
     if (variance.routedToAppeal && variance.appealId) {
       return {
         routedVariance: variance,
-        denialCaseId: `denial-${variance.id}`,
+        denialCaseId: '',
         appealId: variance.appealId,
         priorityScore: { total: 0, urgency: 0, value: 0, winnability: 0 },
         appealDeadline: variance.dueAt ?? new Date(),
@@ -244,25 +248,22 @@ export class VarianceService {
       payerApprovalRate,
     });
 
-    const denialCaseId = `denial-${variance.id}`;
-    const appealId = `appeal-${variance.id}`;
-
     const routedVariance: VarianceEntity = {
       ...variance,
       denialCodeId: denialCode,
       routedToAppeal: true,
-      appealId,
+      appealId: variance.appealId ?? null,
       updatedAt: now,
     };
 
     this.logger.log(
-      `Seeded DenialCase ${denialCaseId} & Appeal ${appealId} (Priority: ${priorityScore.total}/100) for claim ${reconciliation.claimId}`,
+      `Marked variance ${variance.id} for appeal routing (Priority: ${priorityScore.total}/100) for claim ${reconciliation.claimId}`,
     );
 
     return {
       routedVariance,
-      denialCaseId,
-      appealId,
+      denialCaseId: '',
+      appealId: '',
       priorityScore,
       appealDeadline: deadline,
     };
@@ -291,12 +292,6 @@ export class VarianceService {
       updatedAt: now,
     };
 
-    let appealStatusUpdate: AppealStatus | undefined;
-    if (input.variance.appealId) {
-      appealStatusUpdate =
-        input.resolution === VarianceStatus.RECOVERED ? AppealStatus.WON : AppealStatus.LOST;
-    }
-
     const auditPayload = {
       tenantId: input.variance.tenantId,
       varianceId: input.variance.id,
@@ -308,7 +303,6 @@ export class VarianceService {
 
     return {
       resolvedVariance,
-      appealStatusUpdate,
       auditPayload,
     };
   }

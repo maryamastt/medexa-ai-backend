@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { PatientsService } from './patients.service';
 import {
+  decryptField,
+  encryptField,
   generateCoherentEmiratesId,
   maskEmiratesId,
   normalizeEmiratesId,
@@ -17,6 +19,23 @@ describe('WP-22: Patient Data Ingestion Connector', () => {
 
   beforeEach(() => {
     service = new PatientsService();
+  });
+
+  describe('PHI field encryption', () => {
+    it('round-trips AES envelope encryption', () => {
+      const plain = 'Amina Al Mansoori';
+      expect(decryptField(encryptField(plain))).toBe(plain);
+    });
+
+    it('decodes rcm_production_mock_data fixture bytea (UTF-8 base64 of enc: prefix)', () => {
+      const fixture = Buffer.from('ZW5jOkZhdGltYSBBbCBNYW5zb3VyaQ==', 'utf8');
+      expect(decryptField(fixture)).toBe('Fatima Al Mansouri');
+    });
+
+    it('decodes corrupted TEST-PAT fixture suffix (truncated base64 in mock JSON)', () => {
+      const fixture = Buffer.from('ZW5jOlRFU1QtUEFU-019', 'utf8');
+      expect(decryptField(fixture)).toBe('TEST-PAT-019');
+    });
   });
 
   describe('Emirates ID Normalization & Validation (§4.5 / LLD §7.2)', () => {

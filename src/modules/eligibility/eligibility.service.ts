@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, Optional, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -10,6 +10,7 @@ import { PayerAdapterFactory } from './adapters/payer-adapter.factory';
 import { MOCK_SCENARIOS } from './adapters/mock-payer.adapter';
 import { PayerBenefitDetails, PayerLookupPayload } from './adapters/payer-adapter';
 import { EligibilityError } from './eligibility.error';
+import { persistVisitEligibilityState } from './services/eligibility-outcome-sync';
 import {
   AuthenticatedUser, ELIGIBILITY_CHECK_TYPES, EligibilityCheckDecision, EligibilityCheckResult,
   EligibilityCheckType, EligibilityOutcome, EligibilityProcessingStatus, NetworkStatus, VisitType,
@@ -27,11 +28,19 @@ import {
   validateEligibilityFhir,
 } from './fhir/eligibility-fhir';
 import { EligibilityRules } from './services/eligibility-rules';
+import {
+  EligibilityDownstreamHandoffResult,
+  EligibilityDownstreamHandoffService,
+} from './services/eligibility-downstream-handoff.service';
+import { isDemoRunEnabled } from '../demo_run/demo-run.constants';
+import { resolveDemoPayerScenario } from '../demo_run/profiles/demo-patient-profiles';
+import { DemoRunService } from '../demo_run/demo-run.service';
 
 const QA_ENVIRONMENTS = new Set(['qa', 'demo', 'development', 'test']);
 
 export interface EligibilityOperationResult extends EligibilityResultDto {
   idempotentReplay: boolean;
+  downstreamHandoff?: EligibilityDownstreamHandoffResult | null;
 }
 
 export interface EligibilityResultDto {
@@ -39,6 +48,7 @@ export interface EligibilityResultDto {
   visitId: string;
   department: string;
   caseId: string | null;
+  downstreamHandoff?: EligibilityDownstreamHandoffResult | null;
   outcome: EligibilityOutcome;
   processingStatus: EligibilityProcessingStatus;
   readinessScore: number;
@@ -78,6 +88,8 @@ export class EligibilityService {
     @InjectRepository(EligibilityCandidate) private readonly candidates: Repository<EligibilityCandidate>,
     @InjectRepository(EligibilityBypass) private readonly bypasses: Repository<EligibilityBypass>,
     @InjectRepository(EligibilityReview) private readonly reviews: Repository<EligibilityReview>,
+    @Optional() private readonly downstreamHandoff?: EligibilityDownstreamHandoffService,
+    @Optional() @Inject(forwardRef(() => DemoRunService)) private readonly demoRun?: DemoRunService,
   ) {}
 
   status() {
@@ -91,6 +103,10 @@ export class EligibilityService {
   }
 
   scenarioAllowed(requested: string | undefined, visit: Visit): string {
+    if (isDemoRunEnabled()) {
+      const demoScenario = resolveDemoPayerScenario(visit.patient?.emiratesId);
+      if (demoScenario && MOCK_SCENARIOS.has(demoScenario)) return demoScenario;
+    }
     if (!this.qaScenariosEnabled()) return 'eligible';
     const marker = 'MEDEXA-QA-SCENARIO-';
     const planName = visit.coverage?.planName ?? '';
@@ -119,7 +135,9 @@ export class EligibilityService {
       return this.executeRun(manager, visit, actor, scenario, idempotencyKey ?? null);
     });
     await this.enqueueEdch(operation, tenantId, visitId);
-    return operation;
+    const withHandoff = await this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
+    await this.runDemoBootstrap(tenantId, visitId, withHandoff);
+    return withHandoff;
   }
 
   async current(tenantId: string, visitId: string): Promise<EligibilityResultDto> {
@@ -144,7 +162,7 @@ export class EligibilityService {
   }
 
   async resolve(tenantId: string, visitId: string, candidateId: string, actor: AuthenticatedUser, note: string): Promise<EligibilityResultDto> {
-    return this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const visit = await this.getVisit(tenantId, visitId, manager);
       const check = await manager.getRepository(EligibilityCheck).findOne({ where: { tenantId, visitId, isCurrent: true }, order: { createdAt: 'DESC' } });
       if (!check || check.outcome !== EligibilityOutcome.AMBIGUOUS) throw new EligibilityError('NOT_AMBIGUOUS', 'The current result is not ambiguous.', 409);
@@ -159,7 +177,7 @@ export class EligibilityService {
         completedAt: new Date(), explanation: 'Reviewer selected the matching payer candidate; deterministic checks were re-evaluated.',
       });
       await manager.getRepository(EligibilityCheck).save(check);
-      visit.eligibilityState = EligibilityOutcome.ELIGIBLE;
+      visit.eligibilityState = persistVisitEligibilityState(EligibilityOutcome.ELIGIBLE) as EligibilityOutcome;
       visit.eligibilityReference = check.id;
       await manager.getRepository(Visit).save(visit);
       await manager.getRepository(EligibilityReview).update(
@@ -169,10 +187,11 @@ export class EligibilityService {
       await this.refreshFhir(check, visit, manager);
       return this.mapResult(check, manager);
     });
+    return this.attachDownstreamHandoff(tenantId, visitId, actor, result);
   }
 
   async bypass(tenantId: string, visitId: string, justification: string, actor: AuthenticatedUser): Promise<Record<string, unknown>> {
-    return this.dataSource.transaction(async (manager) => {
+    const bypassResult = await this.dataSource.transaction(async (manager) => {
       const visit = await this.getVisit(tenantId, visitId, manager);
       if (visit.visitType !== VisitType.EMERGENCY) throw new EligibilityError('EMERGENCY_ONLY', 'Eligibility bypass is limited to emergency Visits.', 409);
       if (justification.trim().length < 5) throw new EligibilityError('JUSTIFICATION_REQUIRED', 'A meaningful bypass justification is required.');
@@ -207,14 +226,21 @@ export class EligibilityService {
         reconciledAt: null, reconciliationCheckId: null, financialDisposition: '', financialNote: '',
       });
       await manager.getRepository(EligibilityBypass).save(bypass);
-      visit.eligibilityState = EligibilityOutcome.BYPASSED;
+      visit.eligibilityState = persistVisitEligibilityState(EligibilityOutcome.BYPASSED) as EligibilityOutcome;
       visit.bypassReason = justification.trim();
       // WP-168: Visit stores the EligibilityCheck id that authorized progression.
       visit.eligibilityReference = check.id;
       await manager.getRepository(Visit).save(visit);
       await this.createRouting(manager, visit, check);
-      return mapBypass(bypass);
+      return { bypass: mapBypass(bypass), checkId: check.id };
     });
+    const handoff = await this.runDownstreamHandoff(tenantId, visitId, actor, {
+      id: bypassResult.checkId,
+      outcome: EligibilityOutcome.BYPASSED,
+      authRequired: null,
+      department: undefined,
+    });
+    return { ...bypassResult.bypass, downstreamHandoff: handoff };
   }
 
   async reconcile(tenantId: string, visitId: string, actor: AuthenticatedUser, scenario?: string): Promise<EligibilityOperationResult> {
@@ -233,7 +259,9 @@ export class EligibilityService {
       return operation;
     });
     await this.enqueueEdch(operation, tenantId, visitId);
-    return operation;
+    const withHandoff = await this.attachDownstreamHandoff(tenantId, visitId, actor, operation);
+    await this.runDemoBootstrap(tenantId, visitId, withHandoff);
+    return withHandoff;
   }
 
   async reviewerInbox(tenantId: string): Promise<Array<Record<string, unknown>>> {
@@ -348,7 +376,7 @@ export class EligibilityService {
       })));
     }
     await this.createRouting(manager, visit, check);
-    visit.eligibilityState = outcome;
+    visit.eligibilityState = persistVisitEligibilityState(outcome) as EligibilityOutcome;
     // WP-168: store the department-scoped EligibilityCheck id on the Visit for
     // audit and later Case/Claim handoff (not a payer cache key).
     visit.eligibilityReference = check.id;
@@ -433,6 +461,77 @@ export class EligibilityService {
     check.fhirProjection = response;
     check.fhirCoverageEligibilityResponseId = String(response.id);
     await manager.getRepository(EligibilityCheck).save(check);
+  }
+
+  private async runDemoBootstrap(
+    tenantId: string,
+    visitId: string,
+    result: EligibilityResultDto,
+  ): Promise<void> {
+    if (!this.demoRun?.enabled()) return;
+    const visit = await this.getVisit(tenantId, visitId);
+    const boot = await this.demoRun.onEligibilityCompleted({
+      tenantId,
+      visitId,
+      eligibilityCheckId: result.id,
+      outcome: result.outcome,
+      emiratesId: visit.patient?.emiratesId,
+    });
+    if (boot.caseId && !result.caseId) {
+      (result as EligibilityResultDto).caseId = boot.caseId;
+    }
+  }
+
+  private async attachDownstreamHandoff<T extends EligibilityResultDto>(
+    tenantId: string,
+    visitId: string,
+    actor: AuthenticatedUser,
+    result: T,
+  ): Promise<T & { downstreamHandoff: EligibilityDownstreamHandoffResult | null }> {
+    const handoff = await this.runDownstreamHandoff(tenantId, visitId, actor, {
+      id: result.id,
+      outcome: result.outcome,
+      authRequired: result.authRequired,
+      department: result.department,
+    });
+    return {
+      ...result,
+      caseId: handoff?.caseId ?? result.caseId,
+      downstreamHandoff: handoff,
+    };
+  }
+
+  private async runDownstreamHandoff(
+    tenantId: string,
+    visitId: string,
+    actor: AuthenticatedUser,
+    check: {
+      id: string;
+      outcome: string;
+      authRequired: boolean | null | undefined;
+      department?: string;
+    },
+  ): Promise<EligibilityDownstreamHandoffResult | null> {
+    if (!this.downstreamHandoff) return null;
+    const visit = await this.getVisit(tenantId, visitId);
+    const coverage = visit.coverage as Coverage | null;
+    // Canonical Prisma Visit sync is mandatory; EligibilityError
+    // CANONICAL_ELIGIBILITY_SYNC_FAILED must propagate (not swallowed as BLOCKED).
+    return this.downstreamHandoff.execute({
+      tenantId,
+      visitId,
+      eligibilityCheckId: check.id,
+      outcome: check.outcome,
+      department: check.department ?? visit.department,
+      authRequired: check.authRequired ?? null,
+      coverageId: visit.coverageId,
+      payerId: coverage?.payerId ?? null,
+      patientId: visit.patientId,
+      facilityId: visit.facilityId,
+      requestedCptCode: visit.requestedCptCode,
+      serviceDescription: visit.serviceDescription,
+      actorUserId: actor.id,
+    });
   }
 
   private assertFhir(resource: Record<string, unknown>): void {

@@ -3,10 +3,11 @@
  * Claim Submission persistence + API status mapping:
  *   ./claim-submission/status-mapping.ts
  */
+/** LLD §6.8 / SOW Group L — Shadow | Assist | Autonomous per agent × payer. */
 export enum AgentMode {
-  AUTOMATIC = 'AUTOMATIC',
-  ASSISTED = 'ASSISTED',
-  MANUAL = 'MANUAL',
+  SHADOW = 'SHADOW',
+  ASSIST = 'ASSIST',
+  AUTONOMOUS = 'AUTONOMOUS',
 }
 
 export enum DecisionOutcome {
@@ -23,6 +24,27 @@ export enum ClaimLifecycleStage {
   SUBMISSION = 'SUBMISSION',
   RECONCILIATION = 'RECONCILIATION',
   APPEALS = 'APPEALS',
+}
+
+/**
+ * HLD §5.4 / SOW WP-62–68 — Pre-authorization pipeline stages.
+ * Each stage maps to a WP activity the pre-auth agent runs in sequence.
+ */
+export enum PreauthLifecycleStage {
+  /** WP-62 — policy-table lookup (deterministic, no model). */
+  REQUIREMENT_DETERMINATION = 'REQUIREMENT_DETERMINATION',
+  /** WP-63–65 — three-layer rule evaluation (Medexa → Regulatory → Learned). */
+  ASSESS = 'ASSESS',
+  /** WP-66/67 — narrative drafting + scoring. */
+  DRAFT_NARRATIVE = 'DRAFT_NARRATIVE',
+  /** WP-68 — ClaimResponse assembly + PriorRequest XML. */
+  BUILD_PACKET = 'BUILD_PACKET',
+  /** WP-68 — submission to payer. */
+  SUBMIT = 'SUBMIT',
+  /** WP-68 — ingesting decision. */
+  INGEST_DECISION = 'INGEST_DECISION',
+  /** WP-69 — routed to human reviewer via waitForTaskToken. */
+  HUMAN_REVIEW = 'HUMAN_REVIEW',
 }
 
 export {

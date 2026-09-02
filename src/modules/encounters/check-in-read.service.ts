@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { hashPhi } from '../../infrastructure/database/phi-crypto';
+import { findPatientRowByEmiratesId } from '../../modules/patients/utils/emirates-id-lookup.util';
 import { EligibilityError } from '../eligibility/eligibility.error';
 import { Coverage } from './entities/coverage.entity';
 import { Facility } from './entities/facility.entity';
@@ -40,9 +40,7 @@ export class CheckInReadService {
     tenantId: string,
     emiratesId: string,
   ): Promise<CheckInPatientResponse> {
-    const patient = await this.patients.findOne({
-      where: { tenantId, emiratesIdHash: hashPhi(emiratesId.trim()) },
-    });
+    const patient = await findPatientRowByEmiratesId(this.patients, tenantId, emiratesId);
     if (!patient) {
       throw new EligibilityError(
         'PATIENT_NOT_FOUND',

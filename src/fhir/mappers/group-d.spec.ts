@@ -1,6 +1,6 @@
 import { DiagnosisType } from '@prisma/client';
 import { caseToFhirClaim } from '../mappers/claim.mapper';
-import { patientToFhir, fhirToPatientFields } from './patient.mapper';
+import { patientToFhir, fhirToPatientFields, type PatientRow } from './patient.mapper';
 import { coverageToFhir, fhirToCoverageFields } from './coverage.mapper';
 import { encounterToFhir } from './encounter.mapper';
 import { conditionToFhir, fhirToDiagnosisFields } from './condition.mapper';
@@ -21,16 +21,24 @@ describe('Group D FHIR (WP-32/33/35/37/39/40/41)', () => {
       mrn: 'MRN-1',
       emiratesId: '784-1990-1234567-1',
       fullName: 'Aisha Al Mansoori',
+      emiratesIdEnc: Buffer.from('enc'),
+      emiratesIdHash: 'hash-pat-1',
+      fullNameEnc: Buffer.from('name'),
+      source: 'SCRIBE',
+      createdBy: '',
+      updatedBy: '',
+      fhirPatientId: null,
+      contactPhoneEnc: null,
+      passportNumberEnc: null,
       createdAt: new Date('2026-01-01'),
       updatedAt: new Date('2026-01-01'),
       deletedAt: null,
       gender: 'Female',
       dateOfBirth: '1990-05-01',
-      contactPhone: '+971501234567',
       contactEmail: 'aisha@example.com',
       city: 'Dubai',
       nationality: 'AE',
-    };
+    } as PatientRow;
 
     it('maps DB → FHIR with identifiers and contact', () => {
       const fhir = patientToFhir(patient);

@@ -55,6 +55,14 @@ export interface RemittanceEntity {
   receivedAt: Date;
   parseStatus: ParseStatus;
   parseError?: string | null;
+  /** Doc era extras for round-trip into agent input (quantity/type/start + parseErrors). */
+  eraMeta?: {
+    parseErrors?: string[];
+    lines?: Record<
+      string,
+      { quantity?: number | null; type?: string | null; start?: string | null }
+    >;
+  } | null;
   createdAt: Date;
   updatedAt: Date;
   lines?: RemitLineEntity[];
@@ -82,11 +90,31 @@ export interface ReconciliationEntity {
   explanation?: string | null;
   riskFlags?: string[];
   citedRuleIds?: string[];
-  humanReviewStatus?: 'pending' | 'accepted' | 'rejected' | null;
+  humanReviewStatus?: 'pending' | 'accepted' | 'rejected' | 'escalated' | null;
   humanDecision?: string | null;
   overrideReason?: string | null;
   reviewedById?: string | null;
   reviewedAt?: Date | null;
+  /** Stored agent actions for Assist Accept replay (also in AgentDecision.inputsRef.actions). */
+  pendingActions?: {
+    shouldPost: boolean;
+    varianceCase: {
+      amountAed: number;
+      reasonCode: string;
+      denialCodeId: string | null;
+      reason: string;
+    } | null;
+    denialHandoff: {
+      claimId: string;
+      caseId: string;
+      payerId: string;
+      amountAed: number;
+      denialCode: string;
+      denialReason: string;
+      reasonCode: string;
+      remittanceId: string;
+    } | null;
+  } | null;
   remittance?: RemittanceEntity | null;
   variances?: VarianceEntity[];
   exceptions?: ReconExceptionEntity[];
@@ -104,6 +132,8 @@ export interface VarianceEntity {
   reasonCode: VarianceReasonCode;
   status: VarianceStatus;
   ownerId?: string | null;
+  /** Display name persisted in Variance.createdBy when no AppUser UUID owner. */
+  ownerDisplayName?: string | null;
   dueAt?: Date | null;
   resolvedAed?: number | null;
   resolvedAt?: Date | null;

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject, Optional, forwardRef } from '@nestjs/common';
 import { ClaimAssemblyService } from './services/claim-assembly.service';
 import { BrvrScrubService } from './services/brvr-scrub.service';
 import {
@@ -19,6 +19,7 @@ import {
   serializeSubmissionAttempts,
   type SubmissionRow,
 } from './serializers/submission.serializer';
+import { DemoRunService } from '../demo_run/demo-run.service';
 
 export interface PreviewXmlResult {
   xml: string;
@@ -34,6 +35,7 @@ export class ClaimSubmissionService {
     private readonly xml: ClaimSubmissionXmlService,
     private readonly signing: ClaimSigningService,
     private readonly pipeline: ClaimPipelineService,
+    @Optional() @Inject(forwardRef(() => DemoRunService)) private readonly demoRun?: DemoRunService,
   ) {}
 
   status() {
@@ -53,12 +55,9 @@ export class ClaimSubmissionService {
   }
 
   async runScrub(caseId: string, actor = 'system', tenantId?: string): Promise<ScrubResultDto> {
-    const submission = await this.assembly.latestSubmission(caseId, tenantId);
-    if (!submission) {
-      throw notFoundError(
-        'No claim submission for this case yet. Assemble it first (POST .../submission).',
-      );
-    }
+    const existing = await this.assembly.latestSubmission(caseId, tenantId);
+    const submission =
+      existing ?? (await this.assembly.assembleClaimSubmission(caseId, actor, tenantId));
 
     const caseRow = await this.assembly.loadCaseContext(caseId, tenantId);
     const queryBlockers = openDocumentationQueryBlockers(caseRow);
@@ -148,8 +147,10 @@ export class ClaimSubmissionService {
     return { data: row ? serializeSubmissionAttempts(row) : [] };
   }
 
-  captureAcknowledgement(caseId: string, actor = 'system', tenantId?: string) {
-    return this.pipeline.captureAcknowledgement(caseId, actor, tenantId);
+  async captureAcknowledgement(caseId: string, actor = 'system', tenantId?: string) {
+    const result = await this.pipeline.captureAcknowledgement(caseId, actor, tenantId);
+    await this.demoRun?.onClaimAcknowledged(caseId, tenantId);
+    return result;
   }
 
   captureRejection(caseId: string, actor = 'system', tenantId?: string) {

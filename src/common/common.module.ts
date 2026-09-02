@@ -4,6 +4,7 @@ import { PrismaModule } from '../infrastructure/prisma/prisma.module';
 import { HttpExceptionFilter } from './filters/http-exception.filter';
 import { RequestIdInterceptor } from './interceptors/request-id.interceptor';
 import { TenantContextInterceptor } from './interceptors/tenant.interceptor';
+import { EligibilityQaIngressMiddleware } from './tenancy/eligibility-qa-ingress.middleware';
 import { TenancyService } from './tenancy/tenancy.service';
 import { TenantContextMiddleware } from './tenancy/tenant-context.middleware';
 
@@ -12,10 +13,15 @@ import { TenantContextMiddleware } from './tenancy/tenant-context.middleware';
   providers: [
     TenancyService,
     TenantContextMiddleware,
+    EligibilityQaIngressMiddleware,
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TenantContextInterceptor },
   ],
-  exports: [TenancyService, TenantContextMiddleware],
+  exports: [
+    TenancyService,
+    TenantContextMiddleware,
+    EligibilityQaIngressMiddleware,
+  ],
 })
 export class CommonModule {}

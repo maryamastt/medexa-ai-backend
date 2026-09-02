@@ -108,9 +108,11 @@ function checkEclVr043(
 export class BrvrScrubService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Seed mock BRVR rules (ledger item #2). Idempotent upsert. */
+  /** Seed mock BRVR rules (ledger item #2). Official `local=false` rows are never overwritten. */
   async ensureMockBrvrRules(): Promise<void> {
     for (const rule of MOCK_BRVR_RULES) {
+      const existing = await this.prisma.brvrRule.findUnique({ where: { eclVrId: rule.eclVrId } });
+      if (existing && !existing.local) continue;
       await this.prisma.brvrRule.upsert({
         where: { eclVrId: rule.eclVrId },
         create: {

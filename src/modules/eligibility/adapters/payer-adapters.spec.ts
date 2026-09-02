@@ -5,7 +5,7 @@ import { PayerLookupPayload } from './payer-adapter';
 describe('Eligibility payer adapters', () => {
   const mock = new MockPayerAdapter();
 
-  it('ports every Django mock scenario vocabulary entry', () => {
+  it('covers every mock scenario vocabulary entry', () => {
     expect([...MOCK_SCENARIOS].sort()).toEqual([
       'auth_required', 'demographic_mismatch', 'eligible', 'expired_coverage', 'inactive_member',
       'missing_benefit_value', 'multiple_records', 'partial_demographics', 'payer_failure',

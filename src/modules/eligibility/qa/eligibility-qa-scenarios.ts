@@ -1,5 +1,13 @@
 import { VisitType } from '../eligibility.types';
 
+/**
+ * In-repo Eligibility QA scenario definitions.
+ *
+ * This file is the single source of truth in this worktree for synthetic
+ * Eligibility QA patients/coverages mapped to production RCM references
+ * (RCM-SCN-001, 002, 025, 026). There is no separate production RCM JSON
+ * fixture checked into this repository.
+ */
 export type EligibilityQaScenarioKey =
   | 'ELIGIBLE'
   | 'NOT_ELIGIBLE'

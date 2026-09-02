@@ -3,16 +3,11 @@ import { IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
 import { TransformResolution } from '../compat';
 import { VarianceStatus } from '../enums';
 
-export enum VarianceResolutionOutcome {
-  RECOVERED = 'RECOVERED',
-  WRITTEN_OFF = 'WRITTEN_OFF',
-}
-
 export class ResolveVarianceDto {
   @ApiProperty({
-    description: 'Variance resolution outcome (RECOVERED / WRITTEN_OFF, or Django recovered / written_off)',
-    enum: VarianceResolutionOutcome,
-    example: VarianceResolutionOutcome.RECOVERED,
+    description: 'Variance resolution outcome (RECOVERED / WRITTEN_OFF, or legacy recovered / written_off)',
+    enum: [VarianceStatus.RECOVERED, VarianceStatus.WRITTEN_OFF],
+    example: VarianceStatus.RECOVERED,
   })
   @TransformResolution()
   @IsEnum(VarianceStatus)
@@ -22,6 +17,16 @@ export class ResolveVarianceDto {
   @IsNumber()
   @IsOptional()
   resolvedAed?: number;
+
+  /** FE snake_case alias for resolvedAed */
+  @IsNumber()
+  @IsOptional()
+  resolved_amount?: number;
+
+  /** FE alias — mapped via TransformResolution when resolution is unset */
+  @IsString()
+  @IsOptional()
+  outcome?: string;
 
   @ApiPropertyOptional({ description: 'Resolution explanation / audit notes', example: 'Payer reprocessed and paid in full' })
   @IsString()

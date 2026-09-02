@@ -1,5 +1,5 @@
 {
-  "source": "Django apps/eligibility/visit_services.py::_checks/_deterministic_outcome/_score",
+  "source": "backend/src/modules/eligibility/visit_services parity fixtures",
   "contractVersion": 1,
   "canonicalVisit": {
     "registeredOn": "2026-08-20",

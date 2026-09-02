@@ -11,7 +11,7 @@ import {
   MOCK_SIGNING_ALGORITHM,
   signClaimSubmissionXml,
 } from './claim-signing.service';
-import { renderClaimSubmissionXml, submissionFieldsFromCase } from './claim-submission-xml.service';
+import { renderClaimSubmissionXml, submissionFieldsFromCase, type XmlCaseContext } from './claim-submission-xml.service';
 
 const FIXED_NOW = new Date('2026-08-24T08:30:00.000Z');
 
@@ -29,6 +29,7 @@ function approvedCase() {
     encounterId: 'enc-1',
     status: CaseStatus.Approved,
     submissionStatus: 'NotReady' as never,
+    eligibilityReference: '22222222-2222-4222-a222-222222222222',
     createdAt: FIXED_NOW,
     updatedAt: FIXED_NOW,
     deletedAt: null,
@@ -37,7 +38,12 @@ function approvedCase() {
     tenant: {
       id: tenantId,
       name: 'Sign Test',
+      status: 'active',
+      slug: 'sign-test',
+      region: 'AE-DU',
       facilityLicense: 'DHA-F-9998887',
+      kmsKeyArn: null,
+      settings: {},
       createdAt: FIXED_NOW,
       updatedAt: FIXED_NOW,
       deletedAt: null,
@@ -46,6 +52,7 @@ function approvedCase() {
       id: 'payer-1',
       payerCode: 'PAYER-SIGN',
       name: 'Payer',
+      type: 'INSURANCE',
       license: null,
       active: true,
       createdAt: FIXED_NOW,
@@ -58,6 +65,20 @@ function approvedCase() {
       mrn: 'MRN-SIGN-1',
       emiratesId: '784-1990-3333333-1',
       fullName: 'Test Patient',
+      emiratesIdEnc: Buffer.from('enc'),
+      emiratesIdHash: 'hash-sign-1',
+      fullNameEnc: Buffer.from('name'),
+      source: 'SCRIBE',
+      fhirPatientId: null,
+      contactPhoneEnc: null,
+      contactEmail: null,
+      passportNumberEnc: null,
+      gender: null,
+      nationality: null,
+      city: null,
+      dateOfBirth: null,
+      createdBy: '',
+      updatedBy: '',
       createdAt: FIXED_NOW,
       updatedAt: FIXED_NOW,
       deletedAt: null,
@@ -75,6 +96,8 @@ function approvedCase() {
       startAt: FIXED_NOW,
       endAt: null,
       attestedAt: null,
+      presentingComplaintEnc: null,
+      fhirEncounterId: null,
       version: 1,
       createdAt: FIXED_NOW,
       updatedAt: FIXED_NOW,
@@ -97,6 +120,7 @@ function approvedCase() {
       id: 'visit-1',
       tenantId,
       eligibilityState: 'Eligible' as never,
+      eligibilityReference: '22222222-2222-4222-a222-222222222222',
       createdAt: FIXED_NOW,
       updatedAt: FIXED_NOW,
       deletedAt: null,
@@ -135,6 +159,11 @@ function approvedCase() {
         authRequired: false,
         docReady: true,
         priorAuthorizationId: null,
+        modifier: null,
+        diagnosisRefs: [],
+        authDecision: null,
+        requestedAmountAed: null,
+        approvedAmountAed: null,
         createdAt: FIXED_NOW,
         updatedAt: FIXED_NOW,
         deletedAt: null,
@@ -144,7 +173,7 @@ function approvedCase() {
       },
     ],
     documentationQueries: [],
-  };
+  } as unknown as XmlCaseContext;
 }
 
 describe('claim-signing.service (WP-74)', () => {

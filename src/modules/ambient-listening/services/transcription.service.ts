@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
+import { TranscribeService } from '../../../infrastructure/transcribe/transcribe.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { S3ClientService } from '../../../infrastructure/storage/s3.client';
 import {
@@ -13,12 +14,13 @@ import {
   ScribeSessionType,
 } from '../ambient-listening.enums';
 import { CompleteTranscriptionDto } from '../dto/complete-transcription.dto';
+import { ScribeAudioService } from './scribe-audio.service';
 
 const STREAM_TTL_SECONDS = 3600;
 
 /**
  * WP-28 — Live encounter transcription capture.
- * STT is stubbed (foundation); swap streamToSTT / finalizeSTT later for AWS Transcribe.
+ * Uses S3 for audio retention and Amazon Transcribe when configured.
  */
 @Injectable()
 export class TranscriptionService {
@@ -28,6 +30,8 @@ export class TranscriptionService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly s3: S3ClientService,
+    private readonly scribeAudio: ScribeAudioService,
+    private readonly transcribe: TranscribeService,
   ) {}
 
   async initializeStreamingSession(params: {
@@ -81,26 +85,41 @@ export class TranscriptionService {
       data: {
         sessionId: session.id,
         streamToken,
-        transcriptionEndpoint: this.getTranscriptionEndpoint(),
+        transcriptionEndpoint: this.getTranscriptionEndpoint(session.id),
         expiresIn: STREAM_TTL_SECONDS,
       },
     };
   }
 
-  /**
-   * Optional chunk path for future streaming STT.
-   * Foundation: acknowledge only; partial transcript not required.
-   */
   async receiveAudioChunk(
     sessionId: string,
     chunkSequence: number,
-    _audioBuffer?: Buffer,
+    audioBuffer?: Buffer,
+    contentType = 'audio/webm',
+    streamToken?: string,
   ) {
-    const session = await this.requireActiveSession(sessionId);
-    this.logger.debug(
-      `[WP-28] Audio chunk ${chunkSequence} ack session=${session.id}`,
+    const session = await this.requireActiveSession(sessionId, streamToken);
+    if (!audioBuffer?.length) {
+      return {
+        received: true as const,
+        partialTranscript: undefined as string | undefined,
+      };
+    }
+
+    await this.scribeAudio.storeChunk(
+      session.id,
+      session.tenantId,
+      chunkSequence,
+      audioBuffer,
+      contentType,
     );
-    return { received: true as const, partialTranscript: undefined as string | undefined };
+    this.logger.debug(
+      `[WP-28] Audio chunk ${chunkSequence} stored session=${session.id}`,
+    );
+    return {
+      received: true as const,
+      partialTranscript: undefined as string | undefined,
+    };
   }
 
   async finalizeTranscription(
@@ -109,11 +128,21 @@ export class TranscriptionService {
   ) {
     const session = await this.requireActiveSession(sessionId);
 
-    const stt = await this.finalizeSTT(sessionId, body);
+    const inlineAudio = this.decodeBase64(body?.audioContentBase64);
+    const assembled = await this.scribeAudio.assembleRecording({
+      sessionId: session.id,
+      tenantId: session.tenantId,
+      inlineAudio: inlineAudio ?? undefined,
+      contentType: body?.audioContentType,
+    });
+
+    const stt = await this.finalizeSTT(sessionId, body, assembled);
     const cleaned = this.cleanTranscript(stt.transcript);
-    const audioBucketKey = await this.s3.getObjectKeyHint(
-      `scribe-audio/${session.tenantId}/${session.id}`,
-    );
+    const audioBucketKey =
+      assembled?.s3Uri ??
+      (assembled
+        ? await this.s3.getObjectKeyHint(assembled.s3Key)
+        : null);
 
     const updated = await this.prisma.scribeSession.update({
       where: { id: session.id },
@@ -129,6 +158,8 @@ export class TranscriptionService {
       },
     });
 
+    this.scribeAudio.clearSession(session.id);
+
     this.logger.log(
       `[WP-28] Transcription complete session=${sessionId} chars=${cleaned.length}`,
     );
@@ -140,6 +171,8 @@ export class TranscriptionService {
         transcriptLength: cleaned.length,
         duration: stt.duration,
         confidence: stt.confidence,
+        audioStored: Boolean(assembled?.s3Uri),
+        transcribed: stt.transcribed,
         nextStep: 'SOAP note generation in progress (WP-29)',
       },
       transcript: cleaned,
@@ -198,7 +231,10 @@ export class TranscriptionService {
     });
   }
 
-  private async requireActiveSession(sessionId: string) {
+  private async requireActiveSession(
+    sessionId: string,
+    streamToken?: string,
+  ) {
     const session = await this.getSession(sessionId);
     if (!session) {
       throw new NotFoundException(`Scribe session ${sessionId} not found`);
@@ -211,29 +247,67 @@ export class TranscriptionService {
     if (session.streamExpiresAt && new Date() > session.streamExpiresAt) {
       throw new BadRequestException(`Session ${sessionId} stream token expired`);
     }
+    if (
+      streamToken &&
+      session.streamToken &&
+      streamToken !== session.streamToken
+    ) {
+      throw new BadRequestException('Invalid stream token');
+    }
     return session;
   }
 
-  private getTranscriptionEndpoint(): string {
-    return (
+  private getTranscriptionEndpoint(sessionId: string): string {
+    const template =
       this.config.get<string>('STT_STREAM_ENDPOINT') ||
       this.config.get<string>('AWS_TRANSCRIBE_STREAM_ENDPOINT') ||
-      '/api/v1/scribe/sessions/{sessionId}/chunks'
-    );
+      '/api/v1/scribe/sessions/{sessionId}/chunks';
+    return template.replace('{sessionId}', sessionId);
   }
 
-  /** Stub STT finalize — replace with AWS Transcribe later. */
   private async finalizeSTT(
     sessionId: string,
-    body?: CompleteTranscriptionDto,
-  ): Promise<{ transcript: string; duration: number; confidence: number }> {
+    body: CompleteTranscriptionDto | undefined,
+    assembled: Awaited<
+      ReturnType<ScribeAudioService['assembleRecording']>
+    > | null,
+  ): Promise<{
+    transcript: string;
+    duration: number;
+    confidence: number;
+    transcribed: boolean;
+  }> {
     if (body?.transcriptOverride?.trim()) {
       return {
         transcript: body.transcriptOverride.trim(),
-        duration: body.durationSeconds ?? 0,
+        duration: body?.durationSeconds ?? 0,
         confidence: 1,
+        transcribed: false,
       };
     }
+
+    if (assembled?.s3Uri && this.transcribe.isConfigured()) {
+      const result = await this.transcribe.transcribeMediaFile({
+        sessionId,
+        mediaUri: assembled.s3Uri,
+        mediaFormat: assembled.mediaFormat,
+      });
+      if (result?.transcript?.trim()) {
+        return {
+          transcript: result.transcript,
+          duration: body?.durationSeconds ?? 0,
+          confidence: result.confidence,
+          transcribed: !result.stub,
+        };
+      }
+    }
+
+    if (assembled?.buffer?.length) {
+      this.logger.warn(
+        `[WP-28] Audio captured for session=${sessionId} but Transcribe is unavailable — using stub transcript`,
+      );
+    }
+
     return {
       transcript: [
         'Clinician: What brings you in today?',
@@ -244,7 +318,17 @@ export class TranscriptionService {
       ].join('\n'),
       duration: body?.durationSeconds ?? 120,
       confidence: 0.85,
+      transcribed: false,
     };
+  }
+
+  private decodeBase64(value?: string): Buffer | null {
+    if (!value?.trim()) return null;
+    try {
+      return Buffer.from(value, 'base64');
+    } catch {
+      throw new BadRequestException('audioContentBase64 is not valid base64');
+    }
   }
 
   private cleanTranscript(raw: string): string {

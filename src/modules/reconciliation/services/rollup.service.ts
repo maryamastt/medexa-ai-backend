@@ -61,16 +61,7 @@ export class RollupService {
 
     for (const severity of this.STATUS_SEVERITY_ORDER) {
       if (statuses.includes(severity)) {
-        switch (severity) {
-          case RemitLineStatus.UNMATCHED:
-            return ReconStatus.UNMATCHED;
-          case RemitLineStatus.SHORT_PAID:
-            return ReconStatus.SHORT_PAID;
-          case RemitLineStatus.UNDERPAID:
-            return ReconStatus.UNDERPAID;
-          case RemitLineStatus.MATCHED:
-            return ReconStatus.MATCHED;
-        }
+        return severity;
       }
     }
 

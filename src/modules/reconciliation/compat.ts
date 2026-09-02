@@ -1,7 +1,7 @@
 import { Transform } from 'class-transformer';
 import { ReconExceptionResolutionKind, VarianceReasonCode, VarianceStatus } from './enums';
 
-/** Map Django title-case / snake / label reason codes onto Nest enums. */
+/** Map legacy title-case / snake / label reason codes onto Nest enums. */
 export function coerceVarianceReasonCode(raw?: string | null): VarianceReasonCode | undefined {
   if (!raw) return undefined;
   const key = raw.trim().toLowerCase().replace(/[-_\s]/g, '');

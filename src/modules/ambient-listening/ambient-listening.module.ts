@@ -4,9 +4,11 @@ import { PrismaModule } from '../../infrastructure/database/prisma.module';
 import { BedrockModule } from '../../infrastructure/bedrock/bedrock.module';
 import { DeidentificationModule } from '../../infrastructure/deidentification/deidentification.module';
 import { StorageModule } from '../../infrastructure/storage/storage.module';
+import { TranscribeModule } from '../../infrastructure/transcribe/transcribe.module';
 import { AmbientListeningController } from './ambient-listening.controller';
 import { ScribeSessionController } from './scribe-session.controller';
 import { AmbientListeningService } from './ambient-listening.service';
+import { ScribeAudioService } from './services/scribe-audio.service';
 import { TranscriptionService } from './services/transcription.service';
 import { SoapGenerationService } from './services/soap-generation.service';
 
@@ -21,15 +23,18 @@ import { SoapGenerationService } from './services/soap-generation.service';
     BedrockModule,
     DeidentificationModule,
     StorageModule,
+    TranscribeModule,
   ],
   controllers: [AmbientListeningController, ScribeSessionController],
   providers: [
     AmbientListeningService,
+    ScribeAudioService,
     TranscriptionService,
     SoapGenerationService,
   ],
   exports: [
     AmbientListeningService,
+    ScribeAudioService,
     TranscriptionService,
     SoapGenerationService,
   ],

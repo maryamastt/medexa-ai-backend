@@ -92,10 +92,10 @@ export class PatientsService {
   private rowToEntity(row: {
     id: string;
     tenantId: string;
-    emiratesIdEnc: Buffer | Uint8Array;
+    emiratesIdEnc?: Buffer | Uint8Array | null;
     emiratesIdHash: string;
     mrn?: string | null;
-    fullNameEnc: Buffer | Uint8Array;
+    fullNameEnc?: Buffer | Uint8Array | null;
     dateOfBirth?: Date | null;
     gender?: string | null;
     nationality?: string | null;
@@ -114,10 +114,10 @@ export class PatientsService {
     return {
       id: row.id,
       tenantId: row.tenantId,
-      emiratesIdEnc: Buffer.from(row.emiratesIdEnc),
+      emiratesIdEnc: Buffer.from(row.emiratesIdEnc ?? Buffer.alloc(0)),
       emiratesIdHash: row.emiratesIdHash,
       mrn: row.mrn,
-      fullNameEnc: Buffer.from(row.fullNameEnc),
+      fullNameEnc: Buffer.from(row.fullNameEnc ?? Buffer.alloc(0)),
       dateOfBirth: row.dateOfBirth,
       gender: (row.gender as PatientEntity['gender']) ?? null,
       nationality: row.nationality,
@@ -335,7 +335,7 @@ export class PatientsService {
           emiratesIdHash: entity.emiratesIdHash,
           mrn: entity.mrn ?? '',
           fullNameEnc: this.asBytes(entity.fullNameEnc)!,
-          dateOfBirth: entity.dateOfBirth,
+          dateOfBirth: entity.dateOfBirth ?? undefined,
           gender: entity.gender,
           nationality: entity.nationality,
           contactPhoneEnc: this.asBytes(entity.contactPhoneEnc),
@@ -413,6 +413,7 @@ export class PatientsService {
           select: PATIENT_PERSISTED_SELECT,
         });
         const match = all.find((p) => {
+          if (!p.emiratesIdEnc) return false;
           const decrypted = decryptField(Buffer.from(p.emiratesIdEnc));
           const tokenDigest = hashValue(`${tenantId}|EMIRATES_ID|${decrypted}`);
           return `tok_${tokenDigest.slice(0, 16)}` === dto.token;

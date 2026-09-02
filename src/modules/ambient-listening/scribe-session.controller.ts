@@ -15,6 +15,7 @@ import { AttestSoapNoteDto } from './dto/attest-soap-note.dto';
 import { CompleteTranscriptionDto } from './dto/complete-transcription.dto';
 import { StartScribeSessionDto } from './dto/start-scribe-session.dto';
 import { UpdateSoapNoteDto } from './dto/update-soap-note.dto';
+import { UploadAudioChunkDto } from './dto/upload-audio-chunk.dto';
 import { SoapGenerationService } from './services/soap-generation.service';
 import { TranscriptionService } from './services/transcription.service';
 
@@ -50,6 +51,26 @@ export class ScribeSessionController {
       clinicianId: body.clinicianId,
       sessionType: body.sessionType,
     });
+  }
+
+  @Post('scribe/sessions/:sessionId/chunks')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'WP-28: Upload an audio chunk for a scribe session' })
+  @ApiHeader({ name: 'x-stream-token', required: false })
+  @ApiBody({ type: UploadAudioChunkDto })
+  async uploadChunk(
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Body() body: UploadAudioChunkDto,
+    @Headers('x-stream-token') streamToken?: string,
+  ) {
+    const buffer = Buffer.from(body.audioContentBase64, 'base64');
+    return this.transcription.receiveAudioChunk(
+      sessionId,
+      body.chunkSequence,
+      buffer,
+      body.audioContentType,
+      streamToken,
+    );
   }
 
   @Post('scribe/sessions/:sessionId/complete')

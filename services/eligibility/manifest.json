@@ -2,6 +2,6 @@
   "artifact": "Medexa Eligibility Phase 1 TypeScript parity scaffold",
   "phase": 1,
   "intendedRepoPath": "C:\\Users\\DELL\\medexa-ai-backend\\services\\eligibility",
-  "doesNotModifyExistingDjango": true,
+  "doesNotModifyExistingNestEligibility": true,
   "scope": ["types", "deterministic checks", "outcome resolver", "readiness score", "benefit null semantics", "parity tests"]
 }
