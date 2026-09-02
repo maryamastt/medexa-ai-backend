@@ -19,54 +19,10 @@ import { EligibilityReview } from '../entities/eligibility-review.entity';
 import { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
 import { hashPhi } from '../../../infrastructure/database/phi-crypto';
 import { persistVisitEligibilityState } from '../services/eligibility-outcome-sync';
+import { ensureAppUserRow, ensurePrismaTenantRow } from './eligibility-qa-db-sync';
 
 export { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
 const PERMISSIONS = ['eligibility:read', 'eligibility:run', 'eligibility:bypass', 'visits:write'] as const;
-
-async function ensurePrismaTenantRow(
-  manager: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
-  row: { id: string; name: string; slug: string; status: string },
-): Promise<void> {
-  // Prisma clinical tables FK to `tenant`; TypeORM accounts Tenant maps to `tenants`.
-  await manager.query(
-    `INSERT INTO tenant (id, name, slug, status, region, settings, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, 'me-central-1', '{}'::jsonb, NOW(), NOW())
-     ON CONFLICT (id) DO UPDATE SET
-       name = EXCLUDED.name,
-       slug = EXCLUDED.slug,
-       status = EXCLUDED.status,
-       updated_at = NOW()`,
-    [row.id, row.name, row.slug, row.status],
-  );
-}
-
-async function ensureAppUserRow(
-  manager: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
-  row: {
-    id: string;
-    tenantId: string;
-    cognitoSub: string;
-    email: string;
-    displayName: string;
-  },
-): Promise<string> {
-  const saved = (await manager.query(
-    `INSERT INTO app_user (
-      id, tenant_id, cognito_sub, email, display_name, status,
-      mfa_enabled, created_by, updated_by, created_at, updated_at
-    )
-    VALUES ($1, $2, $3, $4, $5, 'ACTIVE', false, 'eligibility-qa-seed', 'eligibility-qa-seed', NOW(), NOW())
-    ON CONFLICT (cognito_sub) DO UPDATE SET
-      tenant_id = EXCLUDED.tenant_id,
-      email = EXCLUDED.email,
-      display_name = EXCLUDED.display_name,
-      status = EXCLUDED.status,
-      updated_at = NOW()
-    RETURNING id::text AS id`,
-    [row.id, row.tenantId, row.cognitoSub, row.email, row.displayName],
-  )) as Array<{ id: string }>;
-  return saved[0]?.id ?? row.id;
-}
 
 @Injectable()
 export class EligibilityQaSeeder {

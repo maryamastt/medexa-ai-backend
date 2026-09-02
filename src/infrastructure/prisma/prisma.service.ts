@@ -76,7 +76,10 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   }
 
   get enabled(): boolean {
-    return isDatabaseConfigured(this.databaseSettings) && !process.env.JEST_WORKER_ID;
+    if (!isDatabaseConfigured(this.databaseSettings)) return false;
+    if (!process.env.JEST_WORKER_ID) return true;
+    // Real-DB integration specs opt in explicitly (see wp168 / eligibility-qa postgres).
+    return process.env.ELIGIBILITY_DB_TESTS === 'true';
   }
 
   /** True when Prisma is connected and tenantId is a UUID (safe for @db.Uuid columns). */
@@ -89,8 +92,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn('Prisma disabled (no database URL or running under Jest)');
       return;
     }
-    // Do not block Nest boot / ALB health checks on RDS IAM connect latency.
-    void this.connect();
+    await this.connect();
   }
 
   private async connect(): Promise<void> {
