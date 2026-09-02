@@ -1,5 +1,5 @@
-import * as idsys from '../../constants/identifier-systems';
-import * as codesys from '../../constants/code-systems';
+import * as idsys from '../constants/identifier-systems';
+import * as codesys from '../constants/code-systems';
 import { dump, tenantExtension } from '../types/base';
 import {
   CLAIM_RESPONSE_PROFILE_URL,
