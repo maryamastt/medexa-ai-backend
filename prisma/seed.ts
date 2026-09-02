@@ -91,9 +91,23 @@ function authDataSource(): DataSource {
 
 async function ensureDictCodes(): Promise<void> {
   await prisma.$executeRaw`
-    INSERT INTO dict_cpt (code, description, active)
-    VALUES ('99213', 'Office visit, established patient', true)
-    ON CONFLICT (code) DO UPDATE SET description = EXCLUDED.description, active = true
+    INSERT INTO dict_cpt (code, description, active, is_time_based, time_minimum_minutes, time_unit_minutes)
+    VALUES ('99213', 'Office visit, established patient', true, false, NULL, NULL)
+    ON CONFLICT (code) DO UPDATE SET
+      description = EXCLUDED.description,
+      active = true,
+      is_time_based = EXCLUDED.is_time_based
+  `;
+  await prisma.$executeRaw`
+    INSERT INTO dict_cpt (code, description, active, is_time_based, time_minimum_minutes, time_unit_minutes)
+    VALUES
+      ('97110', 'Therapeutic exercises', true, true, 13, 15),
+      ('97140', 'Manual therapy techniques', true, true, 13, 15)
+    ON CONFLICT (code) DO UPDATE SET
+      active = EXCLUDED.active,
+      is_time_based = EXCLUDED.is_time_based,
+      time_minimum_minutes = EXCLUDED.time_minimum_minutes,
+      time_unit_minutes = EXCLUDED.time_unit_minutes
   `;
   await prisma.$executeRaw`
     INSERT INTO dict_icd10cm (code, description, active)

@@ -15,6 +15,7 @@ export type DomainEventName =
   | 'rules.learned.activated'
   | 'case.status.changed'
   | 'case.created'
+  | 'case.ready_for_rcm'
   | 'encounter.attested'
   | 'reconciliation.remittance.ingested'
   | 'reconciliation.payment.posted'
@@ -61,6 +62,18 @@ export interface LearnedRulePromotedPayload {
   code: string;
   divergenceResolutionId: string;
   status: 'Under review';
+}
+
+/** WP-31 — clinical→revenue handoff (IDs only; no PHI). */
+export interface CaseReadyForRcmPayload {
+  schemaVersion: '1';
+  caseId: string;
+  consultationNoteId: string;
+  visitId: string;
+  encounterId: string;
+  workflowStep: string;
+  signedAt: string;
+  contentHashHex: string;
 }
 
 export function makeDomainEvent<T>(
