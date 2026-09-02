@@ -236,8 +236,8 @@ export class MedexaDevStack extends Stack {
       'ApiTaskDefinition',
       {
         family: 'medexa-dev-api',
-        cpu: 1024,
-        memoryLimitMiB: 2048,
+        cpu: 512,
+        memoryLimitMiB: 1024,
       },
     );
 
@@ -350,19 +350,10 @@ export class MedexaDevStack extends Stack {
       BACKEND_ENV_SECRET_NAME,
     );
     backendEnvSecret.grantRead(taskDefinition.obtainExecutionRole());
-    backendEnvSecret.grantRead(githubDeployRole);
-    githubDeployRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: ['secretsmanager:PutSecretValue'],
-        resources: [backendEnvSecret.secretArn],
-      }),
-    );
     const infrastructureEnvironmentKeys = new Set([
       'S3_DOCUMENTS_BUCKET',
       'S3_DOCUMENTS_KMS_KEY_ID',
       'EVENT_BUS_NAME',
-      'PORT',
-      'NODE_ENV',
     ]);
     const containerSecrets = Object.fromEntries(
       BACKEND_ENV_SECRET_KEYS.filter(
@@ -382,15 +373,21 @@ export class MedexaDevStack extends Stack {
         streamPrefix: 'api',
       }),
       secrets: containerSecrets,
+      healthCheck: {
+        command: [
+          'CMD-SHELL',
+          'wget -qO- http://localhost:3000/api/v1/health/ready >/dev/null || exit 1',
+        ],
+        interval: Duration.seconds(30),
+        timeout: Duration.seconds(5),
+        retries: 3,
+        startPeriod: Duration.seconds(180),
+      },
     });
     container.addPortMappings({
       containerPort: 3000,
       protocol: ecs.Protocol.TCP,
     });
-    container.addEnvironment('PORT', '3000');
-    container.addEnvironment('NODE_ENV', 'production');
-    container.addEnvironment('AWS_REGION', this.region);
-    container.addEnvironment('AWS_DEFAULT_REGION', this.region);
     container.addEnvironment(
       'S3_DOCUMENTS_BUCKET',
       clinicalStorageBucket.bucketName,
@@ -417,7 +414,6 @@ export class MedexaDevStack extends Stack {
       circuitBreaker: {
         rollback: true,
       },
-      healthCheckGracePeriod: Duration.seconds(300),
       minHealthyPercent: 0,
       maxHealthyPercent: 200,
     });

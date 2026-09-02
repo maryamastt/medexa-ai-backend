@@ -20,6 +20,9 @@ import { MedicalNecessityService } from './medical-necessity.service';
 import { PolicyLookupService } from './policy-lookup.service';
 import { ReleaseGateService } from './release-gate.service';
 import { CalibrationService } from './calibration.service';
+import { PreauthMetricsService } from './preauth-metrics.service';
+import { AssessmentHistoryService } from './assessment-history.service';
+import { mapPreauthRecommendation } from '../mappers/preauth-api.mapper';
 
 /**
  * WP-173 / §5.6 assessment orchestrator — imperative shell around pure merge.
@@ -41,6 +44,8 @@ export class AssessmentService {
      * is reported exactly as before.
      */
     @Optional() private readonly calibration?: CalibrationService,
+    @Optional() private readonly metrics?: PreauthMetricsService,
+    @Optional() private readonly history?: AssessmentHistoryService,
   ) {}
 
   async assess(input: {
@@ -48,12 +53,29 @@ export class AssessmentService {
     serviceOrderId: string;
     actor?: string;
     dryRun?: boolean;
+    factsOverride?: Record<string, unknown>;
   }) {
     const actor = input.actor ?? 'system';
     const ctx = await this.clinicalFacts.loadOrderContext(
       input.tenantId,
       input.serviceOrderId,
     );
+
+    if (input.factsOverride && Object.keys(input.factsOverride).length > 0) {
+      ctx.facts = {
+        ...ctx.facts,
+        ...input.factsOverride,
+        clinical: {
+          ...(typeof ctx.facts.clinical === 'object' && ctx.facts.clinical
+            ? (ctx.facts.clinical as Record<string, unknown>)
+            : {}),
+          ...(typeof input.factsOverride.clinical === 'object' &&
+          input.factsOverride.clinical
+            ? (input.factsOverride.clinical as Record<string, unknown>)
+            : {}),
+        },
+      };
+    }
 
     const payerKey = ctx.payerName ?? ctx.payerCode ?? '';
     const policy = await this.policyLookup.lookup(payerKey, ctx.procedureCode);
@@ -126,10 +148,10 @@ export class AssessmentService {
     }
 
     const existing = await this.prisma.db.authorizationRequest.findFirst({
-      where: { serviceOrderId: ctx.serviceOrderId },
-      orderBy: { createdAt: 'desc' },
+      where: { serviceOrderId: ctx.serviceOrderId, tenantId: ctx.tenantId, deletedAt: null },
     });
 
+    const isReassess = Boolean(existing);
     const authId = existing
       ? existing.id
       : (
@@ -191,7 +213,7 @@ export class AssessmentService {
       missingDocCount: docs.missing,
       requiredDocCount: Math.max(1, docs.total),
       needsEscalation: merge.needsEscalation,
-      hasNarrative: Boolean(existing?.necessityNarrative),
+      hasNarrative: Boolean(existing?.necessityNarrative?.trim()),
     });
 
     const topFactors = [
@@ -208,7 +230,11 @@ export class AssessmentService {
         : []),
     ];
 
-    const eventType = merge.reviewStatus === 'Pending' ? 'preauth.pending_review' : 'preauth.assessed';
+    const eventType = isReassess
+      ? 'preauth.reassessed'
+      : merge.reviewStatus === 'Pending'
+        ? 'preauth.pending_review'
+        : 'preauth.assessed';
     const event = makeDomainEvent(
       eventType,
       ctx.tenantId,
@@ -273,11 +299,45 @@ export class AssessmentService {
       actor,
     });
 
+    await this.history?.append({
+      tenantId: ctx.tenantId,
+      authorizationRequestId: authId,
+      serviceOrderId: ctx.serviceOrderId,
+      eventType,
+      version: updated.version,
+      actor,
+      payload: {
+        requirement: merge.requirement,
+        reviewStatus: merge.reviewStatus,
+        submissionStatus: merge.submissionStatus,
+        decisionCode: merge.decisionCode,
+        approvalLikelihood: score.approvalLikelihood,
+        missingDocumentCount: docs.missing,
+      },
+    });
+
     const recommendation = this.toRecommendation(
       merge.decisionCode,
       citations,
       score.approvalLikelihood,
     );
+
+    this.metrics?.record({
+      name: 'preauth_assess_total',
+      tenantId: ctx.tenantId,
+      dimensions: {
+        requirement: merge.requirement,
+        recommendation: mapPreauthRecommendation(merge.decisionCode, recommendation),
+        dryRun: false,
+      },
+    });
+    this.metrics?.record({
+      name: 'preauth_assess_recommendation',
+      tenantId: ctx.tenantId,
+      dimensions: {
+        recommendation: mapPreauthRecommendation(merge.decisionCode, recommendation),
+      },
+    });
 
     return {
       dryRun: false,

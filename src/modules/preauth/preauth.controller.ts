@@ -1,16 +1,20 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseInterceptors,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { EligibilityPreauthHandoff } from '../../common/contracts/eligibility-preauth-handoff';
+import {
+  buildEligibilityPreauthHandoff,
+} from '../../common/contracts/eligibility-preauth-handoff';
 import type { Principal } from '../../common/auth/principal';
 import { Scope } from '../../common/auth/scopes';
 import { RequireScopes } from '../../common/decorators/authz.decorator';
@@ -18,6 +22,7 @@ import { CurrentPrincipal } from '../../common/decorators/current-principal.deco
 import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
 import { AssessPreauthDto } from './dto/assess.dto';
 import { ActivityRunDto, AgentRunDto } from './dto/agent-run.dto';
+import { EligibilityPreauthHandoffDto } from './dto/handoff.dto';
 import { ReviewDecisionDto } from './dto/review.dto';
 import { IngestDecisionDto, IngestDecisionXmlDto, SubmitPreauthDto } from './dto/submit.dto';
 import { PreauthService } from './preauth.service';
@@ -52,6 +57,40 @@ export class PreauthController {
     return this.preauth.status();
   }
 
+  @Get('queue')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Pre-auth work queue (order-scoped authorizations)' })
+  queue(
+    @CurrentPrincipal() principal: Principal,
+    @Query('reviewStatus') reviewStatus?: string,
+    @Query('includeNeedsAssess') includeNeedsAssess?: string,
+  ) {
+    return this.preauth.listQueue(principal.tenantId, {
+      reviewStatus: reviewStatus?.trim() || undefined,
+      includeNeedsAssess: includeNeedsAssess !== '0',
+    });
+  }
+
+  @Get('operations/:operationId')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Poll pre-auth command operation status' })
+  getOperation(
+    @Param('operationId', ParseUUIDPipe) operationId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.preauth.getOperation(principal.tenantId, operationId);
+  }
+
+  @Get('orders/:serviceOrderId/requirement')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Policy requirement preview for a service order (WP-62)' })
+  requirement(
+    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.preauth.getRequirement(principal.tenantId, serviceOrderId);
+  }
+
   @Get('orders/:serviceOrderId')
   @RequireScopes(Scope.PREAUTH_READ)
   @ApiOperation({ summary: 'Get AuthorizationRequest for a service order' })
@@ -62,21 +101,39 @@ export class PreauthController {
     return this.preauth.getByOrder(principal.tenantId, serviceOrderId);
   }
 
+  @Get('orders/:serviceOrderId/history')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Append-only assessment history for audit replay' })
+  history(
+    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.preauth.getHistory(principal.tenantId, serviceOrderId);
+  }
+
+  @Get('orders/:serviceOrderId/response')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Draft FHIR ClaimResponse (WP-68) before payer decision' })
+  claimResponse(
+    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.preauth.getClaimResponse(principal.tenantId, serviceOrderId);
+  }
+
   @Post('orders/:serviceOrderId/assess')
   @RequireScopes(Scope.PREAUTH_WRITE)
   @UseInterceptors(IdempotencyInterceptor)
   /*
-    202, per the API specification's command model: the response carries an
-    `OperationStatus` handle the caller can correlate and log by. The phase is
-    terminal because the assessment really has finished inside the request — see
-    `domain/operation-status.ts` for why reporting QUEUED here would be a fiction.
+    202 + OperationStatus per API §3.10. Assessment runs off the HTTP thread;
+    poll GET /preauth/operations/:id until phase SUCCEEDED.
   */
   @HttpCode(202)
   @ApiOperation({
     summary: 'Run deterministic pre-auth assessment (policy + 3 MN layers + docs)',
     description:
-      'Returns 202 with an OperationStatus handle alongside the completed result. ' +
-      'An Idempotency-Key makes a retry report the same operationId.',
+      'Returns 202 with QUEUED OperationStatus. Poll GET /preauth/operations/:id ' +
+      'until SUCCEEDED. Idempotency-Key replays report the same operationId.',
   })
   @ApiHeader({ name: 'Idempotency-Key', required: false })
   assess(
@@ -90,6 +147,7 @@ export class PreauthController {
       serviceOrderId,
       actorOf(principal),
       idempotencyKey,
+      dto,
     );
   }
 
@@ -234,6 +292,17 @@ export class PreauthController {
     );
   }
 
+  @Post('shadow/replay')
+  @RequireScopes(Scope.AGENT_RUN)
+  @ApiOperation({ summary: 'Replay shadow comparisons against latest rules (CI harness)' })
+  shadowReplay(
+    @CurrentPrincipal() principal: Principal,
+    @Query('limit') limit?: string,
+  ) {
+    const n = limit ? Number.parseInt(limit, 10) : 50;
+    return this.preauth.replayShadow(principal.tenantId, Number.isFinite(n) ? n : 50);
+  }
+
   @Get('graduation/:payer')
   @RequireScopes(Scope.AGENT_READ)
   @ApiOperation({ summary: 'Shadow graduation cell for preauth agent + payer' })
@@ -248,11 +317,16 @@ export class PreauthController {
   @RequireScopes(Scope.PREAUTH_WRITE)
   @ApiOperation({ summary: 'Accept Eligibility→PreAuth typed handoff and assess' })
   handoff(
-    @Body() body: any,
+    @Body() body: EligibilityPreauthHandoffDto,
     @CurrentPrincipal() principal: Principal,
   ) {
-    // The handoff payload carries a tenant; it must agree with the token.
-    return this.preauth.acceptHandoff(body as any, actorOf(principal));
+    if (body.tenantId !== principal.tenantId) {
+      throw new ForbiddenException('Handoff tenantId must match authenticated tenant');
+    }
+    return this.preauth.acceptHandoff(
+      buildEligibilityPreauthHandoff(body),
+      actorOf(principal),
+    );
   }
 
   /**
@@ -278,7 +352,6 @@ export class PreauthController {
   @RequireScopes(Scope.AGENT_ACTIVITY)
   @ApiOperation({ summary: 'Step Functions activity worker entry (Nest as Activity)' })
   runActivity(
-    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
     @Body() body: ActivityRunDto,
     @CurrentPrincipal() principal: Principal,
   ) {

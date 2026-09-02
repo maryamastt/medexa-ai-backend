@@ -115,7 +115,10 @@ async function ensureCheckInReviewer(roleId: string): Promise<void> {
   } else {
     reviewerId = DEMO_RUN_CHECKIN_USER_ID;
     await prisma.$executeRaw`
-      INSERT INTO app_user (id, tenant_id, cognito_sub, email, display_name, status, created_at, updated_at)
+      INSERT INTO app_user (
+        id, tenant_id, cognito_sub, email, display_name, status,
+        mfa_enabled, created_by, updated_by, created_at, updated_at
+      )
       VALUES (
         ${reviewerId}::uuid,
         ${DEMO_RUN_TENANT_ID}::uuid,
@@ -123,6 +126,9 @@ async function ensureCheckInReviewer(roleId: string): Promise<void> {
         'eligibility.qa@medexa.local',
         'Eligibility Reviewer',
         'ACTIVE',
+        false,
+        'seed:demo-run',
+        'seed:demo-run',
         NOW(),
         NOW()
       )
@@ -169,7 +175,10 @@ async function ensureAppUser(roleId: string): Promise<void> {
   } else {
     operatorId = DEMO_RUN_APP_USER_ID;
     await prisma.$executeRaw`
-      INSERT INTO app_user (id, tenant_id, cognito_sub, email, display_name, status, created_at, updated_at)
+      INSERT INTO app_user (
+        id, tenant_id, cognito_sub, email, display_name, status,
+        mfa_enabled, created_by, updated_by, created_at, updated_at
+      )
       VALUES (
         ${operatorId}::uuid,
         ${DEMO_RUN_TENANT_ID}::uuid,
@@ -177,6 +186,9 @@ async function ensureAppUser(roleId: string): Promise<void> {
         'demo-run@medexa.local',
         'Demo Run Operator',
         'ACTIVE',
+        false,
+        'seed:demo-run',
+        'seed:demo-run',
         NOW(),
         NOW()
       )

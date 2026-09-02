@@ -10,7 +10,9 @@ export type DomainEventName =
   | 'preauth.payer.decision.received'
   | 'preauth.pending_review'
   | 'preauth.assessed'
+  | 'preauth.reassessed'
   | 'preauth.decided'
+  | 'preauth.review.sla_breached'
   | 'rules.learned.promoted'
   | 'rules.learned.activated'
   | 'case.status.changed'
@@ -57,23 +59,20 @@ export interface PreauthAssessmentReadyPayload {
   missingDocumentCount: number;
 }
 
+export interface PreauthReviewSlaBreachedPayload {
+  authorizationRequestId: string;
+  serviceOrderId: string;
+  reviewStatus: string;
+  dueAt: string;
+  minutesOverdue: number;
+  escalatedTo: string;
+}
+
 export interface LearnedRulePromotedPayload {
   ruleId: string;
   code: string;
   divergenceResolutionId: string;
   status: 'Under review';
-}
-
-/** WP-31 — clinical→revenue handoff (IDs only; no PHI). */
-export interface CaseReadyForRcmPayload {
-  schemaVersion: '1';
-  caseId: string;
-  consultationNoteId: string;
-  visitId: string;
-  encounterId: string;
-  workflowStep: string;
-  signedAt: string;
-  contentHashHex: string;
 }
 
 export function makeDomainEvent<T>(

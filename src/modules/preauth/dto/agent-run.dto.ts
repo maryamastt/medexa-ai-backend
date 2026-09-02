@@ -57,6 +57,12 @@ export class AgentRunDto {
   @IsBoolean()
   attemptSubmit?: boolean;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  payer?: string;
+
   @ApiPropertyOptional({ description: 'Plan only; execute nothing. Returns the validated plan.' })
   @IsOptional()
   @IsBoolean()

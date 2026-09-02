@@ -4,6 +4,8 @@
  * the Group K condition evaluator can read (dotted paths).
  */
 
+import { sanitizePromptInput } from './prompt-sanitizer';
+
 export interface ClinicalFactsInput {
   procedureCode: string;
   encounterClass?: string | null;
@@ -21,8 +23,8 @@ export interface ClinicalFactsInput {
 export function buildClinicalFacts(
   input: ClinicalFactsInput,
 ): Record<string, unknown> {
-  const obs = { ...(input.observations ?? {}) };
-  const note = { ...(input.noteStructured ?? {}) };
+  const obs = sanitizeStructuredRecord(input.observations ?? {});
+  const note = sanitizeStructuredRecord(input.noteStructured ?? {});
   const clinical = {
     ...(typeof note.clinical === 'object' && note.clinical
       ? (note.clinical as Record<string, unknown>)
@@ -67,6 +69,23 @@ export function buildClinicalFacts(
     conservative_care_months:
       Number(clinical.conservative_care_months ?? note.conservative_care_months ?? 0) || 0,
   };
+}
+
+/** Sanitize free-text leaves in structured note / observation bags (IMPROVEMENTS #23). */
+export function sanitizeStructuredRecord(
+  source: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string') {
+      out[key] = sanitizePromptInput(value).text;
+    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      out[key] = sanitizeStructuredRecord(value as Record<string, unknown>);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
 }
 
 function flattenPrefixed(
