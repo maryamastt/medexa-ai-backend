@@ -13,6 +13,8 @@ export const PREAUTH_RLS_TABLES = [
   'rule_layer_result',
   'outbox_event',
   'preauth_review',
+  'preauth_operation',
+  'authorization_request_history',
 ] as const;
 
 /** Deliberately out of scope for this WP — must not gain RLS here without owner review. */

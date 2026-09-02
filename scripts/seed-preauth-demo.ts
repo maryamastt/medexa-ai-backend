@@ -19,11 +19,14 @@ import {
 
 const PREAUTH_DEMO_PAYER_CODE = 'DAMAN';
 const PREAUTH_DEMO_PAYER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01';
+const PREAUTH_NEXTCARE_PAYER_CODE = 'NEXTCARE';
+const PREAUTH_NEXTCARE_PAYER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa02';
 
 const SCENARIOS = [
   {
     key: 'A',
     caseRef: 'CLM-PA-A',
+    payerCode: PREAUTH_DEMO_PAYER_CODE,
     orderId: 'c3a749a1-41dc-456e-a8d9-134f0a958a1b',
     patientId: 'b1111111-1111-4111-8111-111111111111',
     visitId: 'b2222222-2222-4222-8222-222222222222',
@@ -46,6 +49,7 @@ const SCENARIOS = [
   {
     key: 'B',
     caseRef: 'CLM-PA-B',
+    payerCode: PREAUTH_DEMO_PAYER_CODE,
     orderId: '8a14ffa7-6c9c-4ff8-8fcf-e827206369b5',
     patientId: 'c1111111-1111-4111-8111-111111111111',
     visitId: 'c2222222-2222-4222-8222-222222222222',
@@ -68,6 +72,7 @@ const SCENARIOS = [
   {
     key: 'C',
     caseRef: 'CLM-PA-C',
+    payerCode: PREAUTH_DEMO_PAYER_CODE,
     orderId: 'eeef8012-8e74-4949-9dff-8f113ec5e9b7',
     patientId: 'd1111111-1111-4111-8111-111111111111',
     visitId: 'd2222222-2222-4222-8222-222222222222',
@@ -86,6 +91,76 @@ const SCENARIOS = [
     policyRef: 'DEMO-DAMAN-27447-UTD',
     requirement: 'UnableToDetermine',
     requiredDocs: [],
+  },
+  {
+    key: 'D',
+    caseRef: 'CLM-PA-D',
+    orderId: 'f3a749a1-41dc-456e-a8d9-134f0a958a1d',
+    patientId: 'e1111111-1111-4111-8111-111111111111',
+    visitId: 'e2222222-2222-4222-8222-222222222222',
+    encounterId: 'e3333333-3333-4333-8333-333333333333',
+    caseId: 'e4444444-4444-4444-8444-444444444444',
+    noteId: 'e5555555-5555-4555-8555-555555555555',
+    coverageId: 'e6666666-6666-4666-8666-666666666666',
+    patientName: 'Fatima Al Ketbi',
+    emiratesId: '784-1990-100000D-1',
+    mrn: 'MRN-PA-D',
+    memberId: 'MEM-PA-D',
+    payerCode: PREAUTH_DEMO_PAYER_CODE,
+    cpt: '74177',
+    cptDesc: 'CT abdomen and pelvis with contrast',
+    icd: 'R10.9',
+    icdDesc: 'Unspecified abdominal pain',
+    policyRef: 'DAMAN-PA-133-OVERRIDE',
+    requirement: 'Required',
+    requiredDocs: ['Physician report', 'Prior imaging'],
+  },
+  {
+    key: 'E',
+    caseRef: 'CLM-PA-E',
+    orderId: 'f8a14ffa7-6c9c-4ff8-8fcf-e827206369e5',
+    patientId: 'f1111111-1111-4111-8111-111111111111',
+    visitId: 'f2222222-2222-4222-8222-222222222222',
+    encounterId: 'f3333333-3333-4333-8333-333333333333',
+    caseId: 'f4444444-4444-4444-8444-444444444444',
+    noteId: 'f5555555-5555-4555-8555-555555555555',
+    coverageId: 'f6666666-6666-4666-8666-666666666666',
+    patientName: 'Khalid Al Suwaidi',
+    emiratesId: '784-1990-100000E-1',
+    mrn: 'MRN-PA-E',
+    memberId: 'MEM-PA-E',
+    payerCode: PREAUTH_NEXTCARE_PAYER_CODE,
+    cpt: '97110',
+    cptDesc: 'Therapeutic exercises',
+    icd: 'M54.5',
+    icdDesc: 'Low back pain',
+    policyRef: 'NEXTCARE-PA-PT-01',
+    requirement: 'Required',
+    requiredDocs: [],
+  },
+  {
+    key: 'F',
+    caseRef: 'CLM-PA-F',
+    orderId: 'feef8012-8e74-4949-9dff-8f113ec5e9b7f',
+    patientId: '01111111-1111-4111-8111-111111111111',
+    visitId: '02222222-2222-4222-8222-222222222222',
+    encounterId: '03333333-3333-4333-8333-333333333333',
+    caseId: '04444444-4444-4444-8444-444444444444',
+    noteId: '05555555-5555-4555-8555-555555555555',
+    coverageId: '06666666-6666-4666-8666-666666666666',
+    patientName: 'Noor Al Zaabi',
+    emiratesId: '784-1990-100000F-1',
+    mrn: 'MRN-PA-F',
+    memberId: 'MEM-PA-F',
+    payerCode: PREAUTH_DEMO_PAYER_CODE,
+    cpt: '72148',
+    cptDesc: 'MRI lumbar spine without contrast',
+    icd: 'M54.5',
+    icdDesc: 'Low back pain',
+    policyRef: 'DEMO-DAMAN-72148-CONDITIONAL',
+    requirement: 'Conditional',
+    requiredDocs: [],
+    policyCondition: 'conservative_care_weeks >= 6 OR red_flags_present == true',
   },
 ] as const;
 
@@ -140,14 +215,44 @@ async function ensurePayer(): Promise<string> {
   return rows[0]?.id ?? PREAUTH_DEMO_PAYER_ID;
 }
 
+async function ensureNextcarePayer(): Promise<string> {
+  await prisma.$executeRaw`
+    INSERT INTO payer (id, payer_code, name, license, type, active, created_at, updated_at)
+    VALUES (
+      ${PREAUTH_NEXTCARE_PAYER_ID}::uuid,
+      ${PREAUTH_NEXTCARE_PAYER_CODE},
+      'Nextcare',
+      'INS-NEXTCARE-DEMO',
+      'INSURANCE',
+      true,
+      NOW(),
+      NOW()
+    )
+    ON CONFLICT (payer_code) DO UPDATE SET
+      name = EXCLUDED.name,
+      active = true,
+      updated_at = NOW()
+  `;
+  const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM payer WHERE payer_code = $1 LIMIT 1`,
+    PREAUTH_NEXTCARE_PAYER_CODE,
+  );
+  return rows[0]?.id ?? PREAUTH_NEXTCARE_PAYER_ID;
+}
+
 async function ensureDictCodes(): Promise<void> {
   for (const row of [
     { code: '70551', desc: 'MRI brain without contrast' },
     { code: '99213', desc: 'Office/outpatient visit established' },
     { code: '27447', desc: 'Total knee arthroplasty' },
+    { code: '74177', desc: 'CT abdomen and pelvis with contrast' },
+    { code: '97110', desc: 'Therapeutic exercises' },
+    { code: '72148', desc: 'MRI lumbar spine without contrast' },
     { code: 'G93.9', desc: 'Brain disorder, unspecified' },
     { code: 'Z00.00', desc: 'Encounter for general adult medical examination' },
     { code: 'M17.11', desc: 'Unilateral primary osteoarthritis, right knee' },
+    { code: 'R10.9', desc: 'Unspecified abdominal pain' },
+    { code: 'M54.5', desc: 'Low back pain' },
   ]) {
     if (row.code.includes('.')) {
       await prisma.dictIcd10cm.upsert({
@@ -170,20 +275,29 @@ async function ensurePolicies(): Promise<void> {
     A: 'e0000001-0000-4000-8000-000000000001',
     B: 'e0000002-0000-4000-8000-000000000002',
     C: 'e0000003-0000-4000-8000-000000000003',
+    D: 'e0000004-0000-4000-8000-000000000004',
+    E: 'e0000005-0000-4000-8000-000000000005',
+    F: 'e0000006-0000-4000-8000-000000000006',
+    '74177-default': 'e0000010-0000-4000-8000-000000000010',
+    '97110-default': 'e0000011-0000-4000-8000-000000000011',
   };
   for (const s of SCENARIOS) {
+    const payer = s.payerCode;
+    const condition =
+      'policyCondition' in s && s.policyCondition ? s.policyCondition : null;
     await prisma.$executeRaw`
       INSERT INTO prior_auth_policy (
         id, payer, service_code, service_label, requirement, policy_ref,
-        required_docs, status, created_at, updated_at
+        condition, required_docs, status, created_at, updated_at
       )
       VALUES (
         ${policyIds[s.key]}::uuid,
-        ${PREAUTH_DEMO_PAYER_CODE},
+        ${payer},
         ${s.cpt},
         ${s.cptDesc},
         ${s.requirement},
         ${s.policyRef},
+        ${condition},
         ${JSON.stringify(s.requiredDocs)}::jsonb,
         'ACTIVE',
         NOW(),
@@ -193,12 +307,54 @@ async function ensurePolicies(): Promise<void> {
       DO UPDATE SET
         requirement = EXCLUDED.requirement,
         policy_ref = EXCLUDED.policy_ref,
+        condition = EXCLUDED.condition,
         required_docs = EXCLUDED.required_docs,
         service_label = EXCLUDED.service_label,
         status = 'ACTIVE',
         updated_at = NOW()
     `;
   }
+
+  await prisma.$executeRaw`
+    INSERT INTO prior_auth_policy (
+      id, payer, service_code, service_label, requirement, policy_ref,
+      required_docs, status, created_at, updated_at
+    )
+    VALUES (
+      ${policyIds['74177-default']}::uuid,
+      '',
+      '74177',
+      'CT abdomen and pelvis with contrast',
+      'Required',
+      'DHA-IMG-CT-01',
+      '[]'::jsonb,
+      'ACTIVE',
+      NOW(),
+      NOW()
+    )
+    ON CONFLICT (payer, service_code) DO NOTHING
+  `;
+
+  await prisma.$executeRaw`
+    INSERT INTO prior_auth_policy (
+      id, payer, service_code, service_label, requirement, policy_ref,
+      condition, required_docs, status, created_at, updated_at
+    )
+    VALUES (
+      ${policyIds['97110-default']}::uuid,
+      '',
+      '97110',
+      'Therapeutic exercises',
+      'Conditional',
+      'PA-REHAB-PT',
+      'sessions_completed >= 6',
+      '[]'::jsonb,
+      'ACTIVE',
+      NOW(),
+      NOW()
+    )
+    ON CONFLICT (payer, service_code) DO NOTHING
+  `;
 }
 
 async function seedScenario(
@@ -416,11 +572,17 @@ async function seedScenario(
 }
 
 async function main(): Promise<void> {
-  console.log('Seeding preauth demo (CLM-PA-A/B/C)...');
+  console.log('Seeding preauth demo (CLM-PA-A through F)...');
   await ensureTenant();
-  const payerId = await ensurePayer();
+  const damanPayerId = await ensurePayer();
+  const nextcarePayerId = await ensureNextcarePayer();
   await ensureDictCodes();
   await ensurePolicies();
+
+  const payerByCode: Record<string, string> = {
+    [PREAUTH_DEMO_PAYER_CODE]: damanPayerId,
+    [PREAUTH_NEXTCARE_PAYER_CODE]: nextcarePayerId,
+  };
 
   const existingCheckIn = await prisma.$queryRawUnsafe<{ id: string }[]>(
     `SELECT id::text AS id FROM app_user WHERE id = $1::uuid LIMIT 1`,
@@ -433,6 +595,7 @@ async function main(): Promise<void> {
   }
 
   for (const s of SCENARIOS) {
+    const payerId = payerByCode[s.payerCode] ?? damanPayerId;
     await seedScenario(s, payerId);
   }
 

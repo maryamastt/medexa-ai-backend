@@ -220,6 +220,8 @@ model Tenant {
   quarantinedResources      QuarantinedResource[]
   preauthReviews            PreauthReview[]
   outboxEvents              OutboxEvent[]
+  preauthOperations         PreauthOperation[]
+  authorizationRequestHistories AuthorizationRequestHistory[]
 
   @@map("tenant")
 }
@@ -1690,6 +1692,7 @@ model AuthorizationRequest {
   ruleLayerResults     RuleLayerResult[]
   documentRequirements DocumentRequirement[]
   preauthReviews       PreauthReview[]
+  historyEvents        AuthorizationRequestHistory[]
 
   @@index([tenantId, reviewStatus])
   // Serves the calibration fit, which is the only query that scans a tenant's
@@ -1778,6 +1781,52 @@ model PreauthReview {
 
   @@index([tenantId, authorizationRequestId])
   @@map("preauth_review")
+}
+
+/// API §3.10 / IMPROVEMENTS #15 — durable pre-auth command operations (assess, narrative, …).
+model PreauthOperation {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  operationId    String    @map("operation_id") @db.Uuid
+  serviceOrderId String    @map("service_order_id") @db.Uuid
+  command        String    @db.VarChar(64)
+  phase          String    @db.VarChar(32)
+  idempotencyKey String?   @map("idempotency_key") @db.VarChar(128)
+  resultJson     Json?     @map("result_json")
+  errorJson      Json?     @map("error_json")
+  startedAt      DateTime  @default(now()) @map("started_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, operationId])
+  @@index([tenantId, phase, createdAt])
+  @@map("preauth_operation")
+}
+
+/// IMPROVEMENTS #4 — append-only authorization assessment history for audit replay.
+model AuthorizationRequestHistory {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  authorizationRequestId String   @map("authorization_request_id") @db.Uuid
+  serviceOrderId         String   @map("service_order_id") @db.Uuid
+  eventType              String   @map("event_type") @db.VarChar(64)
+  version                Int
+  actor                  String   @default("") @db.VarChar(128)
+  correlationId          String?  @map("correlation_id") @db.VarChar(64)
+  rulesetHash            String?  @map("ruleset_hash") @db.VarChar(64)
+  promptHash             String?  @map("prompt_hash") @db.VarChar(64)
+  payload                Json     @default("{}")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  authorizationRequest AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, serviceOrderId, createdAt])
+  @@index([authorizationRequestId, version])
+  @@map("authorization_request_history")
 }
 
 /// WP-62 policy table — GLOBAL (no tenant). Empty-string payer = default/agnostic row.

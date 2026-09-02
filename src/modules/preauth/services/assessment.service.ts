@@ -21,6 +21,7 @@ import { PolicyLookupService } from './policy-lookup.service';
 import { ReleaseGateService } from './release-gate.service';
 import { CalibrationService } from './calibration.service';
 import { PreauthMetricsService } from './preauth-metrics.service';
+import { AssessmentHistoryService } from './assessment-history.service';
 import { mapPreauthRecommendation } from '../mappers/preauth-api.mapper';
 
 /**
@@ -44,6 +45,7 @@ export class AssessmentService {
      */
     @Optional() private readonly calibration?: CalibrationService,
     @Optional() private readonly metrics?: PreauthMetricsService,
+    @Optional() private readonly history?: AssessmentHistoryService,
   ) {}
 
   async assess(input: {
@@ -146,21 +148,26 @@ export class AssessmentService {
     }
 
     const existing = await this.prisma.db.authorizationRequest.findFirst({
-      where: { serviceOrderId: ctx.serviceOrderId },
-      orderBy: { createdAt: 'desc' },
+      where: { serviceOrderId: ctx.serviceOrderId, tenantId: ctx.tenantId, deletedAt: null },
     });
 
-    const createdAuth = await this.prisma.db.authorizationRequest.create({
-      data: {
-        tenantId: ctx.tenantId,
-        serviceOrderId: ctx.serviceOrderId,
-        requirement: policy.requirement,
-        necessityNarrative: existing?.necessityNarrative ?? '',
-        createdBy: actor,
-        updatedBy: actor,
-      },
-    });
-    const authId = createdAuth.id;
+    const isReassess = Boolean(existing);
+    let authId: string;
+    if (existing) {
+      authId = existing.id;
+    } else {
+      const createdAuth = await this.prisma.db.authorizationRequest.create({
+        data: {
+          tenantId: ctx.tenantId,
+          serviceOrderId: ctx.serviceOrderId,
+          requirement: policy.requirement,
+          necessityNarrative: '',
+          createdBy: actor,
+          updatedBy: actor,
+        },
+      });
+      authId = createdAuth.id;
+    }
 
     const docSpecs = this.documentGap.buildSpecsFromPolicyAndRules(
       policy.requiredDocs,
@@ -207,7 +214,7 @@ export class AssessmentService {
       missingDocCount: docs.missing,
       requiredDocCount: Math.max(1, docs.total),
       needsEscalation: merge.needsEscalation,
-      hasNarrative: Boolean(existing?.necessityNarrative),
+      hasNarrative: Boolean(existing?.necessityNarrative?.trim()),
     });
 
     const topFactors = [
@@ -224,7 +231,11 @@ export class AssessmentService {
         : []),
     ];
 
-    const eventType = merge.reviewStatus === 'Pending' ? 'preauth.pending_review' : 'preauth.assessed';
+    const eventType = isReassess
+      ? 'preauth.reassessed'
+      : merge.reviewStatus === 'Pending'
+        ? 'preauth.pending_review'
+        : 'preauth.assessed';
     const event = makeDomainEvent(
       eventType,
       ctx.tenantId,
@@ -287,6 +298,23 @@ export class AssessmentService {
       serviceOrderId: ctx.serviceOrderId,
       requirement: merge.requirement,
       actor,
+    });
+
+    await this.history?.append({
+      tenantId: ctx.tenantId,
+      authorizationRequestId: authId,
+      serviceOrderId: ctx.serviceOrderId,
+      eventType,
+      version: updated.version,
+      actor,
+      payload: {
+        requirement: merge.requirement,
+        reviewStatus: merge.reviewStatus,
+        submissionStatus: merge.submissionStatus,
+        decisionCode: merge.decisionCode,
+        approvalLikelihood: score.approvalLikelihood,
+        missingDocumentCount: docs.missing,
+      },
     });
 
     const recommendation = this.toRecommendation(

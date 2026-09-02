@@ -10,6 +10,7 @@ export type DomainEventName =
   | 'preauth.payer.decision.received'
   | 'preauth.pending_review'
   | 'preauth.assessed'
+  | 'preauth.reassessed'
   | 'preauth.decided'
   | 'preauth.review.sla_breached'
   | 'rules.learned.promoted'

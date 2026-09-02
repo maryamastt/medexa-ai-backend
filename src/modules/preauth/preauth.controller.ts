@@ -101,21 +101,39 @@ export class PreauthController {
     return this.preauth.getByOrder(principal.tenantId, serviceOrderId);
   }
 
+  @Get('orders/:serviceOrderId/history')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Append-only assessment history for audit replay' })
+  history(
+    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.preauth.getHistory(principal.tenantId, serviceOrderId);
+  }
+
+  @Get('orders/:serviceOrderId/response')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Draft FHIR ClaimResponse (WP-68) before payer decision' })
+  claimResponse(
+    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.preauth.getClaimResponse(principal.tenantId, serviceOrderId);
+  }
+
   @Post('orders/:serviceOrderId/assess')
   @RequireScopes(Scope.PREAUTH_WRITE)
   @UseInterceptors(IdempotencyInterceptor)
   /*
-    202, per the API specification's command model: the response carries an
-    `OperationStatus` handle the caller can correlate and log by. The phase is
-    terminal because the assessment really has finished inside the request — see
-    `domain/operation-status.ts` for why reporting QUEUED here would be a fiction.
+    202 + OperationStatus per API §3.10. Assessment runs off the HTTP thread;
+    poll GET /preauth/operations/:id until phase SUCCEEDED.
   */
   @HttpCode(202)
   @ApiOperation({
     summary: 'Run deterministic pre-auth assessment (policy + 3 MN layers + docs)',
     description:
-      'Returns 202 with an OperationStatus handle alongside the completed result. ' +
-      'An Idempotency-Key makes a retry report the same operationId.',
+      'Returns 202 with QUEUED OperationStatus. Poll GET /preauth/operations/:id ' +
+      'until SUCCEEDED. Idempotency-Key replays report the same operationId.',
   })
   @ApiHeader({ name: 'Idempotency-Key', required: false })
   assess(
@@ -272,6 +290,17 @@ export class PreauthController {
       actorOf(principal),
       ifMatch,
     );
+  }
+
+  @Post('shadow/replay')
+  @RequireScopes(Scope.AGENT_RUN)
+  @ApiOperation({ summary: 'Replay shadow comparisons against latest rules (CI harness)' })
+  shadowReplay(
+    @CurrentPrincipal() principal: Principal,
+    @Query('limit') limit?: string,
+  ) {
+    const n = limit ? Number.parseInt(limit, 10) : 50;
+    return this.preauth.replayShadow(principal.tenantId, Number.isFinite(n) ? n : 50);
   }
 
   @Get('graduation/:payer')

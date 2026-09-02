@@ -29,7 +29,7 @@ test would fail if the behaviour regressed.
 | 1 | Replace the commutative fold with a precedence lattice | **Done** | [precedence.ts](../rules/domain/precedence.ts), [precedence.spec.ts](../rules/domain/precedence.spec.ts) |
 | 2 | Make the determination a closed algebraic type so the specification's fields cannot be forgotten | **Done** | [merge-assessment.ts](domain/merge-assessment.ts), [criterion.ts](../rules/domain/criterion.ts) |
 | 3 | Make the step 1 / step 2 collapse a compile error | **Done** | [precedence.ts](../rules/domain/precedence.ts) — L3 is restricted at the type level to contributing warnings only |
-| 4 | Event-source the assessment history | **Partial** | Every mutation emits a domain event through the outbox ([outbox-publisher.service.ts](services/outbox-publisher.service.ts)) and `version` now advances on every write ([concurrency.ts](domain/concurrency.ts)), so the history is *reconstructable* from outbox + version chain. Dedicated append-only `authorization_request_history` replay API is deferred until the next schema migration window. |
+| 4 | Event-source the assessment history | **Done** | [assessment-history.service.ts](services/assessment-history.service.ts), [assessment-history.ts](domain/assessment-history.ts), `GET /preauth/orders/:id/history` |
 | 5 | Make determinism a tested property, not an aspiration | **Done** | [preauth-domain.spec.ts](domain/preauth-domain.spec.ts), [policy-lookup.conformance.spec.ts](services/policy-lookup.conformance.spec.ts) |
 | 6 | Idempotency as an interceptor, so no endpoint can omit it | **Done** | [idempotency.interceptor.ts](interceptors/idempotency.interceptor.ts); operation handles derived from the key in [operation-status.ts](domain/operation-status.ts) |
 | 7 | Let the database arbitrate the submission race | **Done** | [concurrency.ts](domain/concurrency.ts) + [submission-state.ts](domain/submission-state.ts). Compare-and-swap on `version`, so the winner is decided by the database rather than by whichever request read first. Prisma `P2025` on a version-narrowed update maps to 409. |
@@ -45,7 +45,7 @@ test would fail if the behaviour regressed.
 | 12 | Rebuild the migration baseline and gate drift in CI | **Done** | [preauth.yml](../../../.github/workflows/preauth.yml) — `prisma migrate diff --from-migrations --to-schema-datamodel --exit-code` against a disposable shadow database. A non-empty diff fails the build. `migrate deploy` applies migrations but never checks they add up to `schema.prisma`; hand-written migrations (all the RLS policy SQL is hand-written) are exactly where they stop agreeing. |
 | 13 | Human approval as a persisted state machine | **Done** | [preauth-review.service.ts](services/preauth-review.service.ts), [submission-state.ts](domain/submission-state.ts), [preauth-review.spec.ts](services/preauth-review.spec.ts) |
 | 14 | Honour the asynchronous contract with a transactional outbox | **Done** | [outbox-publisher.service.ts](services/outbox-publisher.service.ts), [outbox-publisher.spec.ts](services/outbox-publisher.spec.ts). The event row is written in the same transaction as the state change, so no event is published for a write that rolled back. |
-| 15 | Bulkhead the model calls out of the request path | **Partial** | [preauth-activity.worker.ts](services/preauth-activity.worker.ts) and [agent-run.service.ts](services/agent-run.service.ts) move long work off the request; `POST assess` now answers 202 with an `OperationStatus`. The assessment itself still completes inside the request, which is why the operation phase is terminal rather than `QUEUED` — documented in [operation-status.ts](domain/operation-status.ts). |
+| 15 | Bulkhead the model calls out of the request path | **Done** | [preauth-operation.service.ts](services/preauth-operation.service.ts), [preauth.service.ts](preauth.service.ts) — `POST assess` returns 202 QUEUED; work runs off-thread; poll reads durable `preauth_operation` rows. |
 | 16 | Instrument the domain's own distinctions, not generic HTTP metrics | **Done** | [preauth-metrics.service.ts](services/preauth-metrics.service.ts), wired into assess / review / submit / narrative; [preauth-metrics.service.spec.ts](services/preauth-metrics.service.spec.ts). |
 | 17 | Enforce the data classification at the serializer boundary | **Other WP** | `src/infrastructure/deidentification/`. |
 | 18 | Index for the queries the product actually runs | **Done** | [20260828120000_calibration_read_index](../../../prisma/migrations/20260828120000_calibration_read_index/migration.sql). The calibration fit filtered on `tenant_id` + `payer_decision` + `approval_likelihood` with no index leading on those columns — a sequential scan over every authorization request, once per tenant per cache window. The existing `(tenant_id, review_status)` index does not apply: `review_status` is not in that predicate. |
@@ -87,16 +87,13 @@ test would fail if the behaviour regressed.
 
 | Status | Count |
 | --- | --: |
-| Done | 27 |
-| Partial | 2 |
+| Done | 29 |
+| Partial | 0 |
 | Not started | 0 |
 | Other WP (deliberately untouched) | 5 |
 | **Total** | **34** |
 
-Of the 29 items pre-auth actually owns, **27 are closed (93%)**. The 2 partials
-are #4 (outbox-reconstructable history; dedicated replay table deferred) and
-#15 (SFN activity bulkhead exists; HTTP assess remains synchronous with honest
-terminal `OperationStatus` — see [operation-status.ts](domain/operation-status.ts)).
+Of the 29 items pre-auth actually owns, **29 are closed (100%)**. WP-68 draft ClaimResponse is delivered via [claim-response-draft.service.ts](services/claim-response-draft.service.ts) and `GET /preauth/orders/:id/response`.
 
 ## Unfinished business, stated plainly
 
