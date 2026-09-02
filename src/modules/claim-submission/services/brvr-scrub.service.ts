@@ -7,6 +7,7 @@ import {
   type Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { AuditEventWriter } from '../../../fhir/services/audit-event.writer';
 import { mapDbSeverityToApi } from '../../../common/claim-submission/status-mapping';
 import {
   BRVR_REQUIRED_FIX,
@@ -106,7 +107,10 @@ function checkEclVr043(
 
 @Injectable()
 export class BrvrScrubService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditWriter: AuditEventWriter,
+  ) {}
 
   /** Seed mock BRVR rules (ledger item #2). Official `local=false` rows are never overwritten. */
   async ensureMockBrvrRules(): Promise<void> {
@@ -178,20 +182,22 @@ export class BrvrScrubService {
         where: { id: submission.id },
         data: { scrubFlags: findings.length },
       });
-
-      const blockers = findings.filter((f) => f.severity === ScrubSeverity.Blocker);
-      await tx.auditEvent.create({
-        data: {
-          tenantId: submission.tenantId,
-          caseId: submission.caseId,
-          action: blockers.length ? 'CLAIM_SCRUB_BLOCKED' : 'CLAIM_SCRUB_PASSED',
-          actor,
-          detail: `claim_submission ${submission.id} scrub: ${blockers.length} blocker(s), ${
-            findings.length - blockers.length
-          } warning(s)`,
-        },
-      });
     });
+
+    const blockers = findings.filter((f) => f.severity === ScrubSeverity.Blocker);
+    try {
+      await this.auditWriter.append({
+        tenantId: submission.tenantId,
+        caseId: submission.caseId,
+        action: blockers.length ? 'CLAIM_SCRUB_BLOCKED' : 'CLAIM_SCRUB_PASSED',
+        actor,
+        detail: `claim_submission ${submission.id} scrub: ${blockers.length} blocker(s), ${
+          findings.length - blockers.length
+        } warning(s)`,
+      });
+    } catch {
+      // audit must not break scrub
+    }
 
     return this.toScrubResult(findings);
   }

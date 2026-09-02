@@ -60,7 +60,8 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
     databaseUrl ?? 'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
   );
   const assembly = new ClaimAssemblyService(prisma as never);
-  const scrub = new BrvrScrubService(prisma as never);
+  const auditWriter = { append: jest.fn().mockResolvedValue({}) } as never;
+  const scrub = new BrvrScrubService(prisma as never, auditWriter);
   const suffix = `${Date.now()}`;
 
   let tenantId: string;

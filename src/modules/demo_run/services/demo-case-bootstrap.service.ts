@@ -35,6 +35,8 @@ export class DemoCaseBootstrapService {
     eligibilityCheckId: string;
     outcome: string;
     emiratesId?: string | null;
+    /** Live pipeline runs PreauthAgent separately — skip MedicalNecessity side effects. */
+    skipAgentOrchestrator?: boolean;
   }): Promise<{ caseId?: string; created?: boolean }> {
     if (!isDemoRunEnabled()) return {};
     if (!ELIGIBLE_OUTCOMES.has(params.outcome)) return {};
@@ -70,12 +72,14 @@ export class DemoCaseBootstrapService {
       requestedCptCode: visit.requestedCptCode,
     });
 
-    await this.agentOrchestrator.onCaseBootstrapped({
-      tenantId: params.tenantId,
-      caseId,
-      visitId: params.visitId,
-      eligibilityCheckId: params.eligibilityCheckId,
-    });
+    if (!params.skipAgentOrchestrator) {
+      await this.agentOrchestrator.onCaseBootstrapped({
+        tenantId: params.tenantId,
+        caseId,
+        visitId: params.visitId,
+        eligibilityCheckId: params.eligibilityCheckId,
+      });
+    }
 
     return { caseId, created: true };
   }

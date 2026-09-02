@@ -1,3 +1,5 @@
+import { isUuid } from '../../common/tenancy/tenant-context';
+
 export const DEMO_RUN_TENANT_ID = '00000000-0000-4000-8000-000000000001';
 
 export const DEMO_RUN_FACILITY_ID = 'DHA-F-DEMO-0001';
@@ -18,6 +20,12 @@ export function isDemoRunEnabled(): boolean {
     (process.env.DEMO_RUN_ENABLED ?? 'false').toLowerCase() === 'true' &&
     (process.env.NODE_ENV ?? 'development') !== 'production'
   );
+}
+
+/** Soft-auth ids (soft:*) are not valid visit.checked_in_by UUIDs — use seeded demo desk user. */
+export function resolveDemoCheckInUserId(user?: { id?: string | null }): string {
+  const id = user?.id?.trim();
+  return id && isUuid(id) ? id : DEMO_RUN_CHECKIN_USER_ID;
 }
 
 export type DemoRunState = {

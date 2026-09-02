@@ -31,6 +31,7 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
 import { OpsModule } from './modules/ops/ops.module';
 import { DemoRunModule } from './modules/demo_run/demo-run.module';
+import { LivePipelineModule } from './modules/live_pipeline/live-pipeline.module';
 import { ClinicalDocumentationModule } from './modules/clinical-documentation/clinical-documentation.module';
 import { ServiceOrdersModule } from './modules/service-orders/service-orders.module';
 import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
@@ -62,6 +63,7 @@ import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
     IntegrationsModule,
     OpsModule,
     DemoRunModule,
+    LivePipelineModule,
     ClinicalDocumentationModule,
     ServiceOrdersModule,
     RcmPipelineModule,

@@ -3,7 +3,11 @@ import { CaseSubmissionStatus } from '@prisma/client';
 import { DecisionOutcome } from '../../../common/enums';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import type { RuleEvaluationResult } from '../../../infrastructure/rules-engine/rules.evaluator';
-import { MedicalNecessityService } from '../../preauth/services/medical-necessity.service';
+import {
+  MedicalNecessityService,
+  type MedicalNecessityResult,
+} from '../../preauth/services/medical-necessity.service';
+import { RuleLayerOutcome } from '../../rules/constants/rule-enums';
 import { EligibilityAgent } from '../../eligibility/services/eligibility-agent';
 import { isDemoRunEnabled, parseDemoRunState } from '../demo-run.constants';
 import { findDemoProfileByKey } from '../profiles/demo-patient-profiles';
@@ -73,7 +77,7 @@ export class DemoAgentOrchestratorService {
       agent: 'eligibility',
       decision: check.outcome,
       explanation: evaluation.reasons[0] ?? check.explanation ?? 'Eligibility rules evaluated.',
-      ruleCited: evaluation.matchedRuleIds.join(',') || null,
+      ruleCited: (evaluation.matchedRuleIds ?? []).join(',') || null,
       readinessScore: check.readinessScore,
       inputsRef: {
         eligibilityCheckId: check.id,
@@ -95,7 +99,7 @@ export class DemoAgentOrchestratorService {
     const missingDocs = authRequest?.documentRequirements?.filter((d) => d.state !== 'SATISFIED').length ?? 0;
 
     const serviceDate = kase.visit?.registeredOn.toISOString().slice(0, 10) ?? new Date().toISOString().slice(0, 10);
-    const evaluationResult = await this.medicalNecessity.evaluate({
+    const mnResult = await this.medicalNecessity.evaluate({
       tenantId,
       payer: kase.payer.payerCode,
       procedureCode: facts?.cptCode ?? serviceLine?.code ?? '',
@@ -113,10 +117,10 @@ export class DemoAgentOrchestratorService {
       },
     });
 
-    const evaluation = evaluationResult as any;
+    const evaluation = toRuleEvaluationResult(mnResult);
 
     const decision = preauthDecisionLabel(evaluation, facts?.authRequired === true);
-    const explanation = evaluation.reasons?.[0] ?? 'Pre-Authorization rules evaluated.';
+    const explanation = evaluation.reasons[0] ?? 'Pre-Authorization rules evaluated.';
 
     await upsertAgentDecision(this.prisma, {
       seed: `demo-preauth:${caseId}`,
@@ -126,7 +130,7 @@ export class DemoAgentOrchestratorService {
       agent: 'preauth',
       decision,
       explanation,
-      ruleCited: evaluation.matchedRuleIds.join(',') || null,
+      ruleCited: (evaluation.matchedRuleIds ?? []).join(',') || null,
       readinessScore: readinessFromOutcome(evaluation.outcome),
       inputsRef: {
         rulesOutcome: evaluation.outcome,
@@ -279,4 +283,35 @@ function readinessFromOutcome(outcome: DecisionOutcome): number {
   if (outcome === DecisionOutcome.REVIEW) return 55;
   if (outcome === DecisionOutcome.DENIED) return 25;
   return 40;
+}
+
+function toRuleEvaluationResult(result: MedicalNecessityResult): RuleEvaluationResult {
+  const matchedRuleIds = result.layers.flatMap((layer) =>
+    layer.matches.map((match) => match.ruleId).filter(Boolean),
+  );
+  const reasons = result.layers.flatMap((layer) =>
+    layer.decisions.map((decision) => `${decision.code}: ${decision.text}`),
+  );
+  return {
+    outcome: decisionOutcomeFromMedicalNecessity(result),
+    layerOutcome: result.overallOutcome,
+    asOf: new Date().toISOString().slice(0, 10),
+    matchedRuleIds,
+    reasons,
+    evaluation: {
+      outcome: result.overallOutcome,
+      layers: [],
+      asOf: new Date().toISOString().slice(0, 10),
+    },
+    deterministic: true,
+  };
+}
+
+function decisionOutcomeFromMedicalNecessity(result: MedicalNecessityResult): DecisionOutcome {
+  if (result.needsEscalation || result.overallOutcome === RuleLayerOutcome.WARNING) {
+    return DecisionOutcome.REVIEW;
+  }
+  if (result.overallOutcome === RuleLayerOutcome.FAIL) return DecisionOutcome.DENIED;
+  if (result.overallOutcome === RuleLayerOutcome.PASS) return DecisionOutcome.APPROVED;
+  return DecisionOutcome.UNKNOWN;
 }

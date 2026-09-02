@@ -130,17 +130,20 @@ export class AssessmentService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const createdAuth = await this.prisma.db.authorizationRequest.create({
-      data: {
-        tenantId: ctx.tenantId,
-        serviceOrderId: ctx.serviceOrderId,
-        requirement: policy.requirement,
-        necessityNarrative: existing?.necessityNarrative ?? '',
-        createdBy: actor,
-        updatedBy: actor,
-      },
-    });
-    const authId = createdAuth.id;
+    const authId = existing
+      ? existing.id
+      : (
+          await this.prisma.db.authorizationRequest.create({
+            data: {
+              tenantId: ctx.tenantId,
+              serviceOrderId: ctx.serviceOrderId,
+              requirement: policy.requirement,
+              necessityNarrative: '',
+              createdBy: actor,
+              updatedBy: actor,
+            },
+          })
+        ).id;
 
     const docSpecs = this.documentGap.buildSpecsFromPolicyAndRules(
       policy.requiredDocs,
@@ -163,6 +166,7 @@ export class AssessmentService {
       docSpecs,
       actor,
       existing?.id,
+      ctx.releaseState,
     );
 
     const merge = mergeAssessment({

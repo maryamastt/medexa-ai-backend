@@ -4,7 +4,7 @@ import { EligibilityService } from '../../eligibility/eligibility.service';
 import { AuthenticatedUser } from '../../eligibility/eligibility.types';
 import { CreateVisitDto } from '../../encounters/dto/create-visit.dto';
 import { mapVisit, VisitService } from '../../encounters/visit.service';
-import { DEMO_RUN_TENANT_ID } from '../demo-run.constants';
+import { DEMO_RUN_TENANT_ID, resolveDemoCheckInUserId } from '../demo-run.constants';
 import { findDemoProfileByEmiratesId } from '../profiles/demo-patient-profiles';
 
 @Injectable()
@@ -28,7 +28,8 @@ export class DemoCheckInService {
       throw new ForbiddenException('Emirates ID is not a demo patient');
     }
 
-    const result = await this.visits.create(tenantId, user.id, input);
+    const checkInUserId = resolveDemoCheckInUserId(user);
+    const result = await this.visits.create(tenantId, checkInUserId, input);
     const data = { ...mapVisit(result.visit), reused: result.reused };
 
     let eligibilityOperation: unknown = null;

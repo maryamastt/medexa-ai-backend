@@ -48,10 +48,20 @@ async function ensureTenant(): Promise<void> {
   `;
 }
 
-const ELIGIBILITY_SCOPES = JSON.stringify([
+const DEMO_RUN_LAB_SCOPES = JSON.stringify([
   'eligibility:read',
   'eligibility:run',
   'eligibility:bypass',
+  'preauth:read',
+  'preauth:write',
+  'preauth:submit',
+  'agent:run',
+  'claim:write',
+  'claim:submit',
+  'reconciliation:write',
+  'denial:write',
+  'clinical:write',
+  'document:write',
 ]);
 
 function stableUuid(seed: string): string {
@@ -65,7 +75,7 @@ async function ensureEligibilityRole(): Promise<string> {
   );
   if (existing[0]?.id) {
     await prisma.$executeRaw`
-      UPDATE role SET scopes = ${ELIGIBILITY_SCOPES}::jsonb, name = 'Demo Run Eligibility'
+      UPDATE role SET scopes = ${DEMO_RUN_LAB_SCOPES}::jsonb, name = 'Demo Run Eligibility'
       WHERE id = ${existing[0].id}::uuid
     `;
     return existing[0].id;
@@ -77,8 +87,8 @@ async function ensureEligibilityRole(): Promise<string> {
       ${DEMO_RUN_ELIGIBILITY_ROLE_ID}::uuid,
       'DEMO_RUN_ELIGIBILITY',
       'Demo Run Eligibility',
-      'Check-in and eligibility for demo-run tenant',
-      ${ELIGIBILITY_SCOPES}::jsonb,
+      'Demo Run Eligibility + Live Pipeline Lab',
+      ${DEMO_RUN_LAB_SCOPES}::jsonb,
       true
     )
   `;
@@ -227,6 +237,48 @@ async function ensureDictCodes(): Promise<void> {
   });
 }
 
+/** Demo CPT 99213 — without this, PreauthAgent returns RULE_NOT_AVAILABLE for all live-pipeline scenarios. */
+async function ensurePriorAuthPolicies(): Promise<void> {
+  const rows = [
+    {
+      payer: DEMO_RUN_PAYER_CODE,
+      policyRef: 'NEXTCARE-DEMO-99213',
+    },
+    {
+      payer: '',
+      policyRef: 'GLOBAL-DEMO-99213',
+    },
+  ] as const;
+
+  for (const row of rows) {
+    await prisma.priorAuthPolicy.upsert({
+      where: {
+        uniq_prior_auth_policy_payer_service: {
+          payer: row.payer,
+          serviceCode: '99213',
+        },
+      },
+      create: {
+        payer: row.payer,
+        serviceCode: '99213',
+        serviceLabel: 'Office visit, established patient',
+        requirement: 'Required',
+        requiredDocs: ['Clinical notes'],
+        policyRef: row.policyRef,
+        status: 'ACTIVE',
+      },
+      update: {
+        serviceLabel: 'Office visit, established patient',
+        requirement: 'Required',
+        requiredDocs: ['Clinical notes'],
+        policyRef: row.policyRef,
+        status: 'ACTIVE',
+        deletedAt: null,
+      },
+    });
+  }
+}
+
 async function seedPatient(
   profile: (typeof DEMO_PATIENT_PROFILES)[number],
   payerId: string,
@@ -371,6 +423,7 @@ async function main(): Promise<void> {
   await ensureCheckInReviewer(roleId);
   await ensureAppUser(roleId);
   await ensureDictCodes();
+  await ensurePriorAuthPolicies();
   const payerId = await ensurePayer();
 
   for (const profile of DEMO_PATIENT_PROFILES) {

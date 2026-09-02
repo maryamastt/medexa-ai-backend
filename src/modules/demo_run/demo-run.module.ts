@@ -39,6 +39,13 @@ import { DemoRemittanceFactoryService } from './services/demo-remittance-factory
     DemoCheckInService,
     EligibilityAgent,
   ],
-  exports: [DemoRunService],
+  exports: [
+    DemoRunService,
+    DemoCheckInService,
+    DemoCaseBootstrapService,
+    DemoRemittanceFactoryService,
+    DemoAppealLoopService,
+    EligibilityAgent,
+  ],
 })
 export class DemoRunModule {}
