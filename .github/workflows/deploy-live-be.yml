@@ -41,7 +41,7 @@ jobs:
 
       - name: Test
         env:
-        NODE_OPTIONS: --max-old-space-size=6144
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm test -- --runInBand
 
       - name: Build backend
