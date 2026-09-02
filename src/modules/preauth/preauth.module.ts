@@ -6,6 +6,7 @@ import { QueueModule } from '../../infrastructure/queue/queue.module';
 import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
 import { PrismaModule } from '../../infrastructure/prisma/prisma.module';
 import { StorageModule } from '../../infrastructure/storage/storage.module';
+import { DeidentificationModule } from '../../infrastructure/deidentification/deidentification.module';
 import { PreauthController } from './preauth.controller';
 import { PreauthService } from './preauth.service';
 import { AgentRunService } from './services/agent-run.service';
@@ -55,6 +56,7 @@ import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
     CacheModule,
     OrchestrationModule,
     QueueModule,
+    DeidentificationModule,
   ],
   controllers: [PreauthController],
   providers: [
@@ -102,6 +104,7 @@ import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
     HandoffService,
     OutboxPublisher,
     CalibrationService,
+    MedicalNecessityService,
   ],
 })
 export class PreauthModule {}

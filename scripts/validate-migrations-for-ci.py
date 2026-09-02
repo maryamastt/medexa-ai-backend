@@ -20,7 +20,7 @@ BASELINE = MIGRATIONS / "0_squashed_baseline" / "migration.sql"
 SCHEMA = ROOT / "prisma" / "schema.prisma"
 
 CREATE_TYPE_RE = re.compile(r'CREATE TYPE "([^"]+)"')
-CREATE_TABLE_RE = re.compile(r'CREATE TABLE "([^"]+)"')
+CREATE_TABLE_RE = re.compile(r'CREATE TABLE(?: IF NOT EXISTS)? "([^"]+)"')
 TABLE_REF_RE = re.compile(r'(?:ALTER TABLE|ON)\s+"([^"]+)"', re.IGNORECASE)
 POLICY_RE = re.compile(r'CREATE POLICY "([^"]+)" ON "([^"]+)"', re.IGNORECASE)
 
