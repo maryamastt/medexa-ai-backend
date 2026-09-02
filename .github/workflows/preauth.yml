@@ -98,9 +98,11 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
 
       - name: Apply preauth RLS migration SQL
-        run: npx prisma db execute --file prisma/migrations/20260827120000_rls_preauth_tables/migration.sql
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drift_shadow
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client
+          PGPASSWORD=postgres psql -h localhost -U postgres -d drift_shadow -v ON_ERROR_STOP=1 \
+            -f prisma/migrations/20260827120000_rls_preauth_tables/migration.sql
 
       # Docker is present on ubuntu-latest, so Testcontainers starts its own
       # Postgres and `prisma migrate deploy` applies the real migrations —

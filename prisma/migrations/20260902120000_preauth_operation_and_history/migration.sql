@@ -1,4 +1,4 @@
-﻿-- PreauthOperation + AuthorizationRequestHistory (IMPROVEMENTS #4, #15)
+-- PreauthOperation + AuthorizationRequestHistory (IMPROVEMENTS #4, #15)
 
 CREATE TABLE IF NOT EXISTS "preauth_operation" (
     "id" UUID NOT NULL,

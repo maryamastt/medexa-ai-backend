@@ -1,12 +1,16 @@
 -- Pre-auth tenant RLS (IMPROVEMENTS #11).
-DO  DECLARE tbl text;
+DO $$
+DECLARE
+  tbl text;
 BEGIN
   FOREACH tbl IN ARRAY ARRAY[
     'authorization_request',
     'document_requirement',
     'rule_layer_result',
     'outbox_event',
-    'preauth_review'
+    'preauth_review',
+    'preauth_operation',
+    'authorization_request_history'
   ] LOOP
     IF to_regclass('public.' || tbl) IS NULL THEN CONTINUE; END IF;
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tbl);
@@ -21,7 +25,7 @@ BEGIN
       );
     END IF;
   END LOOP;
-END ;
+END $$;
 
 CREATE TABLE IF NOT EXISTS preauth_rls_self_test (
   id uuid PRIMARY KEY,
@@ -30,7 +34,8 @@ CREATE TABLE IF NOT EXISTS preauth_rls_self_test (
 );
 ALTER TABLE preauth_rls_self_test ENABLE ROW LEVEL SECURITY;
 ALTER TABLE preauth_rls_self_test FORCE ROW LEVEL SECURITY;
-DO  BEGIN
+DO $$
+BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_policies
     WHERE schemaname = 'public' AND tablename = 'preauth_rls_self_test' AND policyname = 'tenant_isolation'
@@ -40,4 +45,4 @@ DO  BEGIN
       USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
       WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
   END IF;
-END ;
+END $$;
