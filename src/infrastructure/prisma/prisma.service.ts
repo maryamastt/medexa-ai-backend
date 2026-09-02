@@ -68,7 +68,9 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
         port: Number(process.env.DB_PORT ?? '5432'),
         name: process.env.DB_NAME,
         user: process.env.DB_USER,
-        region: process.env.AWS_REGION ?? 'me-central-1',
+        region:
+          process.env.AWS_REGION ??
+          (process.env.DB_HOST?.includes('us-east-1') ? 'us-east-1' : 'me-central-1'),
       }
     );
   }
@@ -87,11 +89,26 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn('Prisma disabled (no database URL or running under Jest)');
       return;
     }
-    this.pool = new Pool(createDatabasePoolConfig(this.databaseSettings));
-    const adapter = new PrismaPg(this.pool);
-    this.client = new PrismaClient({ adapter });
-    await this.client.$connect();
-    this.logger.log('Prisma connected');
+    // Do not block Nest boot / ALB health checks on RDS IAM connect latency.
+    void this.connect();
+  }
+
+  private async connect(): Promise<void> {
+    try {
+      this.pool = new Pool(createDatabasePoolConfig(this.databaseSettings));
+      const adapter = new PrismaPg(this.pool);
+      this.client = new PrismaClient({ adapter });
+      await this.client.$connect();
+      this.logger.log('Prisma connected');
+    } catch (err) {
+      this.logger.warn(
+        `Prisma not connected: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      await this.client?.$disconnect().catch(() => undefined);
+      await this.pool?.end().catch(() => undefined);
+      this.client = null;
+      this.pool = null;
+    }
   }
 
   async onModuleDestroy() {
