@@ -41,6 +41,18 @@ describe('VisitService WP-168 department scoping', () => {
     await expect(fixture.service.create('tenant-a', 'user-a', dto('   ', '99213')))
       .rejects.toBeInstanceOf(EligibilityError);
   });
+
+  it('rejects invalid Emirates ID', async () => {
+    const fixture = setup();
+    await expect(fixture.service.create('tenant-a', 'user-a', { ...dto('Orthopaedics', '99213'), emiratesId: 'invalid' }))
+      .rejects.toMatchObject({ code: 'INVALID_CODE' });
+  });
+
+  it('requires coverage unless self-pay', async () => {
+    const fixture = setup();
+    await expect(fixture.service.create('tenant-a', 'user-a', { ...dto('Orthopaedics', '99213'), coverageId: undefined }))
+      .rejects.toMatchObject({ code: 'DOMAIN_RULE_VIOLATION' });
+  });
 });
 
 function dto(department: string, serviceType: string): CreateVisitDto {

@@ -250,7 +250,7 @@ async function ensurePatient(): Promise<void> {
   await prisma.$executeRaw`
     INSERT INTO patient (
       id, tenant_id, mrn, emirates_id_enc, emirates_id_hash, full_name_enc,
-      gender, nationality, source, created_by, updated_by, created_at, updated_at
+      gender, date_of_birth, nationality, source, created_by, updated_by, created_at, updated_at
     )
     VALUES (
       ${PATIENT_ID}::uuid,
@@ -260,6 +260,7 @@ async function ensurePatient(): Promise<void> {
       ${emiratesIdHash},
       ${nameEnc},
       'Male',
+      DATE '1995-06-06',
       'AE',
       'SCRIBE',
       'seed',
@@ -272,6 +273,7 @@ async function ensurePatient(): Promise<void> {
       emirates_id_enc = EXCLUDED.emirates_id_enc,
       full_name_enc = EXCLUDED.full_name_enc,
       gender = EXCLUDED.gender,
+      date_of_birth = EXCLUDED.date_of_birth,
       nationality = EXCLUDED.nationality,
       updated_at = NOW()
   `;
@@ -385,6 +387,7 @@ async function ensureClaim(
   await prisma.$executeRaw`
     INSERT INTO consultation_note (
       id, tenant_id, visit_id, encounter_id, note_kind, status,
+      signed_at, signed_by, signer_licence_id,
       created_by, updated_by, created_at, updated_at
     )
     VALUES (
@@ -393,13 +396,21 @@ async function ensureClaim(
       ${demo.visitId}::uuid,
       ${demo.encounterId}::uuid,
       'CONSULTATION',
-      'DRAFT',
+      'SIGNED',
+      NOW(),
+      ${APP_USER_ID}::uuid,
+      'DHA-P-1234567',
       'seed',
       'seed',
       NOW(),
       NOW()
     )
-    ON CONFLICT (id) DO UPDATE SET updated_at = NOW()
+    ON CONFLICT (id) DO UPDATE SET
+      status = 'SIGNED',
+      signed_at = COALESCE(consultation_note.signed_at, NOW()),
+      signed_by = ${APP_USER_ID}::uuid,
+      signer_licence_id = 'DHA-P-1234567',
+      updated_at = NOW()
   `;
 
   await prisma.$executeRaw`

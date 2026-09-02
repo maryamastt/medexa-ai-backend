@@ -40,6 +40,7 @@ async function main(): Promise<void> {
     database: { url: process.env.DATABASE_URL },
   }));
   let patientId: string | undefined;
+  let visitId: string | undefined;
   let encounterId: string | undefined;
 
   await encounterDb.$connect();
@@ -69,6 +70,24 @@ async function main(): Promise<void> {
       }, tenantId, actor),
     );
     patientId = createdPatient.id;
+    visitId = randomUUID();
+    await encounterDb.visit.create({
+      data: {
+        id: visitId,
+        tenantId,
+        patientId,
+        facilityId: 'QA-FACILITY',
+        department: 'General Medicine',
+        departmentKey: 'general medicine',
+        visitType: 'WALK_IN',
+        eligibilityState: 'Eligible',
+        registeredOn: new Date('2026-08-25'),
+        checkedInAt: new Date('2026-08-25T08:00:00.000Z'),
+        checkedInById: clinician.id,
+        createdBy: actor,
+        updatedBy: actor,
+      },
+    });
     const foundPatient = await tenantDb.runWithTenant(tenantContext, () =>
       patients.lookupPatient({ mrn }, tenantId),
     );
@@ -84,6 +103,7 @@ async function main(): Promise<void> {
     );
     const createdEncounter = await encounters.create({
       patientId,
+      visitId,
       class: 'OUTPATIENT',
       facilityId: 'QA-FACILITY',
       clinician: clinician.cognitoSub,
@@ -148,6 +168,9 @@ async function main(): Promise<void> {
     }
     if (patientId) {
       await encounterDb.patient.deleteMany({ where: { id: patientId, createdBy: actor } });
+    }
+    if (visitId) {
+      await encounterDb.visit.deleteMany({ where: { id: visitId, createdBy: actor } });
     }
     await tenantDb.onModuleDestroy();
     await encounterDb.$disconnect();

@@ -27,6 +27,7 @@ import { RagModule } from './modules/rag/rag.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
+import { ConsultationNotesModule } from './modules/consultation-notes/consultation-notes.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
 import { OpsModule } from './modules/ops/ops.module';
@@ -59,6 +60,7 @@ import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
     AuditModule,
     AnalyticsModule,
     AmbientListeningModule,
+    ConsultationNotesModule,
     IntegrationsModule,
     OpsModule,
     DemoRunModule,

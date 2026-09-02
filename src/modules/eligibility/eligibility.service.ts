@@ -3,6 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, IsNull, In, Repository } from 'typeorm';
+import {
+  makeDomainEvent,
+  type BypassReconciledPayload,
+  type EligibilityBypassedPayload,
+} from '../../common/contracts/domain-events';
+import { EventBridgeClientService } from '../../infrastructure/events/eventbridge.client';
 import { SqsClient } from '../../infrastructure/queue/sqs.client';
 import { Coverage } from '../encounters/entities/coverage.entity';
 import { Visit } from '../encounters/entities/visit.entity';
@@ -90,6 +96,7 @@ export class EligibilityService {
     @InjectRepository(EligibilityReview) private readonly reviews: Repository<EligibilityReview>,
     @Optional() private readonly downstreamHandoff?: EligibilityDownstreamHandoffService,
     @Optional() @Inject(forwardRef(() => DemoRunService)) private readonly demoRun?: DemoRunService,
+    @Optional() private readonly events?: EventBridgeClientService,
   ) {}
 
   status() {
@@ -107,9 +114,15 @@ export class EligibilityService {
       const demoScenario = resolveDemoPayerScenario(visit.patient?.emiratesId);
       if (demoScenario && MOCK_SCENARIOS.has(demoScenario)) return demoScenario;
     }
-    if (!this.qaScenariosEnabled()) return 'eligible';
     const marker = 'MEDEXA-QA-SCENARIO-';
     const planName = visit.coverage?.planName ?? '';
+    // Local mock: honor seeded QA plan markers without requiring ELIGIBILITY_QA_MODE.
+    if (this.adapters.provider === 'mock' && planName.startsWith(marker)) {
+      return ELIGIBILITY_QA_PAYER_SCENARIO_BY_PLAN_MARKER[
+        planName.slice(marker.length).toUpperCase()
+      ] ?? 'eligible';
+    }
+    if (!this.qaScenariosEnabled()) return 'eligible';
     if (planName.startsWith(marker)) {
       return ELIGIBILITY_QA_PAYER_SCENARIO_BY_PLAN_MARKER[
         planName.slice(marker.length).toUpperCase()
@@ -193,8 +206,20 @@ export class EligibilityService {
   async bypass(tenantId: string, visitId: string, justification: string, actor: AuthenticatedUser): Promise<Record<string, unknown>> {
     const bypassResult = await this.dataSource.transaction(async (manager) => {
       const visit = await this.getVisit(tenantId, visitId, manager);
-      if (visit.visitType !== VisitType.EMERGENCY) throw new EligibilityError('EMERGENCY_ONLY', 'Eligibility bypass is limited to emergency Visits.', 409);
-      if (justification.trim().length < 5) throw new EligibilityError('JUSTIFICATION_REQUIRED', 'A meaningful bypass justification is required.');
+      if (visit.visitType !== VisitType.EMERGENCY) {
+        throw new EligibilityError(
+          'DOMAIN_RULE_VIOLATION',
+          'Eligibility bypass is limited to emergency Visits.',
+          422,
+        );
+      }
+      if (justification.trim().length < 5) {
+        throw new EligibilityError(
+          'DOMAIN_RULE_VIOLATION',
+          'A meaningful bypass justification is required.',
+          422,
+        );
+      }
       const open = await manager.getRepository(EligibilityBypass).findOne({ where: { tenantId, visitId, reconciledAt: IsNull() } });
       if (open) throw new EligibilityError('BYPASS_ALREADY_ACTIVE', 'An unreconciled bypass already exists.', 409);
       await manager.getRepository(EligibilityCheck).update({ tenantId, visitId, isCurrent: true }, { isCurrent: false });
@@ -240,7 +265,33 @@ export class EligibilityService {
       authRequired: null,
       department: undefined,
     });
+    await this.emitBypassedEvent(tenantId, {
+      visitId,
+      eligibilityId: bypassResult.checkId,
+      authorizedBy: actor.id,
+      justification: justification.trim(),
+    });
     return { ...bypassResult.bypass, downstreamHandoff: handoff };
+  }
+
+  async unreconciledBypasses(tenantId: string): Promise<Array<Record<string, unknown>>> {
+    const rows = await this.bypasses.find({
+      where: { tenantId, reconciledAt: IsNull() },
+      order: { bypassedAt: 'ASC' },
+    });
+    if (!rows.length) return [];
+    const visitIds = [...new Set(rows.map((row) => row.visitId))];
+    const visitRows = await this.visits.find({ where: { tenantId, id: In(visitIds) } });
+    const visitsById = new Map(visitRows.map((item) => [item.id, item]));
+    return rows.map((row) => {
+      const visit = visitsById.get(row.visitId);
+      return {
+        ...mapBypass(row),
+        department: visit?.department ?? null,
+        visitType: visit?.visitType ?? null,
+        patientId: visit?.patientId ?? null,
+      };
+    });
   }
 
   async reconcile(tenantId: string, visitId: string, actor: AuthenticatedUser, scenario?: string): Promise<EligibilityOperationResult> {
@@ -255,6 +306,12 @@ export class EligibilityService {
         await manager.getRepository(EligibilityBypass).save(bypass);
         visit.bypassReconciledAt = bypass.reconciledAt;
         await manager.getRepository(Visit).save(visit);
+        await this.emitBypassReconciledEvent(tenantId, {
+          visitId,
+          eligibilityId: bypass.bypassCheckId,
+          reconciliationCheckId: operation.id,
+          outcome: operation.outcome,
+        });
       }
       return operation;
     });
@@ -545,6 +602,18 @@ export class EligibilityService {
       kind: 'edch.eligibility.enquiry', tenantId, visitId,
       eligibilityCheckId: operation.id, operation: 'ELIGIBILITY',
     });
+  }
+
+  private async emitBypassedEvent(tenantId: string, payload: EligibilityBypassedPayload): Promise<void> {
+    if (!this.events) return;
+    const event = makeDomainEvent('eligibility.bypassed', tenantId, payload);
+    await this.events.putEvent('eligibility.bypassed', event as unknown as Record<string, unknown>);
+  }
+
+  private async emitBypassReconciledEvent(tenantId: string, payload: BypassReconciledPayload): Promise<void> {
+    if (!this.events) return;
+    const event = makeDomainEvent('bypass.reconciled', tenantId, payload);
+    await this.events.putEvent('bypass.reconciled', event as unknown as Record<string, unknown>);
   }
 }
 

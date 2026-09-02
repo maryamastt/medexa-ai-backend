@@ -4,6 +4,9 @@
  */
 
 export type DomainEventName =
+  | 'visit.registered'
+  | 'eligibility.bypassed'
+  | 'bypass.reconciled'
   | 'eligibility.check.completed'
   | 'preauth.assessment.ready'
   | 'preauth.packet.submitted'
@@ -26,6 +29,30 @@ export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
   correlationId?: string;
   causationId?: string;
   payload: TPayload;
+}
+
+export interface VisitRegisteredPayload {
+  visitId: string;
+  patientId: string;
+  facilityId: string;
+  department: string;
+  visitType: string;
+  coverageId?: string | null;
+  selfPay?: boolean;
+}
+
+export interface EligibilityBypassedPayload {
+  visitId: string;
+  eligibilityId: string;
+  authorizedBy: string;
+  justification: string;
+}
+
+export interface BypassReconciledPayload {
+  visitId: string;
+  eligibilityId: string;
+  reconciliationCheckId: string;
+  outcome: string;
 }
 
 export interface EligibilityCheckCompletedPayload {

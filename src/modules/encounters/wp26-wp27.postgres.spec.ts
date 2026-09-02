@@ -43,6 +43,7 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
   let tenantId: string;
   const otherTenantId = randomUUID();
   const patientId = randomUUID();
+  let visitId: string;
   let clinicianCode: string;
   const actor = `wp26-wp27-qa-${tag}`;
   const icdCode = 'I10';
@@ -120,6 +121,24 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
         updatedBy: actor,
       },
     });
+    visitId = randomUUID();
+    await db.visit.create({
+      data: {
+        id: visitId,
+        tenantId,
+        patientId,
+        facilityId: facilityCode,
+        department: 'General Medicine',
+        departmentKey: 'general medicine',
+        visitType: 'WALK_IN',
+        eligibilityState: 'Eligible',
+        registeredOn: new Date('2026-08-25'),
+        checkedInAt: new Date('2026-08-25T08:00:00.000Z'),
+        checkedInById: clinician.id,
+        createdBy: actor,
+        updatedBy: actor,
+      },
+    });
     terminology = new TerminologyMappingService(db);
     encounters = new EncountersService(
       db,
@@ -154,6 +173,7 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
         await db.encounter.deleteMany({ where: { id: { in: encounterIds }, createdBy: actor } });
         await db.quarantinedResource.deleteMany({ where: { createdBy: actor } });
         await db.patient.deleteMany({ where: { id: patientId, createdBy: actor } });
+        await db.visit.deleteMany({ where: { id: visitId, createdBy: actor } });
         await db.tenant.deleteMany({ where: { id: otherTenantId } });
       }
     } finally {
@@ -163,6 +183,7 @@ describePostgres('WP-26/WP-27 PostgreSQL verification', () => {
 
   const baseDto = () => ({
     patientId,
+    visitId,
     class: 'OUTPATIENT' as const,
     facilityId: facilityCode,
     clinician: clinicianCode,

@@ -42,6 +42,10 @@
     "db:seed": "node scripts/run-with-local-db.js \"npm run seed\"",
     "db:init": "docker compose exec -T postgres psql -U medexa -d medexa -c \"CREATE EXTENSION IF NOT EXISTS vector;\"",
     "db:setup": "npm run db:up && node scripts/wait-for-postgres.js && npm run db:init && npm run db:push && npm run db:migrate",
+    "seed:fe-demo-qa-patients": "ts-node scripts/seed-fe-demo-qa-patients.ts",
+    "fix:wp167-local": "node scripts/fix-wp167-local-setup.js",
+    "ensure:audit-logs": "ts-node --transpile-only scripts/ensure-audit-logs-table.ts",
+    "grant:fe-checkin": "ts-node --transpile-only scripts/grant-fe-checkin-permissions.ts",
     "db:local": "powershell -ExecutionPolicy Bypass -File scripts/dev-db.ps1"
   },
   "dependencies": {

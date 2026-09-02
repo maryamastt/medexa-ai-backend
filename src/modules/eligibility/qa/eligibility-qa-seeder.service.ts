@@ -18,9 +18,55 @@ import { EligibilityCheck } from '../entities/eligibility-check.entity';
 import { EligibilityReview } from '../entities/eligibility-review.entity';
 import { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
 import { hashPhi } from '../../../infrastructure/database/phi-crypto';
+import { persistVisitEligibilityState } from '../services/eligibility-outcome-sync';
 
 export { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
-const PERMISSIONS = ['eligibility:read', 'eligibility:run', 'eligibility:bypass'] as const;
+const PERMISSIONS = ['eligibility:read', 'eligibility:run', 'eligibility:bypass', 'visits:write'] as const;
+
+async function ensurePrismaTenantRow(
+  manager: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
+  row: { id: string; name: string; slug: string; status: string },
+): Promise<void> {
+  // Prisma clinical tables FK to `tenant`; TypeORM accounts Tenant maps to `tenants`.
+  await manager.query(
+    `INSERT INTO tenant (id, name, slug, status, region, settings, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, 'me-central-1', '{}'::jsonb, NOW(), NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       name = EXCLUDED.name,
+       slug = EXCLUDED.slug,
+       status = EXCLUDED.status,
+       updated_at = NOW()`,
+    [row.id, row.name, row.slug, row.status],
+  );
+}
+
+async function ensureAppUserRow(
+  manager: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
+  row: {
+    id: string;
+    tenantId: string;
+    cognitoSub: string;
+    email: string;
+    displayName: string;
+  },
+): Promise<string> {
+  const saved = (await manager.query(
+    `INSERT INTO app_user (
+      id, tenant_id, cognito_sub, email, display_name, status,
+      mfa_enabled, created_by, updated_by, created_at, updated_at
+    )
+    VALUES ($1, $2, $3, $4, $5, 'ACTIVE', false, 'eligibility-qa-seed', 'eligibility-qa-seed', NOW(), NOW())
+    ON CONFLICT (cognito_sub) DO UPDATE SET
+      tenant_id = EXCLUDED.tenant_id,
+      email = EXCLUDED.email,
+      display_name = EXCLUDED.display_name,
+      status = EXCLUDED.status,
+      updated_at = NOW()
+    RETURNING id::text AS id`,
+    [row.id, row.tenantId, row.cognitoSub, row.email, row.displayName],
+  )) as Array<{ id: string }>;
+  return saved[0]?.id ?? row.id;
+}
 
 @Injectable()
 export class EligibilityQaSeeder {
@@ -38,6 +84,7 @@ export class EligibilityQaSeeder {
       const tenantRepo = manager.getRepository(Tenant);
       let tenant = await tenantRepo.findOne({ where: { slug: tenantSlug } });
       if (!tenant) tenant = await tenantRepo.save(tenantRepo.create({ name: 'Eligibility QA', slug: tenantSlug, status: 'ACTIVE' }));
+      await ensurePrismaTenantRow(manager, tenant);
 
       const roleRepo = manager.getRepository(Role);
       let role = await roleRepo.findOne({ where: { name: 'ELIGIBILITY_QA_ADMIN' } });
@@ -70,6 +117,14 @@ export class EligibilityQaSeeder {
         user = await userRepo.save(user);
       }
 
+      const checkedInByUserId = await ensureAppUserRow(manager, {
+        id: user.id,
+        tenantId: tenant.id,
+        cognitoSub: user.cognitoSub,
+        email: user.email,
+        displayName: `${user.firstName} ${user.lastName}`.trim(),
+      });
+
       const isolationSlug = `${tenantSlug}-isolation`;
       let isolationTenant = await tenantRepo.findOne({ where: { slug: isolationSlug } });
       if (!isolationTenant) {
@@ -77,6 +132,7 @@ export class EligibilityQaSeeder {
           name: 'Eligibility QA Isolation', slug: isolationSlug, status: 'ACTIVE',
         }));
       }
+      await ensurePrismaTenantRow(manager, isolationTenant);
       const crossTenantUserSub = 'eligibility-qa-isolation-reviewer';
       let isolationUser = await userRepo.findOne({ where: { cognitoSub: crossTenantUserSub } });
       if (!isolationUser) {
@@ -151,8 +207,9 @@ export class EligibilityQaSeeder {
           visitType: scenario.visitType,
           requestedCptCode: scenario.requestedCptCode, serviceDescription: scenario.serviceDescription,
           benefitCategory: scenario.benefitCategory, serviceContextSource: 'MANUAL',
-          registeredOn, checkedInAt: new Date(), checkedInBy: user.id,
-          eligibilityState: EligibilityOutcome.PENDING, eligibilityReference: null, bypassReason: null,
+          registeredOn, checkedInAt: new Date(), checkedInBy: checkedInByUserId,
+          eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
+          eligibilityReference: null, bypassReason: null,
           bypassReconciledAt: null, closedAt: null,
         });
         Object.assign(visit, {
@@ -169,8 +226,8 @@ export class EligibilityQaSeeder {
           benefitCategory: scenario.benefitCategory,
           serviceContextSource: 'MANUAL',
           registeredOn,
-          checkedInBy: user.id,
-          eligibilityState: EligibilityOutcome.PENDING,
+          checkedInBy: checkedInByUserId,
+          eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
           eligibilityReference: null,
           bypassReason: null,
           bypassReconciledAt: null,

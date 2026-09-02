@@ -1,0 +1,10 @@
+-- Medexa native PostgreSQL setup (no Docker)
+--
+-- pgAdmin runs SQL inside a transaction — CREATE DATABASE fails there (SQL state 25001).
+-- Use the 3 step files instead:
+--
+--   1. setup-native-postgres-1-role.sql     on database "postgres"
+--   2. setup-native-postgres-2-database.sql follow OPTION A or B or C
+--   3. setup-native-postgres-3-extensions.sql on database "medexa"
+--
+-- Or run:  powershell -ExecutionPolicy Bypass -File scripts\setup-native-postgres.ps1

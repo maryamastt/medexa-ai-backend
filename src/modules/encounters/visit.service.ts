@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { findPatientRowByEmiratesId } from '../../modules/patients/utils/emirates-id-lookup.util';
+import { validateEmiratesId } from '../../modules/patients/utils/emirates-id.util';
 import { persistVisitEligibilityState, toApiEligibilityOutcome } from '../eligibility/services/eligibility-outcome-sync';
 import { EligibilityError } from '../eligibility/eligibility.error';
 import { EligibilityOutcome } from '../eligibility/eligibility.types';
@@ -41,6 +42,17 @@ export class VisitService {
   }
 
   async create(tenantId: string, userId: string, input: CreateVisitDto): Promise<{ visit: Visit; reused: boolean }> {
+    if (!validateEmiratesId(input.emiratesId)) {
+      throw new EligibilityError('INVALID_CODE', 'Emirates ID format or check digit is invalid.', 422);
+    }
+    const selfPay = input.selfPay === true;
+    if (!input.coverageId && !selfPay) {
+      throw new EligibilityError(
+        'DOMAIN_RULE_VIOLATION',
+        'Coverage is required unless the visit is marked self-pay.',
+        422,
+      );
+    }
     const department = normalizeDepartment(input.department);
     if (!department) throw new EligibilityError('INVALID_DEPARTMENT', 'Department is required.', 400);
     const facility = await this.facilities.findOne({ where: { tenantId, code: input.facilityId.trim(), active: true } });
@@ -71,8 +83,13 @@ export class VisitService {
       order: { checkedInAt: 'DESC' },
     });
     if (existing) {
+      existing.patient = patient;
       return { visit: existing, reused: true };
     }
+
+    const initialOutcome = selfPay && !coverage
+      ? EligibilityOutcome.ELIGIBLE
+      : EligibilityOutcome.PENDING;
 
     const visit = this.visits.create({
       tenantId, patientId: patient.id, patient, coverageId: coverage?.id ?? null, coverage,
@@ -80,7 +97,7 @@ export class VisitService {
       requestedCptCode: service.code, serviceDescription: service.description,
       benefitCategory: service.category, serviceContextSource: input.serviceContextSource,
       registeredOn, checkedInAt: new Date(), checkedInBy: userId,
-      eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
+      eligibilityState: persistVisitEligibilityState(initialOutcome) as EligibilityOutcome,
       eligibilityReference: null, bypassReason: null, bypassReconciledAt: null, closedAt: null,
     });
     return { visit: await this.visits.save(visit), reused: false };
@@ -100,11 +117,16 @@ function parseService(value: string): { code: string; description: string; categ
 
 export function mapVisit(visit: Visit): Record<string, unknown> {
   return {
-    id: visit.id, tenantId: visit.tenantId, patientId: visit.patientId, coverageId: visit.coverageId,
+    id: visit.id, tenantId: visit.tenantId, patientId: visit.patientId,
+    emiratesId: visit.patient?.emiratesId ?? null,
+    coverageId: visit.coverageId,
     facilityId: visit.facilityId, department: visit.department,
     requestedService: visit.requestedCptCode ? { cptCode: visit.requestedCptCode, serviceDescription: visit.serviceDescription, benefitCategory: visit.benefitCategory, source: visit.serviceContextSource } : null,
     visitType: visit.visitType, registeredAt: visit.checkedInAt.toISOString(), registeredOn: visit.registeredOn,
+    checkedInAt: visit.checkedInAt.toISOString(), checkedInBy: visit.checkedInBy,
     registeredBy: visit.checkedInBy, eligibilityState: toApiEligibilityOutcome(visit.eligibilityState),
-    eligibilityReference: visit.eligibilityReference, closedAt: visit.closedAt?.toISOString() ?? null,
+    eligibilityId: visit.eligibilityReference, eligibilityReference: visit.eligibilityReference,
+    bypass: visit.bypassReason ? { justification: visit.bypassReason, reconciledAt: visit.bypassReconciledAt?.toISOString() ?? null } : null,
+    closedAt: visit.closedAt?.toISOString() ?? null,
   };
 }
