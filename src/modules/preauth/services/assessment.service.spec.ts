@@ -181,6 +181,7 @@ describe('AssessmentService — re-assess upsert', () => {
       expect.any(Array),
       'tester',
       AUTH_ID,
+      'Blocked',
     );
     expect(result.event?.name).toBe('preauth.reassessed');
     expect(mocks.tx.outboxEvent.create).toHaveBeenCalledWith(
