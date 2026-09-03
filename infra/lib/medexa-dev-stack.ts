@@ -223,10 +223,8 @@ export class MedexaDevStack extends Stack {
         {
           StringEquals: {
             'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
-            'token.actions.githubusercontent.com:sub': [
+            'token.actions.githubusercontent.com:sub':
               'repo:samsidd/medexa-ai-backend:ref:refs/heads/live-be',
-              'repo:samsidd/medexa-ai-backend:ref:refs/heads/Abdul-Rafay'
-            ],
           },
         },
       ),
