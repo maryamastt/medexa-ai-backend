@@ -74,8 +74,8 @@ jobs:
         working-directory: infra
         run: npm ci
 
-      - name: Sync backend env secret contract keys
-        run: npm run secret:sync
+      - name: Bootstrap backend env secret contract keys
+        run: npm run secret:bootstrap
 
       - name: Deploy immutable image
         working-directory: infra
