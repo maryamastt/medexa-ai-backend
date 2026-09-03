@@ -17,8 +17,9 @@ export function databaseConfig(): TypeOrmModuleOptions {
     migrationsRun: process.env.TYPEORM_MIGRATIONS_RUN === 'true',
     // SQL parameters can contain PHI; never emit them to application logs.
     logging: false,
-    // Boot must not block on RDS; DatabaseModule dataSourceFactory handles connect.
-    retryAttempts: 0,
+    // Supabase DNS can be flaky on some networks (IPv6-only host / timeouts).
+    retryAttempts: 15,
+    retryDelay: 3000,
     connectTimeoutMS: 15_000,
   };
 
