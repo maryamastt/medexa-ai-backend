@@ -15,7 +15,9 @@ export type DomainEventName =
   | 'rules.learned.activated'
   | 'case.status.changed'
   | 'case.created'
-  | 'encounter.attested';
+  | 'encounter.attested'
+  | 'scribe.note.generated'
+  | 'scribe.failed';
 
 export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
   eventId: string;
@@ -51,6 +53,22 @@ export interface LearnedRulePromotedPayload {
   code: string;
   divergenceResolutionId: string;
   status: 'Under review';
+}
+
+export interface ScribeNoteGeneratedPayload {
+  scribeSessionId: string;
+  consultationNoteId: string;
+  encounterId: string;
+  noteKind: 'SOAP';
+  stub: boolean;
+  promptVersion: string;
+}
+
+export interface ScribeFailedPayload {
+  scribeSessionId: string;
+  encounterId?: string;
+  stage: 'soap_generation';
+  reason: string;
 }
 
 export function makeDomainEvent<T>(

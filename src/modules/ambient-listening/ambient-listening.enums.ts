@@ -11,6 +11,12 @@ export enum ScribeSessionType {
   INPATIENT = 'INPATIENT',
 }
 
+/** WP-28 capture locales (API spec: en | ar). */
+export enum ScribeLocale {
+  EN = 'en',
+  AR = 'ar',
+}
+
 /** NoteSection.section values for SOAP (WP-29) */
 export enum SoapNoteSection {
   SUBJECTIVE = 'SUBJECTIVE',

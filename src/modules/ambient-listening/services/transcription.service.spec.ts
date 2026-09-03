@@ -1,16 +1,21 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { EligibilityOutcome } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TranscribeService } from '../../../infrastructure/transcribe/transcribe.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { S3ClientService } from '../../../infrastructure/storage/s3.client';
-import { ScribeSessionStatus, ScribeSessionType } from '../ambient-listening.enums';
+import { ScribeLocale, ScribeSessionStatus, ScribeSessionType } from '../ambient-listening.enums';
 import { ScribeAudioService } from './scribe-audio.service';
+import { SoapGenerationService } from './soap-generation.service';
+import { CodingSuggestionService } from './coding-suggestion.service';
 import { TranscriptionService } from './transcription.service';
 
 describe('TranscriptionService (WP-28)', () => {
   let service: TranscriptionService;
+
+  const consentReference = 'consent-ref-wp28';
 
   const encounterId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
   const patientId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -58,28 +63,41 @@ describe('TranscriptionService (WP-28)', () => {
     >(),
   };
 
+  const soapMock = {
+    getSoapNotePresentation: jest.fn<() => Promise<null>>().mockResolvedValue(null),
+    getAiProvenance: jest.fn<() => Promise<null>>().mockResolvedValue(null),
+  };
+
+  const codingMock = {
+    getCodingSuggestions: jest.fn<() => Promise<null>>().mockResolvedValue(null),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TranscriptionService,
         { provide: PrismaService, useValue: prismaMock },
-        { provide: ConfigService, useValue: { get: () => undefined } },
+        { provide: ConfigService, useValue: { get: (key: string) => (key === 'API_PUBLIC_BASE_URL' ? 'https://api.example.com' : undefined) } },
         { provide: S3ClientService, useValue: s3Mock },
         { provide: ScribeAudioService, useValue: scribeAudioMock },
         { provide: TranscribeService, useValue: transcribeMock },
+        { provide: SoapGenerationService, useValue: soapMock },
+        { provide: CodingSuggestionService, useValue: codingMock },
       ],
     }).compile();
     service = module.get(TranscriptionService);
   });
 
-  it('starts a scribe session when encounter/patient match', async () => {
+  it('starts a scribe session when encounter/patient match and guards pass', async () => {
     prismaMock.encounter.findFirst.mockResolvedValue({
       id: encounterId,
       tenantId,
       patientId,
-      visitId: 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+      attestedAt: null,
+      visit: { eligibilityState: EligibilityOutcome.Eligible },
     });
+    prismaMock.scribeSession.findFirst.mockResolvedValue(null);
     prismaMock.scribeSession.create.mockResolvedValue({
       id: sessionId,
       tenantId,
@@ -92,19 +110,38 @@ describe('TranscriptionService (WP-28)', () => {
       patientId,
       clinicianId,
       sessionType: ScribeSessionType.OUTPATIENT,
+      consentReference,
+      locale: ScribeLocale.EN,
     });
 
-    expect(result.status).toBe(ScribeSessionStatus.ACTIVE);
-    expect(result.data.sessionId).toBe(sessionId);
-    expect(result.data.streamToken).toBeTruthy();
-    expect(result.data.transcriptionEndpoint).toContain(sessionId);
+    expect(result.sessionId).toBe(sessionId);
+    expect(result.streamToken).toBeTruthy();
+    expect(result.streamUrl).toContain(sessionId);
+    expect(result.locale).toBe(ScribeLocale.EN);
+    expect(result.expiresAt).toBeTruthy();
   });
 
-  it('rejects patient mismatch', async () => {
+  it('rejects start without consent reference', async () => {
+    await expect(
+      service.initializeStreamingSession({
+        tenantId,
+        encounterId,
+        patientId,
+        clinicianId,
+        sessionType: ScribeSessionType.OUTPATIENT,
+        consentReference: '',
+        locale: ScribeLocale.EN,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects attested encounters', async () => {
     prismaMock.encounter.findFirst.mockResolvedValue({
       id: encounterId,
       tenantId,
-      patientId: '99999999-9999-9999-9999-999999999999',
+      patientId,
+      attestedAt: new Date(),
+      visit: { eligibilityState: EligibilityOutcome.Eligible },
     });
 
     await expect(
@@ -114,6 +151,78 @@ describe('TranscriptionService (WP-28)', () => {
         patientId,
         clinicianId,
         sessionType: ScribeSessionType.OUTPATIENT,
+        consentReference,
+        locale: ScribeLocale.EN,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects when visit eligibility is not passing', async () => {
+    prismaMock.encounter.findFirst.mockResolvedValue({
+      id: encounterId,
+      tenantId,
+      patientId,
+      attestedAt: null,
+      visit: { eligibilityState: EligibilityOutcome.Pending },
+    });
+
+    await expect(
+      service.initializeStreamingSession({
+        tenantId,
+        encounterId,
+        patientId,
+        clinicianId,
+        sessionType: ScribeSessionType.OUTPATIENT,
+        consentReference,
+        locale: ScribeLocale.EN,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects concurrent ACTIVE session', async () => {
+    prismaMock.encounter.findFirst.mockResolvedValue({
+      id: encounterId,
+      tenantId,
+      patientId,
+      attestedAt: null,
+      visit: { eligibilityState: EligibilityOutcome.Eligible },
+    });
+    prismaMock.scribeSession.findFirst.mockResolvedValue({
+      id: 'other-session',
+      status: ScribeSessionStatus.ACTIVE,
+    });
+
+    await expect(
+      service.initializeStreamingSession({
+        tenantId,
+        encounterId,
+        patientId,
+        clinicianId,
+        sessionType: ScribeSessionType.OUTPATIENT,
+        consentReference,
+        locale: ScribeLocale.EN,
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('rejects patient mismatch', async () => {
+    prismaMock.encounter.findFirst.mockResolvedValue({
+      id: encounterId,
+      tenantId,
+      patientId: '99999999-9999-9999-9999-999999999999',
+      attestedAt: null,
+      visit: { eligibilityState: EligibilityOutcome.Eligible },
+    });
+
+    await expect(
+      service.initializeStreamingSession({
+        tenantId,
+        encounterId,
+        patientId,
+        clinicianId,
+        sessionType: ScribeSessionType.OUTPATIENT,
+        consentReference,
+        locale: ScribeLocale.EN,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
@@ -196,7 +305,9 @@ describe('TranscriptionService (WP-28)', () => {
       durationSeconds: 45,
     });
 
-    expect(transcribeMock.transcribeMediaFile).toHaveBeenCalled();
+    expect(transcribeMock.transcribeMediaFile).toHaveBeenCalledWith(
+      expect.objectContaining({ locale: ScribeLocale.EN }),
+    );
     expect(result.transcript).toBe('Patient reports sore throat.');
     expect(result.data.transcribed).toBe(true);
     expect(result.data.audioStored).toBe(true);

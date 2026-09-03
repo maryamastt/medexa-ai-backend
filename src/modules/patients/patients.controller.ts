@@ -7,7 +7,9 @@ import {
   HttpStatus,
   NotFoundException,
   Param,
+  ParseUUIDPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -23,6 +25,8 @@ import { PatientsService } from './patients.service';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { CheckInReadService } from '../encounters/check-in-read.service';
+import { ContinuityOfCareService } from '../encounters/services/continuity-of-care.service';
+import { ListPriorNotesQueryDto } from '../encounters/dto/list-prior-notes.query.dto';
 import { currentTenantId, resolveRequestTenantId } from '../../common/tenancy/tenant-context';
 
 @ApiTags('patients')
@@ -32,6 +36,7 @@ export class PatientsController {
   constructor(
     private readonly service: PatientsService,
     private readonly checkInReads: CheckInReadService,
+    private readonly continuity: ContinuityOfCareService,
   ) {}
 
   @Post(['patients', 'api/patients'])
@@ -120,6 +125,30 @@ export class PatientsController {
       }
       return this.checkInReads.lookupPatientByEmiratesId(tenantId, dto.value);
     }
+  }
+
+  @Get(['patients/:patientId/notes', 'api/patients/:patientId/notes'])
+  @RequirePermission('notes:read')
+  @ApiOperation({
+    summary: 'WP-176: List prior signed consultation notes for continuity of care',
+    description:
+      'Returns newest-first signed CONSULTATION notes only (drafts and SOAP notes excluded). Every access is audited.',
+  })
+  @ApiParam({ name: 'patientId', format: 'uuid' })
+  async listPriorNotes(
+    @Param('patientId', ParseUUIDPipe) patientId: string,
+    @Query() query: ListPriorNotesQueryDto,
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-user-id') userHeader?: string,
+  ) {
+    const tenantId = currentTenantId() ?? tenantHeader ?? 'tenant-default';
+    const actor = userHeader ?? 'clinician';
+    return this.continuity.listPriorSignedNotes({
+      tenantId,
+      patientId,
+      actor,
+      query,
+    });
   }
 
   @Get(['patients/:id', 'api/patients/:id'])

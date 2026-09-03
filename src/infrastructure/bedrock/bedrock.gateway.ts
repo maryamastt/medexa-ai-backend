@@ -26,6 +26,8 @@ export interface BedrockInvokeResult {
   text: string;
   modelId: string;
   stub: boolean;
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 /**
@@ -85,7 +87,13 @@ export class BedrockGateway {
         response.output?.message?.content
           ?.map((c) => ('text' in c ? c.text ?? '' : ''))
           .join('') ?? '';
-      return { text, modelId, stub: false };
+      return {
+        text,
+        modelId,
+        stub: false,
+        inputTokens: response.usage?.inputTokens,
+        outputTokens: response.usage?.outputTokens,
+      };
     } catch (err) {
       const errorName = err instanceof Error ? err.name : undefined;
       const errorCategory =

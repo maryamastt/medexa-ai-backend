@@ -1,0 +1,1542 @@
+[
+  {
+    "code": "0414-115901-1451",
+    "description": "DAFOR | AMLODIPINE [10 MG]",
+    "name": "DAFOR",
+    "strength": "AMLODIPINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0414-115902-1451",
+    "description": "DAFOR | AMLODIPINE [5 MG]",
+    "name": "DAFOR",
+    "strength": "AMLODIPINE [5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0349-138303-1171",
+    "description": "DAGRAVIT D-CALCIUM ORANGE | VITAMIN D (CHOLECALCIFEROL, VITAMIN D3, ERGOCALCIFEROL, VITA",
+    "name": "DAGRAVIT D-CALCIUM ORANGE",
+    "strength": "VITAMIN D (CHOLECALCIFEROL, VITAMIN D3, ERGOCALCIFEROL, VITA",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0349-138303-1172",
+    "description": "DAGRAVIT D-CALCIUM ORANGE | VITAMIN D (CHOLECALCIFEROL, VITAMIN D3, ERGOCALCIFEROL, VITA",
+    "name": "DAGRAVIT D-CALCIUM ORANGE",
+    "strength": "VITAMIN D (CHOLECALCIFEROL, VITAMIN D3, ERGOCALCIFEROL, VITA",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0148-387801-1161",
+    "description": "DECAL B12 | VITAMIN D3/ VITAMIN B12/CALCIUM LAEVULINATE [1000 IU/0.5ML|1",
+    "name": "DECAL B12",
+    "strength": "VITAMIN D3/ VITAMIN B12/CALCIUM LAEVULINATE [1000 IU/0.5ML|1",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0426-160801-0431",
+    "description": "DEEP RELIEF | MENTHOL/IBUPROFEN [3%|5%]",
+    "name": "DEEP RELIEF",
+    "strength": "MENTHOL/IBUPROFEN [3%|5%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0426-160801-0432",
+    "description": "DEEP RELIEF | MENTHOL/IBUPROFEN [3%|5%]",
+    "name": "DEEP RELIEF",
+    "strength": "MENTHOL/IBUPROFEN [3%|5%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0318-161701-0511",
+    "description": "DEPO MEDROL | METHYLPREDNISOLONE ACETATE [80 MG/2ML]",
+    "name": "DEPO MEDROL",
+    "strength": "METHYLPREDNISOLONE ACETATE [80 MG/2ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-164101-0391",
+    "description": "DIALON | METFORMIN HCL [850 MG]",
+    "name": "DIALON",
+    "strength": "METFORMIN HCL [850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-164102-0391",
+    "description": "DIALON | METFORMIN HCL [1000 MG]",
+    "name": "DIALON",
+    "strength": "METFORMIN HCL [1000 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-164103-0392",
+    "description": "DIALON | METFORMIN HCL [500 MG]",
+    "name": "DIALON",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0366-164101-0391",
+    "description": "DIAPHAGE | METFORMIN HCL [850 MG]",
+    "name": "DIAPHAGE",
+    "strength": "METFORMIN HCL [850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0366-164103-0391",
+    "description": "DIAPHAGE | METFORMIN HCL [500 MG]",
+    "name": "DIAPHAGE",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-149907-2001",
+    "description": "DICLO ID | DICLOFENAC SODIUM [75 MG]",
+    "name": "DICLO ID",
+    "strength": "DICLOFENAC SODIUM [75 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-149908-2001",
+    "description": "DICLO ID | DICLOFENAC SODIUM [150 MG]",
+    "name": "DICLO ID",
+    "strength": "DICLOFENAC SODIUM [150 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-149901-0431",
+    "description": "DICLO | DICLOFENAC SODIUM [1%]",
+    "name": "DICLO",
+    "strength": "DICLOFENAC SODIUM [1%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-149904-0341",
+    "description": "DICLO | DICLOFENAC SODIUM [50 MG]",
+    "name": "DICLO",
+    "strength": "DICLOFENAC SODIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-149904-0171",
+    "description": "DICLO DISPERS | DICLOFENAC SODIUM [50 MG]",
+    "name": "DICLO DISPERS",
+    "strength": "DICLOFENAC SODIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0366-149901-0151",
+    "description": "DICLOFEN | DICLOFENAC SODIUM [1%]",
+    "name": "DICLOFEN",
+    "strength": "DICLOFENAC SODIUM [1%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-149904-1171",
+    "description": "DICLOMAX | DICLOFENAC SODIUM [50 MG]",
+    "name": "DICLOMAX",
+    "strength": "DICLOFENAC SODIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-149904-1172",
+    "description": "DICLOMAX | DICLOFENAC SODIUM [50 MG]",
+    "name": "DICLOMAX",
+    "strength": "DICLOFENAC SODIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-149904-2231",
+    "description": "DICLOMAX | DICLOFENAC SODIUM [50 MG]",
+    "name": "DICLOMAX",
+    "strength": "DICLOFENAC SODIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-149906-1171",
+    "description": "DICLOMAX | DICLOFENAC SODIUM [25 MG]",
+    "name": "DICLOMAX",
+    "strength": "DICLOFENAC SODIUM [25 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-149905-2231",
+    "description": "DICLOMAX | DICLOFENAC SODIUM [12.5 MG]",
+    "name": "DICLOMAX",
+    "strength": "DICLOFENAC SODIUM [12.5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-149903-2231",
+    "description": "DICLOMAX | DICLOFENAC SODIUM [100 MG]",
+    "name": "DICLOMAX",
+    "strength": "DICLOFENAC SODIUM [100 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0009-149901-0291",
+    "description": "DICLON | DICLOFENAC SODIUM [1%]",
+    "name": "DICLON",
+    "strength": "DICLOFENAC SODIUM [1%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0207-164103-1171",
+    "description": "DIMET | METFORMIN HCL [500 MG]",
+    "name": "DIMET",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0207-164103-1172",
+    "description": "DIMET | METFORMIN HCL [500 MG]",
+    "name": "DIMET",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0207-164101-1171",
+    "description": "DIMET | METFORMIN HCL [850 MG]",
+    "name": "DIMET",
+    "strength": "METFORMIN HCL [850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0207-164101-1172",
+    "description": "DIMET | METFORMIN HCL [850 MG]",
+    "name": "DIMET",
+    "strength": "METFORMIN HCL [850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107903-1171",
+    "description": "DOLGIT | IBUPROFEN [600 MG]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [600 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107906-0151",
+    "description": "DOLGIT | IBUPROFEN [5%]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [5%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107902-1171",
+    "description": "DOLGIT | IBUPROFEN [400 MG]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [400 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107902-1172",
+    "description": "DOLGIT | IBUPROFEN [400 MG]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [400 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107901-1171",
+    "description": "DOLGIT | IBUPROFEN [200 MG]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [200 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107901-1172",
+    "description": "DOLGIT | IBUPROFEN [200 MG]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [200 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107903-1172",
+    "description": "DOLGIT | IBUPROFEN [600 MG]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [600 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107906-0152",
+    "description": "DOLGIT | IBUPROFEN [5%]",
+    "name": "DOLGIT",
+    "strength": "IBUPROFEN [5%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0045-168101-1171",
+    "description": "DOLVAN | DIPHENHYDRAMINE/CAFFEINE/EPHEDRINE/PARACETAMOL [30 MG|7.5 MG",
+    "name": "DOLVAN",
+    "strength": "DIPHENHYDRAMINE/CAFFEINE/EPHEDRINE/PARACETAMOL [30 MG|7.5 MG",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0219-142201-0391",
+    "description": "DOLVIC - K | DICLOFENAC POTASSIUM [50 MG]",
+    "name": "DOLVIC - K",
+    "strength": "DICLOFENAC POTASSIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0219-115902-1451",
+    "description": "DUACTIN | AMLODIPINE [5 MG]",
+    "name": "DUACTIN",
+    "strength": "AMLODIPINE [5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0085-119804-0371",
+    "description": "ECONOPRED PLUS | PREDNISOLONE [1%]",
+    "name": "ECONOPRED PLUS",
+    "strength": "PREDNISOLONE [1%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0496-173001-0271",
+    "description": "EFFERALGAN WITH VITAMIN C | PARACETAMOL/ASCORBIC ACID (VITAMIN C) [330 MG|200 MG]",
+    "name": "EFFERALGAN WITH VITAMIN C",
+    "strength": "PARACETAMOL/ASCORBIC ACID (VITAMIN C) [330 MG|200 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-106604-2471",
+    "description": "EMIDOL | PARACETAMOL [120 MG/5ML]",
+    "name": "EMIDOL",
+    "strength": "PARACETAMOL [120 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-106601-1171",
+    "description": "EMIDOL | PARACETAMOL [500 MG]",
+    "name": "EMIDOL",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-106601-1172",
+    "description": "EMIDOL | PARACETAMOL [500 MG]",
+    "name": "EMIDOL",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-106606-2421",
+    "description": "EMIDOL | PARACETAMOL [250 MG/5ML]",
+    "name": "EMIDOL",
+    "strength": "PARACETAMOL [250 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-106604-1111",
+    "description": "EMIDOL | PARACETAMOL [120 MG/5ML]",
+    "name": "EMIDOL",
+    "strength": "PARACETAMOL [120 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-106703-1161",
+    "description": "EMIDOL COLD | CHLORPHENIRAMINE/PARACETAMOL/PSEUDOEPHEDRINE [2 MG/5ML|120 M",
+    "name": "EMIDOL COLD",
+    "strength": "CHLORPHENIRAMINE/PARACETAMOL/PSEUDOEPHEDRINE [2 MG/5ML|120 M",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-107902-0391",
+    "description": "EMIFEN | IBUPROFEN [400 MG]",
+    "name": "EMIFEN",
+    "strength": "IBUPROFEN [400 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-149903-2001",
+    "description": "EMIFENAC SR | DICLOFENAC SODIUM [100 MG]",
+    "name": "EMIFENAC SR",
+    "strength": "DICLOFENAC SODIUM [100 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-148701-1171",
+    "description": "EMILORA 10MG | LORATADINE [10 MG]",
+    "name": "EMILORA 10MG",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-148702-1161",
+    "description": "EMILORA | LORATADINE [5 MG/5ML]",
+    "name": "EMILORA",
+    "strength": "LORATADINE [5 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-148602-0391",
+    "description": "EMIMYCIN | CLARITHROMYCIN [500 MG]",
+    "name": "EMIMYCIN",
+    "strength": "CLARITHROMYCIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-148601-0391",
+    "description": "EMIMYCIN | CLARITHROMYCIN [250 MG]",
+    "name": "EMIMYCIN",
+    "strength": "CLARITHROMYCIN [250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-106601-1171",
+    "description": "ENELFA | PARACETAMOL [500 MG]",
+    "name": "ENELFA",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-106602-2231",
+    "description": "ENELFA | PARACETAMOL [250 MG]",
+    "name": "ENELFA",
+    "strength": "PARACETAMOL [250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-106601-2231",
+    "description": "ENELFA | PARACETAMOL [500 MG]",
+    "name": "ENELFA",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-106605-2231",
+    "description": "ENELFA | PARACETAMOL [125 MG]",
+    "name": "ENELFA",
+    "strength": "PARACETAMOL [125 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0333-116208-0851",
+    "description": "ENHANCIN | CLAVULANIC ACID/AMOXICILLIN [62.5 MG/5ML|250 MG/5ML]",
+    "name": "ENHANCIN",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [62.5 MG/5ML|250 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0333-116201-0391",
+    "description": "ENHANCIN | AMOXICILLIN/CLAVULANIC ACID [250 MG|125 MG]",
+    "name": "ENHANCIN",
+    "strength": "AMOXICILLIN/CLAVULANIC ACID [250 MG|125 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0333-116203-0851",
+    "description": "ENHANCIN | CLAVULANIC ACID/AMOXICILLIN [31.25 MG/5ML|125 MG/5ML]",
+    "name": "ENHANCIN",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [31.25 MG/5ML|125 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0535-107001-0051",
+    "description": "EXCEDRIN TENSION HEADACHE | CAFFEINE/PARACETAMOL [65 MG|500 MG]",
+    "name": "EXCEDRIN TENSION HEADACHE",
+    "strength": "CAFFEINE/PARACETAMOL [65 MG|500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0027-179201-0391",
+    "description": "EXFORGE | AMLODIPINE/VALSARTAN [5 MG|320 MG]",
+    "name": "EXFORGE",
+    "strength": "AMLODIPINE/VALSARTAN [5 MG|320 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0027-179202-0391",
+    "description": "EXFORGE | AMLODIPINE/VALSARTAN [10 MG|160 MG]",
+    "name": "EXFORGE",
+    "strength": "AMLODIPINE/VALSARTAN [10 MG|160 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0027-179203-0391",
+    "description": "EXFORGE | AMLODIPINE/VALSARTAN [5 MG|160 MG]",
+    "name": "EXFORGE",
+    "strength": "AMLODIPINE/VALSARTAN [5 MG|160 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0027-179204-0391",
+    "description": "EXFORGE | AMLODIPINE/VALSARTAN [10 MG|320 MG]",
+    "name": "EXFORGE",
+    "strength": "AMLODIPINE/VALSARTAN [10 MG|320 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0536-106601-0051",
+    "description": "EXTRA STRENGTH TYLENOL | PARACETAMOL [500 MG]",
+    "name": "EXTRA STRENGTH TYLENOL",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0536-106601-0052",
+    "description": "EXTRA STRENGTH TYLENOL | PARACETAMOL [500 MG]",
+    "name": "EXTRA STRENGTH TYLENOL",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0159-124508-1171",
+    "description": "FARCOLIN | SALBUTAMOL [2 MG]",
+    "name": "FARCOLIN",
+    "strength": "SALBUTAMOL [2 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0215-107907-1451",
+    "description": "FENBID SPANSULES | IBUPROFEN [300 MG]",
+    "name": "FENBID SPANSULES",
+    "strength": "IBUPROFEN [300 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-106612-2231",
+    "description": "FEVADOL | PARACETAMOL [200 MG]",
+    "name": "FEVADOL",
+    "strength": "PARACETAMOL [200 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-106601-1171",
+    "description": "FEVADOL | PARACETAMOL [500 MG]",
+    "name": "FEVADOL",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-106613-2231",
+    "description": "FEVADOL | PARACETAMOL [350 MG]",
+    "name": "FEVADOL",
+    "strength": "PARACETAMOL [350 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-106614-2481",
+    "description": "FEVADOL | PARACETAMOL [160 MG/5ML]",
+    "name": "FEVADOL",
+    "strength": "PARACETAMOL [160 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-106604-1161",
+    "description": "FEVADOL | PARACETAMOL [120 MG/5ML]",
+    "name": "FEVADOL",
+    "strength": "PARACETAMOL [120 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-106615-2231",
+    "description": "FEVADOL | PARACETAMOL [100 MG]",
+    "name": "FEVADOL",
+    "strength": "PARACETAMOL [100 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0219-123702-1381",
+    "description": "FINALLERG | CETIRIZINE HCL [1 MG/ML]",
+    "name": "FINALLERG",
+    "strength": "CETIRIZINE HCL [1 MG/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0219-123701-0391",
+    "description": "FINALLERG | CETIRIZINE HCL [10 MG]",
+    "name": "FINALLERG",
+    "strength": "CETIRIZINE HCL [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0219-123701-0392",
+    "description": "FINALLERG | CETIRIZINE HCL [10 MG]",
+    "name": "FINALLERG",
+    "strength": "CETIRIZINE HCL [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0203-126010-3111",
+    "description": "FLOHALE -DP CAPS | FLUTICASONE [100 MCG]",
+    "name": "FLOHALE -DP CAPS",
+    "strength": "FLUTICASONE [100 MCG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0203-126007-3111",
+    "description": "FLOHALE -DP CAPS | FLUTICASONE [250 MCG]",
+    "name": "FLOHALE -DP CAPS",
+    "strength": "FLUTICASONE [250 MCG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0203-126004-3111",
+    "description": "FLOHALE -DP CAPS | FLUTICASONE [50 MCG]",
+    "name": "FLOHALE -DP CAPS",
+    "strength": "FLUTICASONE [50 MCG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0137-103201-0391",
+    "description": "FLOXACIN | CIPROFLOXACIN [500 MG]",
+    "name": "FLOXACIN",
+    "strength": "CIPROFLOXACIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0137-103202-0391",
+    "description": "FLOXACIN | CIPROFLOXACIN [250 MG]",
+    "name": "FLOXACIN",
+    "strength": "CIPROFLOXACIN [250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-185301-1171",
+    "description": "FLUKIT | PHENYLEPHRINE/PROMETHAZINE/PARACETAMOL/SALICYLAMIDE [5 MG|5 ",
+    "name": "FLUKIT",
+    "strength": "PHENYLEPHRINE/PROMETHAZINE/PARACETAMOL/SALICYLAMIDE [5 MG|5 ",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-106704-1161",
+    "description": "FLUKIT | CHLORPHENIRAMINE/PARACETAMOL/PSEUDOEPHEDRINE [0.75 MG/5 ML|1",
+    "name": "FLUKIT",
+    "strength": "CHLORPHENIRAMINE/PARACETAMOL/PSEUDOEPHEDRINE [0.75 MG/5 ML|1",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-185801-0391",
+    "description": "FLUTAB | DIPHENHYDRAMINE/PARACETAMOL/PSEUDOEPHEDRINE [25 MG|500 MG|30",
+    "name": "FLUTAB",
+    "strength": "DIPHENHYDRAMINE/PARACETAMOL/PSEUDOEPHEDRINE [25 MG|500 MG|30",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-164101-0391",
+    "description": "FORMIT | METFORMIN HCL [850 MG]",
+    "name": "FORMIT",
+    "strength": "METFORMIN HCL [850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-164103-0391",
+    "description": "FORMIT | METFORMIN HCL [500 MG]",
+    "name": "FORMIT",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0027-188601-0391",
+    "description": "GALVUSMET | VILDAGLIPTIN/METFORMIN HCL [50 MG|1000 MG]",
+    "name": "GALVUSMET",
+    "strength": "VILDAGLIPTIN/METFORMIN HCL [50 MG|1000 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0027-188602-0391",
+    "description": "GALVUSMET | VILDAGLIPTIN/METFORMIN HCL [50 MG|850 MG]",
+    "name": "GALVUSMET",
+    "strength": "VILDAGLIPTIN/METFORMIN HCL [50 MG|850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0148-174201-1451",
+    "description": "GASTRAZOLE 20MG | OMEPRAZOLE [20 MG]",
+    "name": "GASTRAZOLE 20MG",
+    "strength": "OMEPRAZOLE [20 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116203-0851",
+    "description": "GLOCLAV | CLAVULANIC ACID/AMOXICILLIN [31.25 MG/5ML|125 MG/5ML]",
+    "name": "GLOCLAV",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [31.25 MG/5ML|125 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116201-0391",
+    "description": "GLOCLAV | AMOXICILLIN/CLAVULANIC ACID [250 MG|125 MG]",
+    "name": "GLOCLAV",
+    "strength": "AMOXICILLIN/CLAVULANIC ACID [250 MG|125 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116207-0392",
+    "description": "GLOCLAV | AMOXICILLIN/CLAVULANIC ACID [500 MG|125 MG]",
+    "name": "GLOCLAV",
+    "strength": "AMOXICILLIN/CLAVULANIC ACID [500 MG|125 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116201-0392",
+    "description": "GLOCLAV | AMOXICILLIN/CLAVULANIC ACID [250 MG|125 MG]",
+    "name": "GLOCLAV",
+    "strength": "AMOXICILLIN/CLAVULANIC ACID [250 MG|125 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-115902-1451",
+    "description": "GLODIP | AMLODIPINE [5 MG]",
+    "name": "GLODIP",
+    "strength": "AMLODIPINE [5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116407-0391",
+    "description": "GLOMOX | AMOXICILLIN [1000 MG]",
+    "name": "GLOMOX",
+    "strength": "AMOXICILLIN [1000 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116421-0851",
+    "description": "GLOMOX | AMOXICILLIN [125 MG/5ML]",
+    "name": "GLOMOX",
+    "strength": "AMOXICILLIN [125 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116403-0391",
+    "description": "GLOMOX | AMOXICILLIN [500 MG]",
+    "name": "GLOMOX",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116403-1451",
+    "description": "GLOMOX | AMOXICILLIN [500 MG]",
+    "name": "GLOMOX",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116402-0851",
+    "description": "GLOMOX | AMOXICILLIN [250 MG/5ML]",
+    "name": "GLOMOX",
+    "strength": "AMOXICILLIN [250 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-116403-1452",
+    "description": "GLOMOX 500 | AMOXICILLIN [500 MG]",
+    "name": "GLOMOX 500",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-123701-0391",
+    "description": "GLOTRIZINE | CETIRIZINE HCL [10 MG]",
+    "name": "GLOTRIZINE",
+    "strength": "CETIRIZINE HCL [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0503-123703-1161",
+    "description": "GLOTRIZINE | CETIRIZINE HCL [5 MG/5ML]",
+    "name": "GLOTRIZINE",
+    "strength": "CETIRIZINE HCL [5 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0321-164101-0391",
+    "description": "GLUCOPHAGE | METFORMIN HCL [850 MG]",
+    "name": "GLUCOPHAGE",
+    "strength": "METFORMIN HCL [850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0321-164103-0391",
+    "description": "GLUCOPHAGE | METFORMIN HCL [500 MG]",
+    "name": "GLUCOPHAGE",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0321-164102-0391",
+    "description": "GLUCOPHAGE | METFORMIN HCL [1000 MG]",
+    "name": "GLUCOPHAGE",
+    "strength": "METFORMIN HCL [1000 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0321-164104-2191",
+    "description": "GLUCOPHAGE XR | METFORMIN HCL [750 MG]",
+    "name": "GLUCOPHAGE XR",
+    "strength": "METFORMIN HCL [750 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0321-164103-2191",
+    "description": "GLUCOPHAGE XR | METFORMIN HCL [500 MG]",
+    "name": "GLUCOPHAGE XR",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0321-191202-0391",
+    "description": "GLUCOVANCE 500/5 | METFORMIN HCL/GLIBENCLAMIDE [500 MG|5 MG]",
+    "name": "GLUCOVANCE 500/5",
+    "strength": "METFORMIN HCL/GLIBENCLAMIDE [500 MG|5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0321-191203-0391",
+    "description": "GLUCOVANCE 500MG/2.5MG | METFORMIN HCL/GLIBENCLAMIDE [500 MG|2.5 MG]",
+    "name": "GLUCOVANCE 500MG/2.5MG",
+    "strength": "METFORMIN HCL/GLIBENCLAMIDE [500 MG|2.5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-119803-1172",
+    "description": "GUPISONE | PREDNISOLONE [20 MG]",
+    "name": "GUPISONE",
+    "strength": "PREDNISOLONE [20 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-119805-1171",
+    "description": "GUPISONE | PREDNISOLONE [5 MG]",
+    "name": "GUPISONE",
+    "strength": "PREDNISOLONE [5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-119805-1173",
+    "description": "GUPISONE | PREDNISOLONE [5 MG]",
+    "name": "GUPISONE",
+    "strength": "PREDNISOLONE [5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0034-123701-1171",
+    "description": "HISTASIN | CETIRIZINE HCL [10 MG]",
+    "name": "HISTASIN",
+    "strength": "CETIRIZINE HCL [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-116403-1451",
+    "description": "HYMOX 500MG | AMOXICILLIN [500 MG]",
+    "name": "HYMOX 500MG",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-116404-1451",
+    "description": "HYMOX 250MG | AMOXICILLIN [250 MG]",
+    "name": "HYMOX 250MG",
+    "strength": "AMOXICILLIN [250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-116421-2151",
+    "description": "HYMOX | AMOXICILLIN [125 MG/5ML]",
+    "name": "HYMOX",
+    "strength": "AMOXICILLIN [125 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-116402-2151",
+    "description": "HYMOX FORTE 250MG/5ML | AMOXICILLIN [250 MG/5ML]",
+    "name": "HYMOX FORTE 250MG/5ML",
+    "strength": "AMOXICILLIN [250 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-107902-0391",
+    "description": "IBU 400 | IBUPROFEN [400 MG]",
+    "name": "IBU 400",
+    "strength": "IBUPROFEN [400 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-107903-0391",
+    "description": "IBU 600 | IBUPROFEN [600 MG]",
+    "name": "IBU 600",
+    "strength": "IBUPROFEN [600 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-107903-0392",
+    "description": "IBU 600 | IBUPROFEN [600 MG]",
+    "name": "IBU 600",
+    "strength": "IBUPROFEN [600 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-107902-0392",
+    "description": "IBU 400 | IBUPROFEN [400 MG]",
+    "name": "IBU 400",
+    "strength": "IBUPROFEN [400 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-107901-0391",
+    "description": "IBU 200 | IBUPROFEN [200 MG]",
+    "name": "IBU 200",
+    "strength": "IBUPROFEN [200 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0015-107901-0392",
+    "description": "IBU 200 | IBUPROFEN [200 MG]",
+    "name": "IBU 200",
+    "strength": "IBUPROFEN [200 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0631-107906-0431",
+    "description": "IBUPHIL | IBUPROFEN [5%]",
+    "name": "IBUPHIL",
+    "strength": "IBUPROFEN [5%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107906-0431",
+    "description": "IBUTOP | IBUPROFEN [5%]",
+    "name": "IBUTOP",
+    "strength": "IBUPROFEN [5%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0228-107906-0432",
+    "description": "IBUTOP | IBUPROFEN [5%]",
+    "name": "IBUTOP",
+    "strength": "IBUPROFEN [5%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149904-1171",
+    "description": "INFLA-BAN | DICLOFENAC SODIUM [50 MG]",
+    "name": "INFLA-BAN",
+    "strength": "DICLOFENAC SODIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149902-0511",
+    "description": "INFLA-BAN | DICLOFENAC SODIUM [75 MG/3ML]",
+    "name": "INFLA-BAN",
+    "strength": "DICLOFENAC SODIUM [75 MG/3ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149904-2231",
+    "description": "INFLA-BAN | DICLOFENAC SODIUM [50 MG]",
+    "name": "INFLA-BAN",
+    "strength": "DICLOFENAC SODIUM [50 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149908-1141",
+    "description": "INFLA-BAN S.R. | DICLOFENAC SODIUM [150 MG]",
+    "name": "INFLA-BAN S.R.",
+    "strength": "DICLOFENAC SODIUM [150 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149905-2231",
+    "description": "INFLA-BAN | DICLOFENAC SODIUM [12.5 MG]",
+    "name": "INFLA-BAN",
+    "strength": "DICLOFENAC SODIUM [12.5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149903-1141",
+    "description": "INFLA-BAN S.R. | DICLOFENAC SODIUM [100 MG]",
+    "name": "INFLA-BAN S.R.",
+    "strength": "DICLOFENAC SODIUM [100 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149903-2231",
+    "description": "INFLA-BAN | DICLOFENAC SODIUM [100 MG]",
+    "name": "INFLA-BAN",
+    "strength": "DICLOFENAC SODIUM [100 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149901-0431",
+    "description": "INFLA-BAN | DICLOFENAC SODIUM [1%]",
+    "name": "INFLA-BAN",
+    "strength": "DICLOFENAC SODIUM [1%]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-149907-1141",
+    "description": "INFLA-BAN S.R. | DICLOFENAC SODIUM [75 MG]",
+    "name": "INFLA-BAN S.R.",
+    "strength": "DICLOFENAC SODIUM [75 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-197703-0511",
+    "description": "INSULATARD HM | ISOPHANE INSULIN [100 IU/ML]",
+    "name": "INSULATARD HM",
+    "strength": "ISOPHANE INSULIN [100 IU/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-197703-0512",
+    "description": "INSULATARD HM PENFILL | ISOPHANE INSULIN [100 IU/ML]",
+    "name": "INSULATARD HM PENFILL",
+    "strength": "ISOPHANE INSULIN [100 IU/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-197703-0513",
+    "description": "INSULATARD HM PENFILL | ISOPHANE INSULIN [100 IU/ML]",
+    "name": "INSULATARD HM PENFILL",
+    "strength": "ISOPHANE INSULIN [100 IU/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-197703-0514",
+    "description": "INSULATARD NOVOLET | ISOPHANE INSULIN [100 IU/ML]",
+    "name": "INSULATARD NOVOLET",
+    "strength": "ISOPHANE INSULIN [100 IU/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0090-204901-0391",
+    "description": "JANUMET | SITAGLIPTIN (AS PHOSPHATE)/METFORMIN HCL [50 MG|1000 MG]",
+    "name": "JANUMET",
+    "strength": "SITAGLIPTIN (AS PHOSPHATE)/METFORMIN HCL [50 MG|1000 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0090-204902-0391",
+    "description": "JANUMET | SITAGLIPTIN (AS PHOSPHATE)/METFORMIN HCL [50 MG|500 MG]",
+    "name": "JANUMET",
+    "strength": "SITAGLIPTIN (AS PHOSPHATE)/METFORMIN HCL [50 MG|500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-107902-0391",
+    "description": "JAZOFEN | IBUPROFEN [400 MG]",
+    "name": "JAZOFEN",
+    "strength": "IBUPROFEN [400 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-107901-0391",
+    "description": "JAZOFEN | IBUPROFEN [200 MG]",
+    "name": "JAZOFEN",
+    "strength": "IBUPROFEN [200 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-107902-0392",
+    "description": "JAZOFEN | IBUPROFEN [400 MG]",
+    "name": "JAZOFEN",
+    "strength": "IBUPROFEN [400 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116201-1171",
+    "description": "JULMENTIN | CLAVULANIC ACID/AMOXICILLIN [125 MG|250 MG]",
+    "name": "JULMENTIN",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [125 MG|250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116213-0801",
+    "description": "JULMENTIN I.V. | CLAVULANIC ACID/AMOXICILLIN [100 MG|500 MG]",
+    "name": "JULMENTIN I.V.",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [100 MG|500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116211-0801",
+    "description": "JULMENTIN I.V. | CLAVULANIC ACID/AMOXICILLIN [200 MG|1000 MG]",
+    "name": "JULMENTIN I.V.",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [200 MG|1000 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116211-0802",
+    "description": "JULMENTIN I.V. | CLAVULANIC ACID/AMOXICILLIN [200 MG|1000 MG]",
+    "name": "JULMENTIN I.V.",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [200 MG|1000 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116213-0802",
+    "description": "JULMENTIN I.V. | CLAVULANIC ACID/AMOXICILLIN [100 MG|500 MG]",
+    "name": "JULMENTIN I.V.",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [100 MG|500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116207-1171",
+    "description": "JULMENTIN FORTE | CLAVULANIC ACID/AMOXICILLIN [125 MG|500 MG]",
+    "name": "JULMENTIN FORTE",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [125 MG|500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116403-1451",
+    "description": "JULPHAMOX 500MG | AMOXICILLIN [500 MG]",
+    "name": "JULPHAMOX 500MG",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116403-1452",
+    "description": "JULPHAMOX 500MG | AMOXICILLIN [500 MG]",
+    "name": "JULPHAMOX 500MG",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116403-1455",
+    "description": "JULPHAMOX | AMOXICILLIN [500 MG]",
+    "name": "JULPHAMOX",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116403-1454",
+    "description": "JULPHAMOX 500MG | AMOXICILLIN [500 MG]",
+    "name": "JULPHAMOX 500MG",
+    "strength": "AMOXICILLIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116402-0851",
+    "description": "JULPHAMOX | AMOXICILLIN [250 MG/5ML]",
+    "name": "JULPHAMOX",
+    "strength": "AMOXICILLIN [250 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116421-0852",
+    "description": "JULPHAMOX | AMOXICILLIN [125 MG/5ML]",
+    "name": "JULPHAMOX",
+    "strength": "AMOXICILLIN [125 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-116402-0852",
+    "description": "JULPHAMOX | AMOXICILLIN [250 MG/5ML]",
+    "name": "JULPHAMOX",
+    "strength": "AMOXICILLIN [250 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-389501-0511",
+    "description": "JUSLINE | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "name": "JUSLINE",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-197702-0511",
+    "description": "JUSLINE N | ISOPHANE INSULIN [100 U/ML]",
+    "name": "JUSLINE N",
+    "strength": "ISOPHANE INSULIN [100 U/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-105001-0511",
+    "description": "JUSLINE R | INSULIN - SOLUBLE (HUMAN) [100 U/ML]",
+    "name": "JUSLINE R",
+    "strength": "INSULIN - SOLUBLE (HUMAN) [100 U/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0053-148602-0781",
+    "description": "KLACID I.V. | CLARITHROMYCIN [500 MG]",
+    "name": "KLACID I.V.",
+    "strength": "CLARITHROMYCIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0053-148602-0391",
+    "description": "KLACID | CLARITHROMYCIN [500 MG]",
+    "name": "KLACID",
+    "strength": "CLARITHROMYCIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0053-148602-2001",
+    "description": "KLACID XL | CLARITHROMYCIN [500 MG]",
+    "name": "KLACID XL",
+    "strength": "CLARITHROMYCIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0053-148601-0391",
+    "description": "KLACID | CLARITHROMYCIN [250 MG]",
+    "name": "KLACID",
+    "strength": "CLARITHROMYCIN [250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0320-148701-1171",
+    "description": "KLARFAST | LORATADINE [10 MG]",
+    "name": "KLARFAST",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-148602-0391",
+    "description": "KLARIBAC | CLARITHROMYCIN [500 MG]",
+    "name": "KLARIBAC",
+    "strength": "CLARITHROMYCIN [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0046-148601-0391",
+    "description": "KLARIBAC | CLARITHROMYCIN [250 MG]",
+    "name": "KLARIBAC",
+    "strength": "CLARITHROMYCIN [250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-116208-2151",
+    "description": "KLAVOX | CLAVULANIC ACID/AMOXICILLIN [62.5 MG/5ML|250 MG/5ML]",
+    "name": "KLAVOX",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [62.5 MG/5ML|250 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0270-209401-0831",
+    "description": "LEMSIP | PHENYLEPHRINE/SODIUM CITRATE/PARACETAMOL/ASCORBIC ACID (VITA",
+    "name": "LEMSIP",
+    "strength": "PHENYLEPHRINE/SODIUM CITRATE/PARACETAMOL/ASCORBIC ACID (VITA",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0435-209501-0831",
+    "description": "LEMSIP COLD & FLU LEMON | PHENYLEPHRINE/PARACETAMOL [10 MG|650 MG]",
+    "name": "LEMSIP COLD & FLU LEMON",
+    "strength": "PHENYLEPHRINE/PARACETAMOL [10 MG|650 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0435-209501-0832",
+    "description": "LEMSIP COLD & FLU LEMON | PHENYLEPHRINE/PARACETAMOL [10 MG|650 MG]",
+    "name": "LEMSIP COLD & FLU LEMON",
+    "strength": "PHENYLEPHRINE/PARACETAMOL [10 MG|650 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0435-108002-0611",
+    "description": "LEMSIP FLU 12 HR | IBUPROFEN/PSEUDOEPHEDRINE [300 MG|45 MG]",
+    "name": "LEMSIP FLU 12 HR",
+    "strength": "IBUPROFEN/PSEUDOEPHEDRINE [300 MG|45 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0270-389801-0831",
+    "description": "LEMSIP MAX FLU LEMON | PARACETAMOL/PSEUDOEPHEDRINE HCL [1 G|60 MG]",
+    "name": "LEMSIP MAX FLU LEMON",
+    "strength": "PARACETAMOL/PSEUDOEPHEDRINE HCL [1 G|60 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-210301-1021",
+    "description": "LEVEMIR FLEXPEN | INSULIN - DETEMIR [100 U/ML]",
+    "name": "LEVEMIR FLEXPEN",
+    "strength": "INSULIN - DETEMIR [100 U/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-210301-1022",
+    "description": "LEVEMIR PENFILL | INSULIN - DETEMIR [100 U/ML]",
+    "name": "LEVEMIR PENFILL",
+    "strength": "INSULIN - DETEMIR [100 U/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0202-148702-1161",
+    "description": "LORAHIST | LORATADINE [5 MG/5ML]",
+    "name": "LORAHIST",
+    "strength": "LORATADINE [5 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0493-148701-1171",
+    "description": "LORANO | LORATADINE [10 MG]",
+    "name": "LORANO",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-148701-1171",
+    "description": "LORATIN | LORATADINE [10 MG]",
+    "name": "LORATIN",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-148701-1172",
+    "description": "LORATIN 10MG | LORATADINE [10 MG]",
+    "name": "LORATIN 10MG",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-148702-1161",
+    "description": "LORATIN | LORATADINE [5 MG/5ML]",
+    "name": "LORATIN",
+    "strength": "LORATADINE [5 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0078-148701-1171",
+    "description": "LORFAST | LORATADINE [10 MG]",
+    "name": "LORFAST",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-389901-1161",
+    "description": "LORINASE | LORATADINE/PSEUDOEPHEDRINE SULPHATE [5 MG/5ML|60MG/5 ML]",
+    "name": "LORINASE",
+    "strength": "LORATADINE/PSEUDOEPHEDRINE SULPHATE [5 MG/5ML|60MG/5 ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-148701-1171",
+    "description": "LORINE 10MG | LORATADINE [10 MG]",
+    "name": "LORINE 10MG",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-148701-1172",
+    "description": "LORINE 10MG | LORATADINE [10 MG]",
+    "name": "LORINE 10MG",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-148701-1173",
+    "description": "LORINE 10MG | LORATADINE [10 MG]",
+    "name": "LORINE 10MG",
+    "strength": "LORATADINE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0252-148702-2471",
+    "description": "LORINE | LORATADINE [5 MG/5ML]",
+    "name": "LORINE",
+    "strength": "LORATADINE [5 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0188-174202-0781",
+    "description": "LOSEC | OMEPRAZOLE [40 MG]",
+    "name": "LOSEC",
+    "strength": "OMEPRAZOLE [40 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0188-174203-0061",
+    "description": "LOSEC MUPS | OMEPRAZOLE [10 MG]",
+    "name": "LOSEC MUPS",
+    "strength": "OMEPRAZOLE [10 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0188-174201-0391",
+    "description": "LOSEC MUPS | OMEPRAZOLE [20 MG]",
+    "name": "LOSEC MUPS",
+    "strength": "OMEPRAZOLE [20 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0195-115902-1451",
+    "description": "LOTENSE | AMLODIPINE [5 MG]",
+    "name": "LOTENSE",
+    "strength": "AMLODIPINE [5 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0009-107904-1111",
+    "description": "MEDAFEN | IBUPROFEN [100 MG/5ML]",
+    "name": "MEDAFEN",
+    "strength": "IBUPROFEN [100 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0009-106601-0051",
+    "description": "MEDAMOL | PARACETAMOL [500 MG]",
+    "name": "MEDAMOL",
+    "strength": "PARACETAMOL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0009-106604-1161",
+    "description": "MEDAMOL | PARACETAMOL [120 MG/5ML]",
+    "name": "MEDAMOL",
+    "strength": "PARACETAMOL [120 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0318-217701-1171",
+    "description": "MEDROL | METHYLPREDNISOLONE [4 MG]",
+    "name": "MEDROL",
+    "strength": "METHYLPREDNISOLONE [4 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0152-116201-1171",
+    "description": "MEGAMOX | CLAVULANIC ACID/AMOXICILLIN [125 MG|250 MG]",
+    "name": "MEGAMOX",
+    "strength": "CLAVULANIC ACID/AMOXICILLIN [125 MG|250 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0195-164101-0391",
+    "description": "METFOR | METFORMIN HCL [850 MG]",
+    "name": "METFOR",
+    "strength": "METFORMIN HCL [850 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0195-164103-0391",
+    "description": "METFOR | METFORMIN HCL [500 MG]",
+    "name": "METFOR",
+    "strength": "METFORMIN HCL [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0125-220302-0511",
+    "description": "METHYLPREDNISOLONE SODIUM SUCCINATE IM/IV | METHYLPREDNISOLONE (AS SODIUM SUCCINATE) [500 MG]",
+    "name": "METHYLPREDNISOLONE SODIUM SUCCINATE IM/IV",
+    "strength": "METHYLPREDNISOLONE (AS SODIUM SUCCINATE) [500 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389502-0511",
+    "description": "MIXTARD PENFILL | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [90 IU/ML",
+    "name": "MIXTARD PENFILL",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [90 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389502-0512",
+    "description": "MIXTARD NOVOLET | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [90 IU/ML",
+    "name": "MIXTARD NOVOLET",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [90 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389503-0511",
+    "description": "MIXTARD PENFILL | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [80 IU/ML",
+    "name": "MIXTARD PENFILL",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [80 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389503-0512",
+    "description": "MIXTARD NOVOLET | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [80 IU/ML",
+    "name": "MIXTARD NOVOLET",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [80 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389501-0511",
+    "description": "MIXTARD | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "name": "MIXTARD",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389501-0512",
+    "description": "MIXTARD PENFILL | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "name": "MIXTARD PENFILL",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389501-0513",
+    "description": "MIXTARD PENFILL | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "name": "MIXTARD PENFILL",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389501-0514",
+    "description": "MIXTARD NOVOLET | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "name": "MIXTARD NOVOLET",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [70 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389504-0511",
+    "description": "MIXTARD PENFILL | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [60 U/ML|",
+    "name": "MIXTARD PENFILL",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [60 U/ML|",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389504-0512",
+    "description": "MIXTARD NOVOLET | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [60 U/ML|",
+    "name": "MIXTARD NOVOLET",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [60 U/ML|",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389505-0511",
+    "description": "MIXTARD PENFILL | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [50 IU/ML",
+    "name": "MIXTARD PENFILL",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [50 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-389505-0512",
+    "description": "MIXTARD NOVOLET | ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [50 IU/ML",
+    "name": "MIXTARD NOVOLET",
+    "strength": "ISOPHANE INSULIN/RECOMBINANT SOLUBLE HUMAN INSULIN [50 IU/ML",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0043-224701-0511",
+    "description": "MONOTARD HM | INSULIN -ZINC SUSPENSION [100 IU/ML]",
+    "name": "MONOTARD HM",
+    "strength": "INSULIN -ZINC SUSPENSION [100 IU/ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0184-148702-1161",
+    "description": "MOSEDIN | LORATADINE [5 MG/5ML]",
+    "name": "MOSEDIN",
+    "strength": "LORATADINE [5 MG/5ML]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-225601-1171",
+    "description": "MUSCADOL | PARACETAMOL/ORPHENADRINE [450 MG|35 MG]",
+    "name": "MUSCADOL",
+    "strength": "PARACETAMOL/ORPHENADRINE [450 MG|35 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0005-225601-1172",
+    "description": "MUSCADOL | PARACETAMOL/ORPHENADRINE [450 MG|35 MG]",
+    "name": "MUSCADOL",
+    "strength": "PARACETAMOL/ORPHENADRINE [450 MG|35 MG]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0434-230301-2231",
+    "description": "NEO-HAEMORRHAN | ZINC OXIDE/LIDOCAINE/PREDNISOLONE/RUSUS EXTRACT/ALUMINIUM AC",
+    "name": "NEO-HAEMORRHAN",
+    "strength": "ZINC OXIDE/LIDOCAINE/PREDNISOLONE/RUSUS EXTRACT/ALUMINIUM AC",
+    "source": "fe-curated"
+  },
+  {
+    "code": "0434-230301-2221",
+    "description": "NEO-HAEMORRHAN | ZINC OXIDE/LIDOCAINE/PREDNISOLONE/RUSUS EXTRACT/ALUMINIUM AC",
+    "name": "NEO-HAEMORRHAN",
+    "strength": "ZINC OXIDE/LIDOCAINE/PREDNISOLONE/RUSUS EXTRACT/ALUMINIUM AC",
+    "source": "fe-curated"
+  }
+]
