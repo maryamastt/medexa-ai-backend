@@ -40,8 +40,6 @@ jobs:
         run: npx prisma generate
 
       - name: Test
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
         run: npm test -- --runInBand
 
       - name: Build backend
@@ -73,9 +71,6 @@ jobs:
       - name: Install infrastructure dependencies
         working-directory: infra
         run: npm ci
-
-      - name: Bootstrap backend env secret contract keys
-        run: npm run secret:bootstrap
 
       - name: Deploy immutable image
         working-directory: infra
