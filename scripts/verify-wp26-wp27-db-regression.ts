@@ -1,9 +1,8 @@
 import 'dotenv/config';
 import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
-import { PrismaClient } from '@prisma/client';
+import { PrismaService as EncounterPrismaService } from '../src/infrastructure/database/prisma.service';
 import { PrismaService as TenantPrismaService } from '../src/infrastructure/prisma/prisma.service';
-import type { PrismaService as EncounterPrismaService } from '../src/infrastructure/database/prisma.service';
 import { PatientsService } from '../src/modules/patients/patients.service';
 import { generateCoherentEmiratesId } from '../src/modules/patients/utils/emirates-id.util';
 import { EncountersService } from '../src/modules/encounters/encounters.service';
@@ -34,8 +33,7 @@ async function main(): Promise<void> {
   const tag = randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
   const actor = `wp26-wp27-regression-${tag}`;
   const mrn = `WP-REG-${tag}`;
-  const encounterDb = new PrismaClient();
-  const encounterServicesDb = encounterDb as unknown as EncounterPrismaService;
+  const encounterDb = new EncounterPrismaService();
   const tenantDb = new TenantPrismaService(new ConfigService({
     database: { url: process.env.DATABASE_URL },
   }));
@@ -73,12 +71,12 @@ async function main(): Promise<void> {
       patients.lookupPatient({ mrn }, tenantId),
     );
 
-    const terminology = new TerminologyMappingService(encounterServicesDb);
+    const terminology = new TerminologyMappingService(encounterDb);
     const encounters = new EncountersService(
-      encounterServicesDb,
+      encounterDb,
       new EncounterIdempotencyStore({ get: async () => null, set: async () => undefined } as never),
       new FhirR4StructuralValidator(
-        new FhirR4ValidationService(new QuarantineService(encounterServicesDb)),
+        new FhirR4ValidationService(new QuarantineService(encounterDb)),
       ),
       new CanonicalTerminologyValidator(terminology),
     );
@@ -150,7 +148,7 @@ async function main(): Promise<void> {
       await encounterDb.patient.deleteMany({ where: { id: patientId, createdBy: actor } });
     }
     await tenantDb.onModuleDestroy();
-    await encounterDb.$disconnect();
+    await encounterDb.onModuleDestroy();
   }
 }
 

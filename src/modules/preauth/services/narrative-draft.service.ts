@@ -23,14 +23,15 @@ import { ClinicalFactsService } from './clinical-facts.service';
 import { NarrativeCriticService } from './narrative-critic.service';
 import { NarrativeSemanticCache } from './narrative-semantic-cache.service';
 import { PlaybookRetrievalService } from './playbook-retrieval.service';
+import { sanitizeEvidenceBundle } from '../domain/prompt-sanitizer';
+import {
+  ACTIVE_NECESSITY_PROMPT_KEY,
+  getPromptDefinition,
+  promptAttribution,
+} from '../constants/prompt-registry';
+import { PreauthMetricsService } from './preauth-metrics.service';
 
-/*
-  Bumped for the purpose-aware system prompt and the grounding directive. The
-  semantic cache keys on this value, so leaving it at v2 would have served
-  narratives drafted under the old contract — including submission-shaped prose
-  for a case the gate now classes EXPLANATION.
-*/
-const PROMPT_VERSION = 'preauth-necessity-v3';
+const PROMPT_VERSION = ACTIVE_NECESSITY_PROMPT_KEY;
 
 /**
  * Phase 3 — MN narrative draft with semantic cache + Haiku critic reflection.
@@ -47,6 +48,7 @@ export class NarrativeDraftService {
     private readonly critic: NarrativeCriticService,
     private readonly semanticCache: NarrativeSemanticCache,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly metrics?: PreauthMetricsService,
   ) {}
 
   async draft(input: {
@@ -122,7 +124,7 @@ export class NarrativeDraftService {
       gate's verdict reproducible: the same order and the same ruleset produce
       the same sources, so a stored verdict can be re-checked later.
     */
-    const evidenceSources: EvidenceSource[] = [
+    const evidenceSources: EvidenceSource[] = sanitizeEvidenceBundle([
       { id: 'order:procedure', text: `${ctx.procedureCode} ${ctx.description}` },
       { id: 'order:diagnoses', text: ctx.diagnosisCodes.join(' ') },
       { id: 'order:clinicalFlags', text: `${clinicalFlags} ${factKeys.join(' ')}` },
@@ -132,7 +134,21 @@ export class NarrativeDraftService {
         text: `${r.layer} ${r.reason}`,
       })),
       ...chunks.map((c, i) => ({ id: `retrieval[${i}]:${c.source}`, text: c.text })),
-    ].filter((s) => s.text.trim().length > 0);
+    ])
+      .filter((s) => s.text.trim().length > 0)
+      .map((s) => ({ id: s.id, text: s.text }));
+
+    const redactionCount = sanitizeEvidenceBundle(
+      chunks.map((c, i) => ({ id: `retrieval[${i}]`, text: c.text })),
+    ).filter((s) => s.redactions.length > 0).length;
+    if (redactionCount > 0) {
+      this.metrics?.record({
+        name: 'preauth_narrative_injection_redaction',
+        tenantId: input.tenantId,
+        dimensions: { count: redactionCount },
+        value: redactionCount,
+      });
+    }
     const allowedCodes = [ctx.procedureCode, ...ctx.diagnosisCodes].filter(Boolean);
 
     const cacheKeyInput = {
@@ -317,6 +333,9 @@ export class NarrativeDraftService {
     const narrative = formatNecessityNarrative(sections);
     await this.semanticCache.putExactNarrative(cacheKeyInput, sections, narrative);
 
+    const promptMeta = promptAttribution(PROMPT_VERSION);
+    const promptDef = getPromptDefinition(PROMPT_VERSION);
+
     const updated = await this.prisma.db.authorizationRequest.update({
       where: { id: auth.id },
       data: {
@@ -341,6 +360,15 @@ export class NarrativeDraftService {
       /* audit optional in local stub */
     }
 
+    this.metrics?.record({
+      name: 'preauth_narrative_draft_total',
+      tenantId: input.tenantId,
+      dimensions: {
+        cacheHit: false,
+        promptHash: promptMeta.promptHash,
+      },
+    });
+
     return {
       authorizationRequestId: updated.id,
       necessityNarrative: narrative,
@@ -349,6 +377,8 @@ export class NarrativeDraftService {
         modelId,
         stub,
         promptVersion: PROMPT_VERSION,
+        promptHash: promptMeta.promptHash,
+        promptTemplateHash: promptDef.hash,
       },
       retrievalChunkCount: chunks.length,
       cacheHit: false,

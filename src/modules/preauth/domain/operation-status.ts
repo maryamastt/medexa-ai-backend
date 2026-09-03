@@ -100,3 +100,36 @@ export function completedOperation(input: {
     completedAt: completedAt.toISOString(),
   };
 }
+
+/** Honest in-flight status when work is bulkheaded off the request path (#15). */
+export function queuedOperation(input: {
+  operationId: string;
+  startedAt: Date;
+  message?: string;
+}): OperationStatus {
+  return {
+    operationId: input.operationId,
+    phase: 'QUEUED',
+    percentComplete: 0,
+    ...(input.message ? { message: input.message } : {}),
+    startedAt: input.startedAt.toISOString(),
+    updatedAt: input.startedAt.toISOString(),
+  };
+}
+
+export function runningOperation(input: {
+  operationId: string;
+  startedAt: Date;
+  percentComplete?: number;
+  message?: string;
+}): OperationStatus {
+  const updatedAt = new Date();
+  return {
+    operationId: input.operationId,
+    phase: 'RUNNING',
+    percentComplete: input.percentComplete ?? 50,
+    ...(input.message ? { message: input.message } : {}),
+    startedAt: input.startedAt.toISOString(),
+    updatedAt: updatedAt.toISOString(),
+  };
+}

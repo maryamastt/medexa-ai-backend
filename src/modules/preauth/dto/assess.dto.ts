@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsObject, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsObject, IsOptional, IsString } from 'class-validator';
 
 export class AssessPreauthDto {
   @ApiPropertyOptional({
@@ -9,8 +9,26 @@ export class AssessPreauthDto {
   @IsObject()
   factsOverride?: Record<string, unknown>;
 
+  @ApiPropertyOptional({
+    description: 'Run assessment without persisting (policy preview + layers only)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   idempotencyKey?: string;
+
+  /** Accepted for FE compat — ignored; narrative is a separate endpoint unless agent/run. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  nearSlaBreach?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  includeNarrative?: boolean;
 }

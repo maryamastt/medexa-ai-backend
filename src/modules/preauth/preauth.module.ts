@@ -33,7 +33,15 @@ import { PriorRequestXmlService } from './services/prior-request-xml.service';
 import { RegulatoryLayerService } from './services/regulatory-layer.service';
 import { ReleaseGateService } from './services/release-gate.service';
 import { ShadowGraduationService } from './services/shadow-graduation.service';
+import { ShadowReplayService } from './services/shadow-replay.service';
 import { SubmissionService } from './services/submission.service';
+import { OperationRegistryService } from './services/operation-registry.service';
+import { PreauthOperationService } from './services/preauth-operation.service';
+import { AssessmentHistoryService } from './services/assessment-history.service';
+import { ClaimResponseDraftService } from './services/claim-response-draft.service';
+import { PreauthMetricsService } from './services/preauth-metrics.service';
+import { ReviewSlaWorker } from './services/review-sla.worker';
+import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
 
 /**
  * Pre-Auth domain module — WP-173 / API §5.6.
@@ -76,8 +84,16 @@ import { SubmissionService } from './services/submission.service';
     DecisionService,
     HandoffService,
     ShadowGraduationService,
+    ShadowReplayService,
     OutboxPublisher,
     CalibrationService,
+    IdempotencyInterceptor,
+    PreauthOperationService,
+    OperationRegistryService,
+    AssessmentHistoryService,
+    ClaimResponseDraftService,
+    PreauthMetricsService,
+    ReviewSlaWorker,
   ],
   exports: [
     PreauthService,
@@ -85,10 +101,10 @@ import { SubmissionService } from './services/submission.service';
     PreauthActivityWorker,
     PreauthReviewService,
     AssessmentService,
-    MedicalNecessityService,
     HandoffService,
     OutboxPublisher,
     CalibrationService,
+    MedicalNecessityService,
   ],
 })
 export class PreauthModule {}

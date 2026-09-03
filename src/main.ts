@@ -3,14 +3,12 @@ import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import { assertSecurityConfiguration } from './common/auth/security.bootstrap';
 
 async function bootstrap() {
-  // eslint-disable-next-line no-console
-  console.log(
-    `[boot] starting node=${process.version} port=${process.env.PORT ?? 'unset'} env=${process.env.NODE_ENV ?? 'unset'}`,
-  );
-  const app = await NestFactory.create(AppModule, { abortOnError: false });
+  const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
+  assertSecurityConfiguration(config);
 
   const prefix = config.get<string>('API_PREFIX', 'api/v1');
   if (
@@ -92,13 +90,11 @@ async function bootstrap() {
     .setVersion('0.1.0')
     .addBearerAuth()
     .build();
-  if (process.env.NODE_ENV !== 'production') {
-    SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
-  }
+  SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
 
   app.enableShutdownHooks();
 
-  const port = Number(process.env.PORT ?? config.get<number>('port', 3000));
+  const port = config.get<number>('port') ?? config.get<number>('PORT', 3000);
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`Medexa API listening on http://localhost:${port}/${prefix}`);
@@ -106,8 +102,4 @@ async function bootstrap() {
   console.log(`Swagger: http://localhost:${port}/api/docs`);
 }
 
-void bootstrap().catch((err) => {
-  // eslint-disable-next-line no-console
-  console.error('[boot] fatal', err);
-  process.exit(1);
-});
+void bootstrap();

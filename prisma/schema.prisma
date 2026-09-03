@@ -78,6 +78,12 @@ model Tenant {
   payerPlaybooks            PayerPlaybook[]
   payerStats                PayerStats[]
   provenances               Provenance[]
+  outboxEvents              OutboxEvent[]
+  preauthReviews            PreauthReview[]
+  preauthOperations         PreauthOperation[]
+  authorizationRequestHistories AuthorizationRequestHistory[]
+  ragEmbeddings             RagEmbedding[]
+  integrationConnections    IntegrationConnection[]
   reconExceptions           ReconException[]
   reconciliations           Reconciliation[]
   recoveryCases             RecoveryCase[]
@@ -1558,15 +1564,23 @@ model AuthorizationRequest {
   topFactors                                                         Json                  @map("top_factors")
   missingDocuments                                                   Json                  @map("missing_documents")
   fhirClaimresponseId                                                String?               @map("fhir_claimresponse_id")
+  decisionCode                                                       String?               @map("decision_code") @db.VarChar(64)
+  readinessScore                                                     Int?                  @map("readiness_score")
+  version                                                            Int                   @default(1)
+  eTag                                                               String                @default(uuid()) @map("e_tag") @db.Uuid
+  necessityNarrative                                                 String                @default("") @map("necessity_narrative")
   tenantId                                                           String                @map("tenant_id") @db.Uuid
   serviceOrderId                                                     String?               @map("service_order_id") @db.Uuid
   serviceOrder                                                       ServiceOrder?         @relation(fields: [serviceOrderId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "authorization_reques_service_order_id_64fe6842_fk_service_o")
   tenant                                                             Tenant                @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "authorization_request_tenant_id_6e88de7d_fk_tenant_id")
   documentRequirements                                               DocumentRequirement[]
   ruleLayerResults                                                   RuleLayerResult[]
+  preauthReviews                                                     PreauthReview[]
+  historyEvents                                                      AuthorizationRequestHistory[]
   service_order_service_order_auth_request_idToauthorization_request ServiceOrder[]        @relation("service_order_auth_request_idToauthorization_request")
 
   @@index([tenantId, reviewStatus], map: "authorizati_tenant__54de04_idx")
+  @@index([tenantId, payerDecision, approvalLikelihood], map: "authorization_request_calibration_idx")
   @@index([tenantId, serviceOrderId], map: "authorizati_tenant__fa31f4_idx")
   @@index([serviceOrderId], map: "authorization_request_service_order_id_64fe6842")
   @@index([tenantId], map: "authorization_request_tenant_id_6e88de7d")
@@ -1610,8 +1624,12 @@ model DocumentRequirement {
   createdBy              String               @map("created_by") @db.VarChar(128)
   updatedBy              String               @map("updated_by") @db.VarChar(128)
   label                  String
+  /// API DocumentRequirement.kind (Imaging | Lab | Referral | Other).
+  kind                   String               @default("Other") @db.VarChar(32)
   state                  String               @db.VarChar(32)
   note                   String?
+  /// Optional RuleCitation JSON: { ruleId, source, version?, outcome? }.
+  requiredBy             Json?                @map("required_by")
   authorizationRequestId String               @map("authorization_request_id") @db.Uuid
   supportingDocId        String?              @map("supporting_doc_id") @db.Uuid
   tenantId               String               @map("tenant_id") @db.Uuid
@@ -1638,11 +1656,17 @@ model PriorAuthPolicy {
   serviceCode  String    @map("service_code")
   serviceLabel String    @map("service_label")
   requirement  String    @db.VarChar(32)
-  condition    String?
-  requiredDocs Json      @map("required_docs")
-  policyRef    String    @map("policy_ref")
-  cptCode      DictCpt   @relation(fields: [serviceCode], references: [code], onDelete: NoAction, onUpdate: NoAction, map: "prior_auth_policy_service_code_711dbcf4_fk_dict_cpt_code")
+  condition                 String?
+  conditionEffect           String?   @map("condition_effect") @db.VarChar(32)
+  manualVerificationContact String?   @map("manual_verification_contact")
+  requiredDocs              Json      @map("required_docs")
+  policyRef                 String    @map("policy_ref")
+  status                    String    @default("ACTIVE") @db.VarChar(32)
+  effectiveFrom             DateTime? @map("effective_from") @db.Date
+  effectiveTo               DateTime? @map("effective_to") @db.Date
+  cptCode                   DictCpt   @relation(fields: [serviceCode], references: [code], onDelete: NoAction, onUpdate: NoAction, map: "prior_auth_policy_service_code_711dbcf4_fk_dict_cpt_code")
 
+  @@unique([payer, serviceCode], name: "uniq_prior_auth_policy_payer_service")
   @@index([serviceCode], map: "prior_auth__service_6502dc_idx")
   @@index([serviceCode], map: "prior_auth_policy_service_code_711dbcf4")
   @@index([serviceCode], map: "prior_auth_policy_service_code_711dbcf4_like")
@@ -3075,4 +3099,122 @@ enum EligibilityOutcome {
   Ambiguous
   NotEligible
   Bypassed
+}
+
+model OutboxEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  topic     String   @db.VarChar(128)
+  payload   Json
+  published Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([tenantId, published, createdAt])
+  @@map("outbox_event")
+}
+
+model PreauthReview {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  authorizationRequestId String   @map("authorization_request_id") @db.Uuid
+  actorId                String   @map("actor_id") @db.Uuid
+  decision               String   @db.VarChar(32)
+  rationale              String?
+  taskToken              String?  @map("task_token")
+  reviewedAt             DateTime @default(now()) @map("reviewed_at")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  authorizationRequest AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([tenantId, authorizationRequestId])
+  @@map("preauth_review")
+}
+
+/// API §3.10 / IMPROVEMENTS #15 — durable pre-auth command operations (assess, narrative, …).
+model PreauthOperation {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  operationId    String    @map("operation_id") @db.Uuid
+  serviceOrderId String    @map("service_order_id") @db.Uuid
+  command        String    @db.VarChar(64)
+  phase          String    @db.VarChar(32)
+  idempotencyKey String?   @map("idempotency_key") @db.VarChar(128)
+  resultJson     Json?     @map("result_json")
+  errorJson      Json?     @map("error_json")
+  startedAt      DateTime  @default(now()) @map("started_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([tenantId, operationId])
+  @@index([tenantId, phase, createdAt])
+  @@map("preauth_operation")
+}
+
+/// IMPROVEMENTS #4 — append-only authorization assessment history for audit replay.
+model AuthorizationRequestHistory {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  authorizationRequestId String   @map("authorization_request_id") @db.Uuid
+  serviceOrderId         String   @map("service_order_id") @db.Uuid
+  eventType              String   @map("event_type") @db.VarChar(64)
+  version                Int
+  actor                  String   @default("") @db.VarChar(128)
+  correlationId          String?  @map("correlation_id") @db.VarChar(64)
+  rulesetHash            String?  @map("ruleset_hash") @db.VarChar(64)
+  promptHash             String?  @map("prompt_hash") @db.VarChar(64)
+  payload                Json     @default("{}")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  authorizationRequest AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([tenantId, serviceOrderId, createdAt])
+  @@index([authorizationRequestId, version])
+  @@map("authorization_request_history")
+}
+
+model RagEmbedding {
+  id         String                       @id @default(uuid()) @db.Uuid
+  tenantId   String?                      @map("tenant_id") @db.Uuid
+  sourceType String                       @map("source_type") @db.VarChar(32)
+  sourceId   String                       @map("source_id")
+  chunkText  String                       @map("chunk_text")
+  /// pgvector 1024-dim cosine embedding; requires pgvector extension at db push time.
+  embedding  Unsupported("vector(1024)")?
+  metadata   Json                         @default("{}")
+  createdAt  DateTime                     @default(now()) @map("created_at")
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([tenantId, sourceType])
+  @@map("rag_embedding")
+}
+
+model IntegrationConnection {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  kind        String    @db.VarChar(64)
+  label       String    @default("") @db.VarChar(255)
+  status      String    @default("inactive") @db.VarChar(32)
+  endpointUrl String    @default("") @map("endpoint_url")
+  config      Json      @default("{}")
+  lastOkAt    DateTime? @map("last_ok_at")
+  lastError   String    @default("") @map("last_error")
+  createdBy   String    @default("") @map("created_by") @db.VarChar(128)
+  updatedBy   String    @default("") @map("updated_by") @db.VarChar(128)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("integration_connections")
 }

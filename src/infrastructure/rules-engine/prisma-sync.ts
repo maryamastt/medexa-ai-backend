@@ -41,17 +41,11 @@ export class RulesPrismaSync implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     if (!this.live) return;
-    void this.seedAndHydrate();
-  }
-
-  private async seedAndHydrate(): Promise<void> {
     try {
       await this.seedCategories();
       await this.hydrate();
     } catch (err) {
-      this.log.warn(
-        `Rules catalogue hydrate skipped: ${err instanceof Error ? err.message : err}`,
-      );
+      this.log.warn(`Rules catalogue hydrate skipped: ${err instanceof Error ? err.message : err}`);
     }
   }
 

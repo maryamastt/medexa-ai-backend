@@ -9,8 +9,6 @@ export function databaseConfig(): TypeOrmModuleOptions {
   const common: TypeOrmModuleOptions = {
     type: 'postgres',
     autoLoadEntities: true,
-    // Defer connect until dataSourceFactory runs; boot must not block on DB.
-    manualInitialization: true,
     // ponytail: TypeORM+Prisma dual-store needs explicit PK/timestamps on insert during demo-run only.
     subscribers: isDemoRunEnabled() ? [TypeormUuidSubscriber] : [],
     // Schema changes are explicit migrations in every environment.
@@ -19,9 +17,8 @@ export function databaseConfig(): TypeOrmModuleOptions {
     migrationsRun: process.env.TYPEORM_MIGRATIONS_RUN === 'true',
     // SQL parameters can contain PHI; never emit them to application logs.
     logging: false,
-    // Fail fast in production so ECS health checks can surface DB issues quickly.
-    retryAttempts: process.env.NODE_ENV === 'production' ? 3 : 15,
-    retryDelay: process.env.NODE_ENV === 'production' ? 2000 : 3000,
+    // Boot must not block on RDS; DatabaseModule dataSourceFactory handles connect.
+    retryAttempts: 0,
     connectTimeoutMS: 15_000,
   };
 
@@ -38,9 +35,7 @@ export function databaseConfig(): TypeOrmModuleOptions {
     port: Number(process.env.DB_PORT ?? '5432'),
     name: process.env.DB_NAME,
     user: process.env.DB_USER,
-    region:
-      process.env.AWS_REGION ??
-      (process.env.DB_HOST?.includes('us-east-1') ? 'us-east-1' : 'me-central-1'),
+    region: process.env.AWS_REGION ?? 'me-central-1',
   });
   const passwordProvider = pool.password;
   if (typeof passwordProvider !== 'function') {

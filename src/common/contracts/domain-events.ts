@@ -10,7 +10,9 @@ export type DomainEventName =
   | 'preauth.payer.decision.received'
   | 'preauth.pending_review'
   | 'preauth.assessed'
+  | 'preauth.reassessed'
   | 'preauth.decided'
+  | 'preauth.review.sla_breached'
   | 'rules.learned.promoted'
   | 'rules.learned.activated'
   | 'case.status.changed'
@@ -46,6 +48,15 @@ export interface PreauthAssessmentReadyPayload {
   requirement: string;
   reviewStatus: string;
   missingDocumentCount: number;
+}
+
+export interface PreauthReviewSlaBreachedPayload {
+  authorizationRequestId: string;
+  serviceOrderId: string;
+  reviewStatus: string;
+  dueAt: string;
+  minutesOverdue: number;
+  escalatedTo: string;
 }
 
 export interface LearnedRulePromotedPayload {

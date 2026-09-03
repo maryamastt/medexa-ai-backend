@@ -48,6 +48,8 @@ export type Extension = {
   valueString?: string;
   valueBoolean?: boolean;
   valueDecimal?: number;
+  valueInteger?: number;
+  valueCode?: string;
   valueDate?: string;
   valueIdentifier?: Identifier;
   valueMoney?: Money;
