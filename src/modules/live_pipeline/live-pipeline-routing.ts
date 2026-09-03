@@ -82,6 +82,24 @@ export function routeFromScrub(scrub: ScrubResultDto): StepRouting {
 }
 
 export function routeFromRecon(agentOutput: ReconAgentOutput): StepRouting {
+  const hasDenial =
+    Boolean(agentOutput.actions?.denialHandoff) ||
+    String(agentOutput.decision).toUpperCase() === 'DENIED' ||
+    String(agentOutput.rollup?.status).toUpperCase() === 'DENIED';
+
+  if (hasDenial) {
+    return {
+      takenRoute: 'denials',
+      nextStage: 'denials_appeals',
+      reason: 'actions.denialHandoff present or status DENIED',
+      flags: {
+        denialHandoff: agentOutput.actions?.denialHandoff,
+        varianceCase: agentOutput.actions?.varianceCase,
+        rollup: agentOutput.rollup,
+      },
+    };
+  }
+
   const investigationOpen =
     String(agentOutput.rollup?.investigationStatus ?? '').toUpperCase() ===
       InvestigationStatus.OPEN ||
@@ -117,19 +135,6 @@ export function routeFromRecon(agentOutput: ReconAgentOutput): StepRouting {
         shouldPost: true,
         rollup: agentOutput.rollup,
         varianceCase: agentOutput.actions?.varianceCase,
-      },
-    };
-  }
-
-  if (agentOutput.actions?.denialHandoff) {
-    return {
-      takenRoute: 'denials',
-      nextStage: 'denials_appeals',
-      reason: 'actions.denialHandoff present',
-      flags: {
-        denialHandoff: agentOutput.actions.denialHandoff,
-        varianceCase: agentOutput.actions?.varianceCase,
-        rollup: agentOutput.rollup,
       },
     };
   }

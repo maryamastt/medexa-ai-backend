@@ -643,6 +643,8 @@ export class ReconciliationService {
           ? ingestResult.quarantinedErrors
           : undefined,
       denialRouted: Boolean(denialRecord),
+      denialCaseId: denialRecord?.id ? String(denialRecord.id) : undefined,
+      denialRecord: denialRecord ?? undefined,
       ...agentOutputToApiFields(agentResult.agentOutput),
     };
   }

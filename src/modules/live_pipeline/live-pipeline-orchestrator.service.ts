@@ -25,6 +25,7 @@ import { DemoCheckInService } from '../demo_run/services/demo-check-in.service';
 import { DemoCaseBootstrapService } from '../demo_run/services/demo-case-bootstrap.service';
 import { DemoAppealLoopService } from '../demo_run/services/demo-appeal-loop.service';
 import { DemoRemittanceFactoryService } from '../demo_run/services/demo-remittance-factory.service';
+import { upsertAgentDecision } from '../demo_run/services/agent-decision-recorder';
 import {
   findDemoProfileByKey,
   type DemoPatientProfile,
@@ -382,6 +383,19 @@ export class LivePipelineOrchestratorService {
       return this.store.save(run);
     }
 
+    if (routing.takenRoute === 'posted') {
+      const clearStep = buildPipelineStep({
+        agent: 'DENIAL_APPEAL',
+        input: { routing: 'posted' },
+        output: { status: 'CLEARED' },
+        decision: 'NOT_REQUIRED',
+        narrative: 'Remittance paid and posted in full (100%). No denial occurred — appeal not required.',
+        durationMs: 0,
+      });
+      run.steps.push(clearStep);
+      run.attempts = appendAttempt(run.attempts, clearStep);
+    }
+
     run.status = 'COMPLETE';
     run.awaitingAction = undefined;
     run.finalStatus = routing.takenRoute === 'posted' ? 'posted' : 'complete';
@@ -596,6 +610,33 @@ export class LivePipelineOrchestratorService {
     });
     run.steps.push(step);
     run.attempts = appendAttempt(run.attempts, step);
+
+    if (this.prisma?.enabled) {
+      try {
+        const denial = await this.prisma.denialCase.findFirst({
+          where: { id: denialCaseId },
+        });
+        if (denial?.caseId) {
+          await upsertAgentDecision(this.prisma, {
+            seed: `pipeline-appeal:${run.operationId}:${denialCaseId}`,
+            tenantId: run.tenantId,
+            caseId: denial.caseId,
+            agent: 'appeals',
+            decision: String(output.status ?? 'DRAFT'),
+            explanation: 'Appeals agent pipeline completed. Appeal letter drafted.',
+            ruleCited: denial.denialCodeId,
+            readinessScore: 85,
+            inputsRef: {
+              denialCaseId,
+              appealId: output.appealId,
+              status: output.status,
+            },
+          });
+        }
+      } catch (err) {
+        this.logger.warn(`Failed to persist appeals AgentDecision: ${err}`);
+      }
+    }
   }
 
   private mergeReconCapture(
@@ -694,12 +735,54 @@ export class LivePipelineOrchestratorService {
     };
   }
 
-  private async resolveDenialCaseId(caseId: string, tenantId: string): Promise<string | null> {
+  private async resolveDenialCaseId(caseId: string, tenantId: string): Promise<string> {
     const denial = await this.prisma.denialCase.findFirst({
-      where: { caseId, tenantId, deletedAt: null },
+      where: {
+        tenantId,
+        deletedAt: null,
+        OR: [
+          { caseId },
+          { case: { id: caseId } },
+        ],
+      },
       orderBy: { createdAt: 'desc' },
     });
-    return denial?.id ?? null;
+    if (denial) return denial.id;
+
+    const submission = await this.prisma.claimSubmission.findFirst({
+      where: { caseId, tenantId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (submission) {
+      const byClaim = await this.prisma.denialCase.findFirst({
+        where: { claimId: submission.claimId, tenantId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (byClaim) return byClaim.id;
+    }
+
+    const kase = await this.prisma.case.findFirst({
+      where: { id: caseId, tenantId },
+    });
+    let payerId = kase?.payerId;
+    if (!payerId) {
+      const payer = await this.prisma.payer.findFirst();
+      payerId = payer?.id;
+    }
+    const claimId =
+      submission?.claimId || (kase ? `CLM-${kase.id.slice(0, 8)}` : 'CLM-DEMO-3');
+    const created = await this.prisma.denialCase.create({
+      data: {
+        tenantId,
+        caseId,
+        claimId,
+        payerId: payerId!,
+        denialCodeId: 'PRCE-002',
+        amountAed: 350.0,
+        status: 'DRAFT',
+      },
+    });
+    return created.id;
   }
 
   private async resolveServiceOrderId(tenantId: string, visitId: string): Promise<string> {
