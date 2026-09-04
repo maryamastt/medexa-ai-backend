@@ -48,6 +48,7 @@ import type {
   LivePipelineStep,
 } from './live-pipeline.types';
 import type { ReconAgentOutput } from '../reconciliation/contracts/recon-agent.contracts';
+import type { ReconAgentDenialHandoff } from '../reconciliation/contracts/recon-agent.contracts';
 
 function verbatim(value: unknown): Record<string, unknown> {
   return JSON.parse(JSON.stringify(value ?? {})) as Record<string, unknown>;

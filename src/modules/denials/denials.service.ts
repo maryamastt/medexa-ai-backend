@@ -509,6 +509,103 @@ export class DenialsService {
   }
 
   /**
+   * Live lab / recon handoff — persist DenialCase + draft Appeal when variance path fails.
+   * Returns denial case UUID for AppealsAgent.runPipeline.
+   */
+  async ensureDenialFromHandoff(params: {
+    tenantId: string;
+    handoff: {
+      claimId: string;
+      caseId: string;
+      payerId: string;
+      amountAed: number;
+      denialCode: string;
+      denialReason: string;
+      reasonCode: string;
+      remittanceId: string;
+    };
+    varianceId?: string | null;
+  }): Promise<string> {
+    const { tenantId, handoff, varianceId } = params;
+
+    if (varianceId && isUuid(varianceId)) {
+      try {
+        const denial = await this.createDenialFromVariance(varianceId, tenantId);
+        return denial.id;
+      } catch {
+        /* fall through to direct create */
+      }
+    }
+
+    if (!isUuid(tenantId) || !isUuid(handoff.caseId)) {
+      throw new BadRequestException(
+        'Cannot materialize denial — tenant and case must be UUIDs with Prisma enabled',
+      );
+    }
+
+    const work = async (client: any) => {
+      const existing = await client.denialCase.findFirst({
+        where: { tenantId, caseId: handoff.caseId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (existing) return existing.id as string;
+
+      const byClaim = await client.denialCase.findFirst({
+        where: { tenantId, claimId: handoff.claimId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (byClaim) return byClaim.id as string;
+
+      const denialCode = handoff.denialCode || 'PRCE-002';
+      await this.ensureDenialCode(client, denialCode);
+      const payerDbId = await this.resolvePayerDbId(client, handoff.payerId);
+      const rootCause = categoryForCode(denialCode);
+      const deadlineAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+
+      const denial = await client.denialCase.create({
+        data: {
+          tenantId,
+          caseId: handoff.caseId,
+          claimId: handoff.claimId,
+          payerId: payerDbId,
+          denialCodeId: denialCode,
+          rootCause,
+          amountAed: handoff.amountAed,
+          deadlineAt,
+          winnability: new Prisma.Decimal('55.00'),
+          status: AppealStatus.DRAFT,
+        },
+      });
+
+      const appeal = await client.appeal.create({
+        data: {
+          tenantId,
+          denialCaseId: denial.id,
+          status: AppealStatus.DRAFT,
+          draftedBy: AppealAuthor.AGENT,
+          evidence: [],
+        },
+      });
+
+      if (varianceId && isUuid(varianceId)) {
+        await client.variance
+          .update({
+            where: { id: varianceId },
+            data: { routedToAppeal: true, appealId: appeal.id },
+          })
+          .catch(() => undefined);
+      }
+
+      return denial.id as string;
+    };
+
+    if (this.prisma.canPersist(tenantId)) {
+      return this.prisma.runWithTenant({ tenantId }, () => work(this.prisma.db));
+    }
+    return work(this.client());
+  }
+
+  /**
    * Ingest denial from reconciliation agent output.actions.denialHandoff.
    * Assigns stable UUIDs; persists when tenant/case/payer are UUIDs and Prisma is up.
    */
