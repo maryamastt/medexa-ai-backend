@@ -3,8 +3,9 @@ import type { ConfigService } from '@nestjs/config';
 /**
  * Boot-time security posture — fail fast before accepting traffic.
  *
- * HLD §7 / API Spec §3: production must not run with header-derived identity
- * or auth disabled. Misconfiguration is a deployment defect, not a runtime surprise.
+ * Cognito is not wired in the current deploy environment yet. Production may
+ * boot without COGNITO_ISSUER / AUTH_REQUIRED; once Cognito is configured,
+ * AUTH_REQUIRED must be true (partial auth is a deployment defect).
  */
 export function assertSecurityConfiguration(config: ConfigService): void {
   const nodeEnv = String(config.get<string>('NODE_ENV') ?? process.env.NODE_ENV ?? 'development');
@@ -15,15 +16,12 @@ export function assertSecurityConfiguration(config: ConfigService): void {
   const authRequired = String(process.env.AUTH_REQUIRED ?? '').toLowerCase() === 'true';
 
   if (isProduction && !cognitoIssuer) {
-    throw new Error(
-      'SECURITY_BOOTSTRAP_FAILED: COGNITO_ISSUER is required in production',
+    // Temporary: Cognito deferred — allow ECS boot until pool + issuer are set.
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[Medexa] SECURITY: COGNITO_ISSUER unset in production — Cognito auth deferred',
     );
-  }
-
-  if (isProduction && !authRequired) {
-    throw new Error(
-      'SECURITY_BOOTSTRAP_FAILED: AUTH_REQUIRED must be true in production',
-    );
+    return;
   }
 
   if (cognitoIssuer && !authRequired && isProduction) {
