@@ -18,7 +18,10 @@ import {
 const DEFAULT_LOG_GROUP = '/medexa/dev/api-gateway';
 const MAX_CURSOR_LENGTH = 2048;
 const MAX_WINDOW_MINUTES = 129_600;
-const MAX_CLOUDWATCH_PAGES = 5;
+/** Scan enough CloudWatch pages so newest events are in the buffer (CW returns oldest-first). */
+const MAX_CLOUDWATCH_PAGES = 20;
+const MAX_EVENTS_COLLECT = 1000;
+const CLOUDWATCH_PAGE_SIZE = 100;
 const ALLOWED_HTTP_METHODS = new Set([
   'CONNECT',
   'DELETE',
@@ -52,6 +55,12 @@ const SAFE_ROUTE_STATIC_SEGMENTS = new Set([
   'patients',
   'ready',
   'reconcile',
+  'reconciliation',
+  'remittances',
+  'denials',
+  'preauth',
+  'submission',
+  'claim-submission',
   'resolve',
   'reviewer-inbox',
   'status',
@@ -96,23 +105,18 @@ export class OpsApiLogsService {
           ? `{ $.status >= ${minStatus} }`
           : undefined;
 
-    let cursor =
-      typeof query.cursor === 'string' &&
-      query.cursor.length > 0 &&
-      query.cursor.length <= MAX_CURSOR_LENGTH
-        ? query.cursor
-        : undefined;
-    const events: OpsApiLogEvent[] = [];
-    let nextCursor: string | undefined;
+    const offset = parseOffsetCursor(query.cursor);
+    const collected: OpsApiLogEvent[] = [];
+    let cwToken: string | undefined;
 
     for (let page = 0; page < MAX_CLOUDWATCH_PAGES; page += 1) {
       const response = await this.logs.send(
         new FilterLogEventsCommand({
           logGroupName,
           startTime,
-          limit,
+          limit: CLOUDWATCH_PAGE_SIZE,
           interleaved: true,
-          nextToken: cursor,
+          nextToken: cwToken,
           ...(filterPattern ? { filterPattern } : {}),
         }),
       );
@@ -130,10 +134,7 @@ export class OpsApiLogsService {
         )
         .filter((event) => !search || matchesSearch(event, search));
 
-      for (const event of pageEvents) {
-        events.push(event);
-        if (events.length >= limit) break;
-      }
+      collected.push(...pageEvents);
 
       const token =
         typeof response.nextToken === 'string' &&
@@ -142,46 +143,52 @@ export class OpsApiLogsService {
           ? response.nextToken
           : undefined;
 
-      if (events.length >= limit) {
-        nextCursor = token;
-        break;
-      }
       if (!token || rawEvents.length === 0) {
-        nextCursor = undefined;
         break;
       }
-      cursor = token;
-      nextCursor = token;
+      if (collected.length >= MAX_EVENTS_COLLECT) {
+        break;
+      }
+      cwToken = token;
     }
+
+    // CloudWatch returns oldest-first; Ops UI should show newest first.
+    collected.sort((a, b) => {
+      const aMs = a.timestamp ? Date.parse(a.timestamp) : 0;
+      const bMs = b.timestamp ? Date.parse(b.timestamp) : 0;
+      return bMs - aMs;
+    });
+    const pageEvents = collected.slice(offset, offset + limit);
+    const nextOffset = offset + limit;
+    const nextCursor =
+      nextOffset < collected.length ? String(nextOffset) : undefined;
 
     return {
       generatedAt: new Date().toISOString(),
       windowMinutes,
-      events: events.slice(0, limit),
+      events: pageEvents,
       ...(nextCursor ? { nextCursor } : {}),
     };
   }
 }
 
+/** Only drop pure CORS/probe noise — health, ops, and business routes stay visible. */
 function isNoiseApiEvent(event: OpsApiLogEvent): boolean {
   const method = event.method?.toUpperCase();
-  if (method === 'OPTIONS' || method === 'HEAD') return true;
+  return method === 'OPTIONS' || method === 'HEAD';
+}
 
-  const route = (event.route ?? '').toLowerCase();
-  if (!route) return false;
-  if (route === '/ops' || route.startsWith('/ops/') || route.includes('/ops/')) {
-    return true;
-  }
+function parseOffsetCursor(cursor: string | undefined): number {
   if (
-    route === '/health' ||
-    route.endsWith('/health') ||
-    route.includes('/health/') ||
-    route === '/ready' ||
-    route.endsWith('/ready')
+    typeof cursor !== 'string' ||
+    cursor.length === 0 ||
+    cursor.length > MAX_CURSOR_LENGTH
   ) {
-    return true;
+    return 0;
   }
-  return false;
+  const offset = Number(cursor);
+  if (!Number.isInteger(offset) || offset < 0) return 0;
+  return offset;
 }
 
 function normalizeEvent(event: FilteredLogEvent): OpsApiLogEvent | null {
