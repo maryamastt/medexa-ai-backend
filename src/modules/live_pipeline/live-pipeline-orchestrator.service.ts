@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Logger,
 } from '@nestjs/common';
@@ -187,7 +188,7 @@ export class LivePipelineOrchestratorService {
       run.status = 'AWAITING_ELIGIBILITY_CONFIRM';
       run.awaitingAction = 'confirm_eligibility';
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = pipelineErrorMessage(err);
       const step = buildPipelineStep({
         agent: 'ELIGIBILITY',
         input: verbatim(agentInput),
@@ -296,7 +297,7 @@ export class LivePipelineOrchestratorService {
       run.steps.push(claimStep);
       run.attempts = appendAttempt(run.attempts, claimStep);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = pipelineErrorMessage(err);
       const failStep = buildPipelineStep({
         agent: 'CLAIM_SUBMISSION',
         input: { caseId, tenantId, actor: actorId },
@@ -336,7 +337,7 @@ export class LivePipelineOrchestratorService {
         ),
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = pipelineErrorMessage(err);
       const failStep = buildPipelineStep({
         agent: 'RECONCILIATION',
         input: { remittanceIngestDto: eraDto },
@@ -481,7 +482,7 @@ export class LivePipelineOrchestratorService {
         denialCaseId = await attempt();
         if (denialCaseId) break;
       } catch (err) {
-        materializeError = err instanceof Error ? err.message : String(err);
+        materializeError = pipelineErrorMessage(err);
         this.logger.warn(`denial materialize attempt failed: ${materializeError}`);
       }
     }
@@ -547,7 +548,7 @@ export class LivePipelineOrchestratorService {
         preauthOutput = verbatim(await this.preauthAgent.run(preauthInput));
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = pipelineErrorMessage(err);
       const failStep = buildPipelineStep({
         agent: 'PRE_AUTH',
         input: verbatim(preauthInput),
@@ -630,7 +631,7 @@ export class LivePipelineOrchestratorService {
       assembleOutput = verbatim(assembled);
       scrubOutput = verbatim(await this.claims.runScrub(caseId, actorId, tenantId));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = pipelineErrorMessage(err);
       const failStep = buildPipelineStep({
         agent: 'CLAIM_SUBMISSION',
         input: assembleInput,
@@ -692,7 +693,7 @@ export class LivePipelineOrchestratorService {
         `[DENIAL_APPEAL] AppealsAgent completed: status=${String(output.status ?? '')} appealId=${String(output.appealId ?? '')}`,
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = pipelineErrorMessage(err);
       this.logger.error(`[DENIAL_APPEAL] AppealsAgent failed: ${msg}`);
       const failStep = buildPipelineStep({
         agent: 'DENIAL_APPEAL',
@@ -1066,4 +1067,26 @@ export class LivePipelineOrchestratorService {
 
 function startedMs(started: number): number {
   return Date.now() - started;
+}
+
+/** Nest HttpException.message is often the class name ("Eligibility Error"); prefer body.message. */
+function pipelineErrorMessage(err: unknown): string {
+  if (err instanceof HttpException) {
+    const body = err.getResponse();
+    if (typeof body === 'string' && body.trim()) return body;
+    if (body && typeof body === 'object') {
+      const obj = body as Record<string, unknown>;
+      const nested = obj.error;
+      if (nested && typeof nested === 'object') {
+        const e = nested as Record<string, unknown>;
+        const code = typeof e.code === 'string' ? e.code : '';
+        const msg = typeof e.message === 'string' ? e.message : '';
+        if (code && msg) return `${code}: ${msg}`;
+        if (msg) return msg;
+      }
+      if (typeof obj.message === 'string' && obj.message.trim()) return obj.message;
+    }
+  }
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return String(err);
 }
