@@ -24,12 +24,6 @@ interface MemoryRow {
   expiresAt: number;
 }
 
-export type PreauthOperationLookup = {
-  operation: OperationStatus;
-  result?: Record<string, unknown>;
-  error?: { message: string; code?: string };
-};
-
 const TTL_MS = 60 * 60 * 1000;
 
 @Injectable()

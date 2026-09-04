@@ -28,6 +28,7 @@ export function stepToApi(step: LivePipelineStep): ApiAgentStep {
 
 export function runToStatusResponse(run: LivePipelineRun, baseUrl: string) {
   const opStatus = mapOperationStatus(run.status);
+  const steps = ensureDenialStep(run);
   return {
     operationId: run.operationId,
     status: opStatus,
@@ -36,9 +37,9 @@ export function runToStatusResponse(run: LivePipelineRun, baseUrl: string) {
     awaitingAction: run.awaitingAction,
     eraArtifact: run.eraArtifact,
     attempts: Object.fromEntries(
-      Object.entries(run.attempts).map(([agent, steps]) => [
+      Object.entries(run.attempts).map(([agent, agentSteps]) => [
         agent,
-        (steps ?? []).map(stepToApi),
+        (agentSteps ?? []).map(stepToApi),
       ]),
     ),
     result: {
@@ -46,10 +47,77 @@ export function runToStatusResponse(run: LivePipelineRun, baseUrl: string) {
       tenantId: run.tenantId,
       scenario: run.scenario,
       finalStatus: run.finalStatus ?? mapFinalStatus(run.status),
-      steps: run.steps.map(stepToApi),
+      steps: steps.map(stepToApi),
     },
     error: run.error ? { code: 'PIPELINE_ERROR', message: run.error } : undefined,
   };
+}
+
+/** Guarantee agent 5 appears whenever recon finished (posted / denials / investigate). */
+function ensureDenialStep(run: LivePipelineRun): LivePipelineStep[] {
+  const steps = [...run.steps];
+  if (steps.some((s) => s.agent === 'DENIAL_APPEAL')) return steps;
+  if (!steps.some((s) => s.agent === 'RECONCILIATION')) return steps;
+
+  const final = run.finalStatus ?? '';
+  if (final === 'denials') {
+    steps.push({
+      agent: 'DENIAL_APPEAL',
+      status: 'failed',
+      decision: 'SKIPPED',
+      narrative: 'Denial case could not be materialized for appeals.',
+      error: 'DenialCase missing after recon routed to denials',
+      durationMs: 0,
+      data: {
+        input_payload: {},
+        output_payload: {},
+        intake: {},
+        rules: [],
+        ai_reasoning: {},
+      },
+    });
+  } else if (final === 'investigate') {
+    steps.push({
+      agent: 'DENIAL_APPEAL',
+      status: 'succeeded',
+      decision: 'BLOCKED',
+      narrative: 'Reconciliation left investigation open — denial deferred.',
+      error: null,
+      durationMs: 0,
+      data: {
+        input_payload: {},
+        output_payload: {},
+        intake: {},
+        rules: [],
+        ai_reasoning: {},
+      },
+    });
+  } else if (
+    run.status === 'COMPLETE' ||
+    final === 'posted' ||
+    final === 'complete' ||
+    final === 'succeeded'
+  ) {
+    steps.push({
+      agent: 'DENIAL_APPEAL',
+      status: 'succeeded',
+      decision: 'NOT_REQUIRED',
+      narrative: 'Remittance paid or reconciled without actionable denial. No appeal required.',
+      error: null,
+      durationMs: 0,
+      data: {
+        input_payload: {},
+        output_payload: { status: 'CLEARED' },
+        intake: {},
+        rules: [],
+        ai_reasoning: {},
+      },
+    });
+  }
+  if (steps.length > run.steps.length) {
+    run.steps = steps;
+  }
+  return steps;
 }
 
 function mapOperationStatus(

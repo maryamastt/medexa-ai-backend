@@ -106,17 +106,19 @@ export class DemoAgentOrchestratorService {
       throw new NotFoundException(`No service order for demo case ${caseId}`);
     }
 
-    let agentOutput: PreauthAgentRun;
+    let agentOutput: PreauthAgentRun = { status: 'FAILED' };
     try {
-      agentOutput = (await this.preauthAgent.run({
-        tenantId,
-        serviceOrderId: serviceOrder.id,
-        payer: kase.payer.payerCode,
-        actor: 'demo-run-orchestrator',
-        principalScopes: [...DEMO_AGENT_SCOPES],
-        draftNarrative: false,
-        buildPacket: false,
-      })) as PreauthAgentRun;
+      await this.prisma.runWithTenant({ tenantId }, async () => {
+        agentOutput = (await this.preauthAgent.run({
+          tenantId,
+          serviceOrderId: serviceOrder.id,
+          payer: kase.payer.payerCode,
+          actor: 'demo-run-orchestrator',
+          principalScopes: [...DEMO_AGENT_SCOPES],
+          draftNarrative: false,
+          buildPacket: false,
+        })) as PreauthAgentRun;
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.logger.warn(`PreauthAgent failed for case ${caseId}: ${msg}`);

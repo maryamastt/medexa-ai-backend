@@ -17,7 +17,7 @@ import {
   denialFePayload,
   DenialFePayload,
 } from './denials.helpers';
-import { isUuid, uuidFromSeed } from '../../common/tenancy/tenant-context';
+import { isUuid, tenantAls, uuidFromSeed } from '../../common/tenancy/tenant-context';
 
 const denialListInclude = {
   case: { include: { patient: true } },
@@ -67,7 +67,10 @@ export class DenialsService {
   }
 
   private async resolvePayerDbId(tx: any, payerIdOrCode: string): Promise<string> {
-    if (isUuid(payerIdOrCode)) return payerIdOrCode;
+    if (isUuid(payerIdOrCode)) {
+      const byId = await tx.payer.findFirst({ where: { id: payerIdOrCode } });
+      if (byId) return byId.id as string;
+    }
     const payer = await tx.payer.upsert({
       where: { payerCode: payerIdOrCode },
       create: {
@@ -163,11 +166,13 @@ export class DenialsService {
         orderBy: { createdAt: 'desc' },
       });
       if (existingByClaim) {
+        const linkedAppealId = existingByClaim.appeals?.[0]?.id;
         await client.variance.update({
           where: { id: variance.id },
           data: {
             routedToAppeal: true,
-            appealId: existingByClaim.appeals?.[0]?.id ?? variance.appealId,
+            // Never write ephemeral denial/echo ids into appeal_id (FK to appeal).
+            ...(linkedAppealId ? { appealId: linkedAppealId } : {}),
           },
         });
         return existingByClaim;
@@ -223,6 +228,11 @@ export class DenialsService {
     };
 
     if (tx) return work(tx);
+    const als = tenantAls.getStore();
+    if (als?.tx) return work(als.tx);
+    if (tenantId && isUuid(tenantId) && als?.tenantId) {
+      return work(this.prisma.db);
+    }
     if (tenantId && isUuid(tenantId)) {
       return this.prisma.runWithTenant({ tenantId }, async () => work(this.prisma.db));
     }
@@ -511,6 +521,7 @@ export class DenialsService {
   /**
    * Live lab / recon handoff — persist DenialCase + draft Appeal when variance path fails.
    * Returns denial case UUID for AppealsAgent.runPipeline.
+   * Reuses an open runWithTenant transaction when already in ALS (no nested $transaction).
    */
   async ensureDenialFromHandoff(params: {
     tenantId: string;
@@ -532,8 +543,11 @@ export class DenialsService {
       try {
         const denial = await this.createDenialFromVariance(varianceId, tenantId);
         return denial.id;
-      } catch {
-        /* fall through to direct create */
+      } catch (err) {
+        // Postgres aborts the interactive transaction on the first error — cannot
+        // fall through to another write in the same runWithTenant/tx.
+        if (tenantAls.getStore()?.tx) throw err;
+        /* fall through to direct create only when not inside an open tx */
       }
     }
 
@@ -599,6 +613,13 @@ export class DenialsService {
       return denial.id as string;
     };
 
+    const als = tenantAls.getStore();
+    if (als?.tx) {
+      return work(als.tx);
+    }
+    if (als?.tenantId && this.prisma.canPersist(tenantId)) {
+      return work(this.prisma.db);
+    }
     if (this.prisma.canPersist(tenantId)) {
       return this.prisma.runWithTenant({ tenantId }, () => work(this.prisma.db));
     }

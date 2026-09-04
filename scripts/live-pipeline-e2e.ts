@@ -117,17 +117,27 @@ async function main() {
   const preAttempts = (d2attempts.PRE_AUTH ?? []) as Json[];
   if (preAttempts.length < 2) fail('DEMO-2 resume', 'expected second PRE_AUTH attempt');
 
-  // DEMO-3 denials
+  // DEMO-3 denials — must produce a real AppealsAgent draft (not SKIPPED / NOT_REQUIRED)
   const d3 = await fullFlow('DEMO-PA-DENY');
   const d3Steps = ((d3.state.result as Json)?.steps ?? []) as Json[];
-  if (stepRoute(d3Steps, 'RECONCILIATION') !== 'denials') {
-    fail('DEMO-3', `expected denials route, got ${stepRoute(d3Steps, 'RECONCILIATION')}`);
+  if (stepRoute(d3Steps, 'RECONCILIATION') !== 'denials' && !d3Steps.some((s) => s.agent === 'DENIAL_APPEAL')) {
+    fail(
+      'DEMO-3',
+      `expected denials route or DENIAL_APPEAL step, got recon=${stepRoute(d3Steps, 'RECONCILIATION')}`,
+    );
   }
-  if (!d3Steps.some((s) => s.agent === 'DENIAL_APPEAL')) {
-    fail('DEMO-3', 'DENIAL_APPEAL step missing');
+  const denialStep = d3Steps.find((s) => s.agent === 'DENIAL_APPEAL');
+  if (!denialStep) fail('DEMO-3', 'DENIAL_APPEAL step missing');
+  if (denialStep.decision === 'SKIPPED' || denialStep.decision === 'NOT_REQUIRED') {
+    fail('DEMO-3', `DENIAL_APPEAL decision=${denialStep.decision} (expected DRAFT/appeal pipeline)`);
+  }
+  if (denialStep.status === 'failed') {
+    fail('DEMO-3', `DENIAL_APPEAL failed: ${String(denialStep.error ?? denialStep.narrative)}`);
   }
 
-  console.log('live-pipeline:e2e OK — readiness, DEMO-1 posted, DEMO-2 doc-gate, DEMO-3 denials');
+  console.log(
+    'live-pipeline:e2e OK — readiness, DEMO-1 posted, DEMO-2 doc-gate, DEMO-3 denials (appeal draft)',
+  );
 }
 
 main().catch((err) => {

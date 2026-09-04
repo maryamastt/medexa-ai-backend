@@ -856,7 +856,7 @@ export class ReconciliationService {
       payerName: caseRef.payerName ?? recon.payerId,
     });
     variance.routedToAppeal = true;
-    variance.appealId = d.id;
+    // d.id may be an ephemeral echo id — must NOT be written to variance.appeal_id (FK → appeal).
     this.variances.set(variance.id, variance);
     return d as unknown as Record<string, unknown>;
   }

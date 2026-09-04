@@ -84,14 +84,16 @@ export function routeFromScrub(scrub: ScrubResultDto): StepRouting {
 export function routeFromRecon(agentOutput: ReconAgentOutput): StepRouting {
   const hasDenial =
     Boolean(agentOutput.actions?.denialHandoff) ||
+    Boolean(agentOutput.actions?.varianceCase?.denialCodeId) ||
     String(agentOutput.decision).toUpperCase() === 'DENIED' ||
+    String(agentOutput.decision).toUpperCase().includes('VARIANCE') ||
     String(agentOutput.rollup?.status).toUpperCase() === 'DENIED';
 
   if (hasDenial) {
     return {
       takenRoute: 'denials',
       nextStage: 'denials_appeals',
-      reason: 'actions.denialHandoff present or status DENIED',
+      reason: 'actions.denialHandoff present, denial code cited, or variance requiring appeal',
       flags: {
         denialHandoff: agentOutput.actions?.denialHandoff,
         varianceCase: agentOutput.actions?.varianceCase,
