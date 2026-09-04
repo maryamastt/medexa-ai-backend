@@ -4,8 +4,6 @@ import { ActivityCodeSystem, EncounterType } from '@prisma/client';
 export const ACTIVITY_TYPE_CODE: Record<ActivityCodeSystem, string> = {
   [ActivityCodeSystem.CPT]: '3',
   [ActivityCodeSystem.DHA]: '8',
-  [ActivityCodeSystem.DHA_SERVICE]: '8',
-  [ActivityCodeSystem.HCPCS]: '3',
   [ActivityCodeSystem.DDC]: '9',
 };
 

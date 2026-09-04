@@ -974,7 +974,6 @@ export class LivePipelineOrchestratorService {
         deadlineAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
         status: 'DRAFT',
         fwaFlag: false,
-        rootCause: 'CODE',
       },
     });
     await this.prisma.db.appeal.create({
