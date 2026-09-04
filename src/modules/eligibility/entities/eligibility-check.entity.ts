@@ -126,7 +126,7 @@ export class EligibilityCheck {
   @Column({ name: 'is_current', default: true })
   isCurrent: boolean;
 
-  @Column({ name: 'resolved_by', type: 'uuid', nullable: true })
+  @Column({ name: 'resolved_by_id', type: 'uuid', nullable: true })
   resolvedBy: string | null;
 
   @Column({ name: 'resolution_note', type: 'text', default: '' })
