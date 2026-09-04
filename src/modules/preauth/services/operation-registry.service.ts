@@ -12,7 +12,10 @@ import {
 export class OperationRegistryService {
   constructor(private readonly operations: PreauthOperationService) {}
 
-  async get(tenantId: string, operationId: string): Promise<PreauthOperationLookup | null> {
+  async get(
+    tenantId: string,
+    operationId: string,
+  ): Promise<PreauthOperationLookup | null> {
     return this.operations.find(tenantId, operationId);
   }
 

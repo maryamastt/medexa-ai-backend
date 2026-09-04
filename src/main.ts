@@ -104,7 +104,7 @@ async function bootstrap() {
 
   app.enableShutdownHooks();
 
-  const port = config.get<number>('PORT', 8000);
+const port = config.get<number>('port') ?? config.get<number>('PORT', 8000);
   freeDevPort(port);
   await app.listen(port);
   // eslint-disable-next-line no-console

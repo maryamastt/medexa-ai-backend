@@ -652,6 +652,7 @@ export class ReconciliationService {
         : denialRecord?.denial_id
           ? String(denialRecord.denial_id)
           : undefined,
+      denialRecord: denialRecord ?? undefined,
       ...agentOutputToApiFields(agentResult.agentOutput),
     };
   }

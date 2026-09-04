@@ -17,6 +17,7 @@ export const SCENARIO_TO_PROFILE: Record<string, string> = {
   'DEMO-PA-APPROVE': 'DEMO-1',
   'DEMO-PA-DENY': 'DEMO-3',
   'DEMO-RECON-SHORT': 'DEMO-4',
+  'DEMO-RECON-SHORTFALL': 'DEMO-4',
 };
 
 export function resolveProfileKey(scenarioOrProfile: string): string {

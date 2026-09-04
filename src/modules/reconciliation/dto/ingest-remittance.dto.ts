@@ -268,6 +268,8 @@ export class RemittanceIngestResponseDto {
   denialCaseId?: string;
 
   @ApiPropertyOptional()
+  denialRecord?: Record<string, unknown>;
+  @ApiPropertyOptional()
   confidence?: number;
 
   @ApiPropertyOptional()

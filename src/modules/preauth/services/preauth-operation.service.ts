@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import type { OperationPhase, OperationStatus } from '../../../common/contracts/api-objects';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
@@ -7,6 +8,12 @@ import {
   queuedOperation,
   runningOperation,
 } from '../domain/operation-status';
+
+export interface PreauthOperationLookup {
+  operation: OperationStatus;
+  result?: Record<string, unknown>;
+  error?: { message: string; code?: string };
+}
 
 interface MemoryRow {
   tenantId: string;
@@ -32,7 +39,10 @@ export class PreauthOperationService {
 
   constructor(@Optional() private readonly prisma?: PrismaService) {}
 
-  async find(tenantId: string, operationId: string): Promise<PreauthOperationLookup | null> {
+  async find(
+    tenantId: string,
+    operationId: string,
+  ): Promise<PreauthOperationLookup | null> {
     if (this.prisma?.enabled) {
       const row = await this.prisma.db.preauthOperation.findFirst({
         where: { tenantId, operationId },
@@ -47,7 +57,11 @@ export class PreauthOperationService {
     this.pruneMemory();
     const row = this.memory.get(operationId);
     if (!row || row.tenantId !== tenantId) return null;
-    return row;
+    return {
+      operation: row.operation,
+      result: row.result,
+      error: row.error,
+    };
   }
 
   async createQueued(input: {
@@ -204,8 +218,8 @@ export class PreauthOperationService {
             command: input.command,
             phase: input.operation.phase,
             idempotencyKey: input.idempotencyKey ?? null,
-            resultJson: input.result ? (input.result as object) : undefined,
-            errorJson: input.error ? (input.error as object) : undefined,
+            resultJson: toJsonField(input.result),
+            errorJson: toJsonField(input.error),
             startedAt: new Date(input.operation.startedAt),
             completedAt: input.operation.completedAt
               ? new Date(input.operation.completedAt)
@@ -213,8 +227,8 @@ export class PreauthOperationService {
           },
           update: {
             phase: input.operation.phase,
-            resultJson: input.result ? (input.result as object) : undefined,
-            errorJson: input.error ? (input.error as object) : undefined,
+            resultJson: toJsonField(input.result),
+            errorJson: toJsonField(input.error),
             completedAt: input.operation.completedAt
               ? new Date(input.operation.completedAt)
               : new Date(),
@@ -264,4 +278,12 @@ export class PreauthOperationService {
       if (value.expiresAt <= now) this.memory.delete(key);
     }
   }
+}
+
+function toJsonField(
+  value: Record<string, unknown> | { message: string; code?: string } | undefined,
+): Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return Prisma.JsonNull;
+  return value as Prisma.InputJsonValue;
 }

@@ -26,6 +26,7 @@ import { DemoCheckInService } from '../demo_run/services/demo-check-in.service';
 import { DemoCaseBootstrapService } from '../demo_run/services/demo-case-bootstrap.service';
 import { DemoAppealLoopService } from '../demo_run/services/demo-appeal-loop.service';
 import { DemoRemittanceFactoryService } from '../demo_run/services/demo-remittance-factory.service';
+import { upsertAgentDecision } from '../demo_run/services/agent-decision-recorder';
 import {
   findDemoProfileByKey,
   type DemoPatientProfile,
@@ -410,6 +411,19 @@ export class LivePipelineOrchestratorService {
       return this.store.save(run);
     }
 
+    if (routing.takenRoute === 'posted') {
+      const clearStep = buildPipelineStep({
+        agent: 'DENIAL_APPEAL',
+        input: { routing: 'posted' },
+        output: { status: 'CLEARED' },
+        decision: 'NOT_REQUIRED',
+        narrative: 'Remittance paid and posted in full (100%). No denial occurred — appeal not required.',
+        durationMs: 0,
+      });
+      run.steps.push(clearStep);
+      run.attempts = appendAttempt(run.attempts, clearStep);
+    }
+
     run.status = 'COMPLETE';
     run.awaitingAction = undefined;
     run.finalStatus = routing.takenRoute === 'posted' ? 'posted' : 'complete';
@@ -626,6 +640,33 @@ export class LivePipelineOrchestratorService {
     });
     run.steps.push(step);
     run.attempts = appendAttempt(run.attempts, step);
+
+    if (this.prisma?.enabled) {
+      try {
+        const denial = await this.prisma.denialCase.findFirst({
+          where: { id: denialCaseId },
+        });
+        if (denial?.caseId) {
+          await upsertAgentDecision(this.prisma, {
+            seed: `pipeline-appeal:${run.operationId}:${denialCaseId}`,
+            tenantId: run.tenantId,
+            caseId: denial.caseId,
+            agent: 'appeals',
+            decision: String(output.status ?? 'DRAFT'),
+            explanation: 'Appeals agent pipeline completed. Appeal letter drafted.',
+            ruleCited: denial.denialCodeId,
+            readinessScore: 85,
+            inputsRef: {
+              denialCaseId,
+              appealId: output.appealId,
+              status: output.status,
+            },
+          });
+        }
+      } catch (err) {
+        this.logger.warn(`Failed to persist appeals AgentDecision: ${err}`);
+      }
+    }
   }
 
   private mergeReconCapture(
@@ -724,28 +765,51 @@ export class LivePipelineOrchestratorService {
     };
   }
 
-  private async resolveDenialCaseForAppeals(
+private async resolveDenialCaseId(
     caseId: string,
     tenantId: string,
-    ingestResult: Record<string, unknown>,
-  ): Promise<string | null> {
+    ingestResult?: Record<string, unknown>,
+  ): Promise<string> {
+    // 1) Honor explicit denial id from ingest if present
     const fromIngest =
-      typeof ingestResult.denialCaseId === 'string'
+      typeof ingestResult?.denialCaseId === 'string'
         ? ingestResult.denialCaseId
-        : typeof ingestResult.denial_id === 'string'
+        : typeof ingestResult?.denial_id === 'string'
           ? ingestResult.denial_id
           : null;
     if (fromIngest) return fromIngest;
 
-    const existing = await this.prisma.db.denialCase.findFirst({
-      where: { caseId, tenantId, deletedAt: null },
+    // 2) Try to find an existing denialCase by caseId (or linked case)
+    const denial = await this.prisma.db.denialCase.findFirst({
+      where: {
+        tenantId,
+        deletedAt: null,
+        OR: [
+          { caseId },
+          { case: { id: caseId } },
+        ],
+      },
       orderBy: { createdAt: 'desc' },
     });
-    if (existing) return existing.id;
+    if (denial) return denial.id;
 
+    // 3) Try to find by claim submission -> denialCase
+    const submission = await this.prisma.db.claimSubmission.findFirst({
+      where: { caseId, tenantId },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (submission) {
+      const byClaim = await this.prisma.db.denialCase.findFirst({
+        where: { claimId: submission.claimId, tenantId, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (byClaim) return byClaim.id;
+    }
+
+    // 4) If ingest contains a handoff, attempt to create from a matching variance
     const handoff = (
-      ingestResult.actions as { denialHandoff?: Record<string, unknown> } | undefined
-    )?.denialHandoff;
+      ingestResult as { actions?: { denialHandoff?: Record<string, unknown> } } | undefined
+    )?.actions?.denialHandoff;
     if (handoff) {
       const variance = await this.prisma.db.variance.findFirst({
         where: {
@@ -757,11 +821,11 @@ export class LivePipelineOrchestratorService {
       });
       if (variance) {
         try {
-          const denial = await this.denialsService.createDenialFromVariance(
+          const denialFromVariance = await this.denialsService.createDenialFromVariance(
             variance.id,
             tenantId,
           );
-          return denial.id;
+          return denialFromVariance.id;
         } catch (err) {
           this.logger.warn(
             `createDenialFromVariance(${variance.id}) from handoff failed: ${
@@ -772,6 +836,7 @@ export class LivePipelineOrchestratorService {
       }
     }
 
+    // 5) Fallback: if there's an investigating variance, create denial from it
     const variance = await this.prisma.db.variance.findFirst({
       where: {
         tenantId,
@@ -780,23 +845,44 @@ export class LivePipelineOrchestratorService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    if (!variance) return null;
-
-    try {
-      const denial = await this.denialsService.createDenialFromVariance(
-        variance.id,
-        tenantId,
-        this.prisma.db,
-      );
-      return denial.id;
-    } catch (err) {
-      this.logger.warn(
-        `createDenialFromVariance(${variance.id}) failed: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-      return null;
+    if (variance) {
+      try {
+        const denialFromVariance = await this.denialsService.createDenialFromVariance(
+          variance.id,
+          tenantId,
+          this.prisma.db,
+        );
+        return denialFromVariance.id;
+      } catch (err) {
+        this.logger.warn(
+          `createDenialFromVariance(${variance.id}) failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
     }
+
+    // 6) Final fallback: create a draft denialCase (preserve incoming branch's create-if-missing behavior)
+    const kase = await this.prisma.db.case.findFirst({ where: { id: caseId, tenantId } });
+    let payerId = kase?.payerId;
+    if (!payerId) {
+      const payer = await this.prisma.db.payer.findFirst();
+      payerId = payer?.id;
+    }
+    const claimId = submission?.claimId || (kase ? `CLM-${kase.id.slice(0, 8)}` : 'CLM-DEMO-3');
+    const created = await this.prisma.db.denialCase.create({
+      data: {
+        tenantId,
+        caseId,
+        claimId,
+        payerId: payerId!,
+        denialCodeId: 'PRCE-002',
+        amountAed: 350.0,
+        status: 'DRAFT',
+      },
+    });
+    return created.id;
+  }
   }
 
   private async resolveServiceOrderId(tenantId: string, visitId: string): Promise<string> {
