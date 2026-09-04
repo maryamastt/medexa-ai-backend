@@ -3,6 +3,25 @@
  * Claim Submission persistence + API status mapping:
  *   ./claim-submission/status-mapping.ts
  */
+
+/**
+ * Case.status is a String in Prisma (introspected); keep a local enum for TS call sites.
+ * Do not reintroduce a DB enum migration unless schema.prisma enums are preferred later.
+ */
+export enum CaseStatus {
+  Pending = 'Pending',
+  Approved = 'Approved',
+  Denied = 'Denied',
+  Escalated = 'Escalated',
+}
+
+/** DocumentationQuery.status — local TS enum (DB column is String). */
+export enum QueryStatus {
+  Open = 'Open',
+  Closed = 'Closed',
+  Answered = 'Answered',
+}
+
 /** LLD §6.8 / SOW Group L — Shadow | Assist | Autonomous per agent × payer. */
 export enum AgentMode {
   SHADOW = 'SHADOW',

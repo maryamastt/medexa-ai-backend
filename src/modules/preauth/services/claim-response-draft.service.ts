@@ -54,22 +54,28 @@ export class ClaimResponseDraftService {
     }
 
     const serialized = serializeAuthorizationRequest(auth);
-    const caseRow = auth.serviceOrder.visit.cases[0];
+    const serviceOrder = auth.serviceOrder;
+    if (!serviceOrder) {
+      throw new NotFoundException(
+        `ServiceOrder for authorization ${auth.id} not found`,
+      );
+    }
+    const caseRow = serviceOrder.visit.cases[0];
     const payer =
       caseRow?.payer ??
-      auth.serviceOrder.visit.coverage?.payer ??
+      serviceOrder.visit.coverage?.payer ??
       null;
     const topRule = auth.ruleLayerResults[0];
     const matchedLines =
-      caseRow?.serviceLines.filter((l) => l.code === auth.serviceOrder.code) ?? [];
+      caseRow?.serviceLines.filter((l) => l.code === serviceOrder.code) ?? [];
     const lineSource =
       matchedLines.length > 0
         ? matchedLines
         : [
             {
               ordinal: 1,
-              code: auth.serviceOrder.code,
-              description: auth.serviceOrder.description,
+              code: serviceOrder.code,
+              description: serviceOrder.description,
               authDecision: 'PENDING',
             },
           ];
@@ -78,12 +84,12 @@ export class ClaimResponseDraftService {
       tenantId,
       authorizationRequestId: auth.id,
       serviceOrderId,
-      caseId: caseRow?.id ?? auth.serviceOrder.visitId,
+      caseId: caseRow?.id ?? serviceOrder.visitId,
       claimRef: caseRow?.caseRef ?? serviceOrderId,
       patientId:
-        auth.serviceOrder.visit.patient?.id ??
+        serviceOrder.visit.patient?.id ??
         caseRow?.patientId ??
-        auth.serviceOrder.visit.patientId,
+        serviceOrder.visit.patientId,
       payerCode: payer?.payerCode ?? payer?.name ?? 'UNKNOWN',
       payerName: payer?.name ?? payer?.payerCode ?? 'Unknown payer',
       requirement: auth.requirement,
@@ -93,7 +99,7 @@ export class ClaimResponseDraftService {
       payerDecision: auth.payerDecision,
       readinessScore: auth.readinessScore ?? auth.approvalLikelihood,
       necessityNarrative: auth.necessityNarrative || undefined,
-      citedRule: topRule?.ruleKey ?? null,
+      citedRule: (topRule as { ruleKey?: string } | undefined)?.ruleKey ?? topRule?.rule_id ?? null,
       lines: lineSource.map((line, idx) => ({
         sequence: idx + 1,
         code: line.code,

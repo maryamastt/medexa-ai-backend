@@ -1,0 +1,2900 @@
+[
+  {
+    "code": "A09",
+    "displayCode": "A09",
+    "description": "Infectious gastroenteritis and colitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "B340",
+    "displayCode": "B34.0",
+    "description": "Adenovirus infection, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "B341",
+    "displayCode": "B34.1",
+    "description": "Enterovirus infection, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "B342",
+    "displayCode": "B34.2",
+    "description": "Coronavirus infection, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "B343",
+    "displayCode": "B34.3",
+    "description": "Parvovirus infection, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "B344",
+    "displayCode": "B34.4",
+    "description": "Papovavirus infection, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "B348",
+    "displayCode": "B34.8",
+    "description": "Other viral infections of unspecified site",
+    "source": "fe-curated"
+  },
+  {
+    "code": "B349",
+    "displayCode": "B34.9",
+    "description": "Viral infection, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1100",
+    "displayCode": "E11.00",
+    "description": "Type 2 diabetes mellitus with hyperosmolarity without nonketotic hyperglycemic-hyperosmolar coma (NKHHC)",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1101",
+    "displayCode": "E11.01",
+    "description": "Type 2 diabetes mellitus with hyperosmolarity with coma",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1110",
+    "displayCode": "E11.10",
+    "description": "Type 2 diabetes mellitus with ketoacidosis without coma",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1111",
+    "displayCode": "E11.11",
+    "description": "Type 2 diabetes mellitus with ketoacidosis with coma",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1121",
+    "displayCode": "E11.21",
+    "description": "Type 2 diabetes mellitus with diabetic nephropathy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1122",
+    "displayCode": "E11.22",
+    "description": "Type 2 diabetes mellitus with diabetic chronic kidney disease",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1129",
+    "displayCode": "E11.29",
+    "description": "Type 2 diabetes mellitus with other diabetic kidney complication",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11311",
+    "displayCode": "E11.311",
+    "description": "Type 2 diabetes mellitus with unspecified diabetic retinopathy with macular edema",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11319",
+    "displayCode": "E11.319",
+    "description": "Type 2 diabetes mellitus with unspecified diabetic retinopathy without macular edema",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113211",
+    "displayCode": "E11.3211",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy with macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113212",
+    "displayCode": "E11.3212",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy with macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113213",
+    "displayCode": "E11.3213",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy with macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113219",
+    "displayCode": "E11.3219",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy with macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113291",
+    "displayCode": "E11.3291",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy without macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113292",
+    "displayCode": "E11.3292",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy without macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113293",
+    "displayCode": "E11.3293",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy without macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113299",
+    "displayCode": "E11.3299",
+    "description": "Type 2 diabetes mellitus with mild nonproliferative diabetic retinopathy without macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113311",
+    "displayCode": "E11.3311",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy with macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113312",
+    "displayCode": "E11.3312",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy with macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113313",
+    "displayCode": "E11.3313",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy with macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113319",
+    "displayCode": "E11.3319",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy with macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113391",
+    "displayCode": "E11.3391",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy without macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113392",
+    "displayCode": "E11.3392",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy without macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113393",
+    "displayCode": "E11.3393",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy without macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113399",
+    "displayCode": "E11.3399",
+    "description": "Type 2 diabetes mellitus with moderate nonproliferative diabetic retinopathy without macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113411",
+    "displayCode": "E11.3411",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy with macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113412",
+    "displayCode": "E11.3412",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy with macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113413",
+    "displayCode": "E11.3413",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy with macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113419",
+    "displayCode": "E11.3419",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy with macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113491",
+    "displayCode": "E11.3491",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy without macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113492",
+    "displayCode": "E11.3492",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy without macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113493",
+    "displayCode": "E11.3493",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy without macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113499",
+    "displayCode": "E11.3499",
+    "description": "Type 2 diabetes mellitus with severe nonproliferative diabetic retinopathy without macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113511",
+    "displayCode": "E11.3511",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113512",
+    "displayCode": "E11.3512",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113513",
+    "displayCode": "E11.3513",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113519",
+    "displayCode": "E11.3519",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113521",
+    "displayCode": "E11.3521",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment involving the macula, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113522",
+    "displayCode": "E11.3522",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment involving the macula, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113523",
+    "displayCode": "E11.3523",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment involving the macula, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113529",
+    "displayCode": "E11.3529",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment involving the macula, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113531",
+    "displayCode": "E11.3531",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment not involving the macula, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113532",
+    "displayCode": "E11.3532",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment not involving the macula, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113533",
+    "displayCode": "E11.3533",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment not involving the macula, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113539",
+    "displayCode": "E11.3539",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with traction retinal detachment not involving the macula, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113541",
+    "displayCode": "E11.3541",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with combined traction retinal detachment and rhegmatogenous retinal detachment, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113542",
+    "displayCode": "E11.3542",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with combined traction retinal detachment and rhegmatogenous retinal detachment, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113543",
+    "displayCode": "E11.3543",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with combined traction retinal detachment and rhegmatogenous retinal detachment, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113549",
+    "displayCode": "E11.3549",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy with combined traction retinal detachment and rhegmatogenous retinal detachment, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113551",
+    "displayCode": "E11.3551",
+    "description": "Type 2 diabetes mellitus with stable proliferative diabetic retinopathy, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113552",
+    "displayCode": "E11.3552",
+    "description": "Type 2 diabetes mellitus with stable proliferative diabetic retinopathy, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113553",
+    "displayCode": "E11.3553",
+    "description": "Type 2 diabetes mellitus with stable proliferative diabetic retinopathy, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113559",
+    "displayCode": "E11.3559",
+    "description": "Type 2 diabetes mellitus with stable proliferative diabetic retinopathy, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113591",
+    "displayCode": "E11.3591",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy without macular edema, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113592",
+    "displayCode": "E11.3592",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy without macular edema, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113593",
+    "displayCode": "E11.3593",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy without macular edema, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E113599",
+    "displayCode": "E11.3599",
+    "description": "Type 2 diabetes mellitus with proliferative diabetic retinopathy without macular edema, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1136",
+    "displayCode": "E11.36",
+    "description": "Type 2 diabetes mellitus with diabetic cataract",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1137X1",
+    "displayCode": "E11.37X1",
+    "description": "Type 2 diabetes mellitus with diabetic macular edema, resolved following treatment, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1137X2",
+    "displayCode": "E11.37X2",
+    "description": "Type 2 diabetes mellitus with diabetic macular edema, resolved following treatment, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1137X3",
+    "displayCode": "E11.37X3",
+    "description": "Type 2 diabetes mellitus with diabetic macular edema, resolved following treatment, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1137X9",
+    "displayCode": "E11.37X9",
+    "description": "Type 2 diabetes mellitus with diabetic macular edema, resolved following treatment, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1139",
+    "displayCode": "E11.39",
+    "description": "Type 2 diabetes mellitus with other diabetic ophthalmic complication",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1140",
+    "displayCode": "E11.40",
+    "description": "Type 2 diabetes mellitus with diabetic neuropathy, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1141",
+    "displayCode": "E11.41",
+    "description": "Type 2 diabetes mellitus with diabetic mononeuropathy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1142",
+    "displayCode": "E11.42",
+    "description": "Type 2 diabetes mellitus with diabetic polyneuropathy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1143",
+    "displayCode": "E11.43",
+    "description": "Type 2 diabetes mellitus with diabetic autonomic (poly)neuropathy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1144",
+    "displayCode": "E11.44",
+    "description": "Type 2 diabetes mellitus with diabetic amyotrophy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1149",
+    "displayCode": "E11.49",
+    "description": "Type 2 diabetes mellitus with other diabetic neurological complication",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1151",
+    "displayCode": "E11.51",
+    "description": "Type 2 diabetes mellitus with diabetic peripheral angiopathy without gangrene",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1152",
+    "displayCode": "E11.52",
+    "description": "Type 2 diabetes mellitus with diabetic peripheral angiopathy with gangrene",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1159",
+    "displayCode": "E11.59",
+    "description": "Type 2 diabetes mellitus with other circulatory complications",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11610",
+    "displayCode": "E11.610",
+    "description": "Type 2 diabetes mellitus with diabetic neuropathic arthropathy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11618",
+    "displayCode": "E11.618",
+    "description": "Type 2 diabetes mellitus with other diabetic arthropathy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11620",
+    "displayCode": "E11.620",
+    "description": "Type 2 diabetes mellitus with diabetic dermatitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11621",
+    "displayCode": "E11.621",
+    "description": "Type 2 diabetes mellitus with foot ulcer",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11622",
+    "displayCode": "E11.622",
+    "description": "Type 2 diabetes mellitus with other skin ulcer",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11628",
+    "displayCode": "E11.628",
+    "description": "Type 2 diabetes mellitus with other skin complications",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11630",
+    "displayCode": "E11.630",
+    "description": "Type 2 diabetes mellitus with periodontal disease",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11638",
+    "displayCode": "E11.638",
+    "description": "Type 2 diabetes mellitus with other oral complications",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11641",
+    "displayCode": "E11.641",
+    "description": "Type 2 diabetes mellitus with hypoglycemia with coma",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E11649",
+    "displayCode": "E11.649",
+    "description": "Type 2 diabetes mellitus with hypoglycemia without coma",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1165",
+    "displayCode": "E11.65",
+    "description": "Type 2 diabetes mellitus with hyperglycemia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E1169",
+    "displayCode": "E11.69",
+    "description": "Type 2 diabetes mellitus with other specified complication",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E118",
+    "displayCode": "E11.8",
+    "description": "Type 2 diabetes mellitus with unspecified complications",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E119",
+    "displayCode": "E11.9",
+    "description": "Type 2 diabetes mellitus without complications",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E6601",
+    "displayCode": "E66.01",
+    "description": "Morbid (severe) obesity due to excess calories",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E6609",
+    "displayCode": "E66.09",
+    "description": "Other obesity due to excess calories",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E661",
+    "displayCode": "E66.1",
+    "description": "Drug-induced obesity",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E662",
+    "displayCode": "E66.2",
+    "description": "Morbid (severe) obesity with alveolar hypoventilation",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E663",
+    "displayCode": "E66.3",
+    "description": "Overweight",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E668",
+    "displayCode": "E66.8",
+    "description": "Other obesity",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E669",
+    "displayCode": "E66.9",
+    "description": "Obesity, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7800",
+    "displayCode": "E78.00",
+    "description": "Pure hypercholesterolemia, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7801",
+    "displayCode": "E78.01",
+    "description": "Familial hypercholesterolemia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E781",
+    "displayCode": "E78.1",
+    "description": "Pure hyperglyceridemia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E782",
+    "displayCode": "E78.2",
+    "description": "Mixed hyperlipidemia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E783",
+    "displayCode": "E78.3",
+    "description": "Hyperchylomicronemia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7841",
+    "displayCode": "E78.41",
+    "description": "Elevated Lipoprotein(a)",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7849",
+    "displayCode": "E78.49",
+    "description": "Other hyperlipidemia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E785",
+    "displayCode": "E78.5",
+    "description": "Hyperlipidemia, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E786",
+    "displayCode": "E78.6",
+    "description": "Lipoprotein deficiency",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7870",
+    "displayCode": "E78.70",
+    "description": "Disorder of bile acid and cholesterol metabolism, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7871",
+    "displayCode": "E78.71",
+    "description": "Barth syndrome",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7872",
+    "displayCode": "E78.72",
+    "description": "Smith-Lemli-Opitz syndrome",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7879",
+    "displayCode": "E78.79",
+    "description": "Other disorders of bile acid and cholesterol metabolism",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7881",
+    "displayCode": "E78.81",
+    "description": "Lipoid dermatoarthritis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E7889",
+    "displayCode": "E78.89",
+    "description": "Other lipoprotein metabolism disorders",
+    "source": "fe-curated"
+  },
+  {
+    "code": "E789",
+    "displayCode": "E78.9",
+    "description": "Disorder of lipoprotein metabolism, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F320",
+    "displayCode": "F32.0",
+    "description": "Major depressive disorder, single episode, mild",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F321",
+    "displayCode": "F32.1",
+    "description": "Major depressive disorder, single episode, moderate",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F322",
+    "displayCode": "F32.2",
+    "description": "Major depressive disorder, single episode, severe without psychotic features",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F323",
+    "displayCode": "F32.3",
+    "description": "Major depressive disorder, single episode, severe with psychotic features",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F324",
+    "displayCode": "F32.4",
+    "description": "Major depressive disorder, single episode, in partial remission",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F325",
+    "displayCode": "F32.5",
+    "description": "Major depressive disorder, single episode, in full remission",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F3281",
+    "displayCode": "F32.81",
+    "description": "Premenstrual dysphoric disorder",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F3289",
+    "displayCode": "F32.89",
+    "description": "Other specified depressive episodes",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F329",
+    "displayCode": "F32.9",
+    "description": "Major depressive disorder, single episode, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F32A",
+    "displayCode": "F32.A",
+    "description": "Depression, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F410",
+    "displayCode": "F41.0",
+    "description": "Panic disorder [episodic paroxysmal anxiety]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F411",
+    "displayCode": "F41.1",
+    "description": "Generalized anxiety disorder",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F413",
+    "displayCode": "F41.3",
+    "description": "Other mixed anxiety disorders",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F418",
+    "displayCode": "F41.8",
+    "description": "Other specified anxiety disorders",
+    "source": "fe-curated"
+  },
+  {
+    "code": "F419",
+    "displayCode": "F41.9",
+    "description": "Anxiety disorder, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43001",
+    "displayCode": "G43.001",
+    "description": "Migraine without aura, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43009",
+    "displayCode": "G43.009",
+    "description": "Migraine without aura, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43011",
+    "displayCode": "G43.011",
+    "description": "Migraine without aura, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43019",
+    "displayCode": "G43.019",
+    "description": "Migraine without aura, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43101",
+    "displayCode": "G43.101",
+    "description": "Migraine with aura, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43109",
+    "displayCode": "G43.109",
+    "description": "Migraine with aura, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43111",
+    "displayCode": "G43.111",
+    "description": "Migraine with aura, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43119",
+    "displayCode": "G43.119",
+    "description": "Migraine with aura, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43401",
+    "displayCode": "G43.401",
+    "description": "Hemiplegic migraine, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43409",
+    "displayCode": "G43.409",
+    "description": "Hemiplegic migraine, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43411",
+    "displayCode": "G43.411",
+    "description": "Hemiplegic migraine, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43419",
+    "displayCode": "G43.419",
+    "description": "Hemiplegic migraine, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43501",
+    "displayCode": "G43.501",
+    "description": "Persistent migraine aura without cerebral infarction, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43509",
+    "displayCode": "G43.509",
+    "description": "Persistent migraine aura without cerebral infarction, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43511",
+    "displayCode": "G43.511",
+    "description": "Persistent migraine aura without cerebral infarction, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43519",
+    "displayCode": "G43.519",
+    "description": "Persistent migraine aura without cerebral infarction, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43601",
+    "displayCode": "G43.601",
+    "description": "Persistent migraine aura with cerebral infarction, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43609",
+    "displayCode": "G43.609",
+    "description": "Persistent migraine aura with cerebral infarction, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43611",
+    "displayCode": "G43.611",
+    "description": "Persistent migraine aura with cerebral infarction, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43619",
+    "displayCode": "G43.619",
+    "description": "Persistent migraine aura with cerebral infarction, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43701",
+    "displayCode": "G43.701",
+    "description": "Chronic migraine without aura, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43709",
+    "displayCode": "G43.709",
+    "description": "Chronic migraine without aura, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43711",
+    "displayCode": "G43.711",
+    "description": "Chronic migraine without aura, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43719",
+    "displayCode": "G43.719",
+    "description": "Chronic migraine without aura, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43801",
+    "displayCode": "G43.801",
+    "description": "Other migraine, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43809",
+    "displayCode": "G43.809",
+    "description": "Other migraine, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43811",
+    "displayCode": "G43.811",
+    "description": "Other migraine, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43819",
+    "displayCode": "G43.819",
+    "description": "Other migraine, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43821",
+    "displayCode": "G43.821",
+    "description": "Menstrual migraine, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43829",
+    "displayCode": "G43.829",
+    "description": "Menstrual migraine, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43831",
+    "displayCode": "G43.831",
+    "description": "Menstrual migraine, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43839",
+    "displayCode": "G43.839",
+    "description": "Menstrual migraine, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43901",
+    "displayCode": "G43.901",
+    "description": "Migraine, unspecified, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43909",
+    "displayCode": "G43.909",
+    "description": "Migraine, unspecified, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43911",
+    "displayCode": "G43.911",
+    "description": "Migraine, unspecified, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43919",
+    "displayCode": "G43.919",
+    "description": "Migraine, unspecified, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43A0",
+    "displayCode": "G43.A0",
+    "description": "Cyclical vomiting, in migraine, not intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43A1",
+    "displayCode": "G43.A1",
+    "description": "Cyclical vomiting, in migraine, intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43B0",
+    "displayCode": "G43.B0",
+    "description": "Ophthalmoplegic migraine, not intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43B1",
+    "displayCode": "G43.B1",
+    "description": "Ophthalmoplegic migraine, intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43C0",
+    "displayCode": "G43.C0",
+    "description": "Periodic headache syndromes in child or adult, not intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43C1",
+    "displayCode": "G43.C1",
+    "description": "Periodic headache syndromes in child or adult, intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43D0",
+    "displayCode": "G43.D0",
+    "description": "Abdominal migraine, not intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43D1",
+    "displayCode": "G43.D1",
+    "description": "Abdominal migraine, intractable",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43E01",
+    "displayCode": "G43.E01",
+    "description": "Chronic migraine with aura, not intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43E09",
+    "displayCode": "G43.E09",
+    "description": "Chronic migraine with aura, not intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43E11",
+    "displayCode": "G43.E11",
+    "description": "Chronic migraine with aura, intractable, with status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G43E19",
+    "displayCode": "G43.E19",
+    "description": "Chronic migraine with aura, intractable, without status migrainosus",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4700",
+    "displayCode": "G47.00",
+    "description": "Insomnia, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4701",
+    "displayCode": "G47.01",
+    "description": "Insomnia due to medical condition",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4709",
+    "displayCode": "G47.09",
+    "description": "Other insomnia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4710",
+    "displayCode": "G47.10",
+    "description": "Hypersomnia, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4711",
+    "displayCode": "G47.11",
+    "description": "Idiopathic hypersomnia with long sleep time",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4712",
+    "displayCode": "G47.12",
+    "description": "Idiopathic hypersomnia without long sleep time",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4713",
+    "displayCode": "G47.13",
+    "description": "Recurrent hypersomnia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4714",
+    "displayCode": "G47.14",
+    "description": "Hypersomnia due to medical condition",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4719",
+    "displayCode": "G47.19",
+    "description": "Other hypersomnia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4720",
+    "displayCode": "G47.20",
+    "description": "Circadian rhythm sleep disorder, unspecified type",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4721",
+    "displayCode": "G47.21",
+    "description": "Circadian rhythm sleep disorder, delayed sleep phase type",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4722",
+    "displayCode": "G47.22",
+    "description": "Circadian rhythm sleep disorder, advanced sleep phase type",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4723",
+    "displayCode": "G47.23",
+    "description": "Circadian rhythm sleep disorder, irregular sleep wake type",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4724",
+    "displayCode": "G47.24",
+    "description": "Circadian rhythm sleep disorder, free running type",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4725",
+    "displayCode": "G47.25",
+    "description": "Circadian rhythm sleep disorder, jet lag type",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4726",
+    "displayCode": "G47.26",
+    "description": "Circadian rhythm sleep disorder, shift work type",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4727",
+    "displayCode": "G47.27",
+    "description": "Circadian rhythm sleep disorder in conditions classified elsewhere",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4729",
+    "displayCode": "G47.29",
+    "description": "Other circadian rhythm sleep disorder",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4730",
+    "displayCode": "G47.30",
+    "description": "Sleep apnea, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4731",
+    "displayCode": "G47.31",
+    "description": "Primary central sleep apnea",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4732",
+    "displayCode": "G47.32",
+    "description": "High altitude periodic breathing",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4733",
+    "displayCode": "G47.33",
+    "description": "Obstructive sleep apnea (adult) (pediatric)",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4734",
+    "displayCode": "G47.34",
+    "description": "Idiopathic sleep related nonobstructive alveolar hypoventilation",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4735",
+    "displayCode": "G47.35",
+    "description": "Congenital central alveolar hypoventilation syndrome",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4736",
+    "displayCode": "G47.36",
+    "description": "Sleep related hypoventilation in conditions classified elsewhere",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4737",
+    "displayCode": "G47.37",
+    "description": "Central sleep apnea in conditions classified elsewhere",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4739",
+    "displayCode": "G47.39",
+    "description": "Other sleep apnea",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G47411",
+    "displayCode": "G47.411",
+    "description": "Narcolepsy with cataplexy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G47419",
+    "displayCode": "G47.419",
+    "description": "Narcolepsy without cataplexy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G47421",
+    "displayCode": "G47.421",
+    "description": "Narcolepsy in conditions classified elsewhere with cataplexy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G47429",
+    "displayCode": "G47.429",
+    "description": "Narcolepsy in conditions classified elsewhere without cataplexy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4750",
+    "displayCode": "G47.50",
+    "description": "Parasomnia, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4751",
+    "displayCode": "G47.51",
+    "description": "Confusional arousals",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4752",
+    "displayCode": "G47.52",
+    "description": "REM sleep behavior disorder",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4753",
+    "displayCode": "G47.53",
+    "description": "Recurrent isolated sleep paralysis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4754",
+    "displayCode": "G47.54",
+    "description": "Parasomnia in conditions classified elsewhere",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4759",
+    "displayCode": "G47.59",
+    "description": "Other parasomnia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4761",
+    "displayCode": "G47.61",
+    "description": "Periodic limb movement disorder",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4762",
+    "displayCode": "G47.62",
+    "description": "Sleep related leg cramps",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4763",
+    "displayCode": "G47.63",
+    "description": "Sleep related bruxism",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G4769",
+    "displayCode": "G47.69",
+    "description": "Other sleep related movement disorders",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G478",
+    "displayCode": "G47.8",
+    "description": "Other sleep disorders",
+    "source": "fe-curated"
+  },
+  {
+    "code": "G479",
+    "displayCode": "G47.9",
+    "description": "Sleep disorder, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10011",
+    "displayCode": "H10.011",
+    "description": "Acute follicular conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10012",
+    "displayCode": "H10.012",
+    "description": "Acute follicular conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10013",
+    "displayCode": "H10.013",
+    "description": "Acute follicular conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10019",
+    "displayCode": "H10.019",
+    "description": "Acute follicular conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10021",
+    "displayCode": "H10.021",
+    "description": "Other mucopurulent conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10022",
+    "displayCode": "H10.022",
+    "description": "Other mucopurulent conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10023",
+    "displayCode": "H10.023",
+    "description": "Other mucopurulent conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10029",
+    "displayCode": "H10.029",
+    "description": "Other mucopurulent conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1010",
+    "displayCode": "H10.10",
+    "description": "Acute atopic conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1011",
+    "displayCode": "H10.11",
+    "description": "Acute atopic conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1012",
+    "displayCode": "H10.12",
+    "description": "Acute atopic conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1013",
+    "displayCode": "H10.13",
+    "description": "Acute atopic conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10211",
+    "displayCode": "H10.211",
+    "description": "Acute toxic conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10212",
+    "displayCode": "H10.212",
+    "description": "Acute toxic conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10213",
+    "displayCode": "H10.213",
+    "description": "Acute toxic conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10219",
+    "displayCode": "H10.219",
+    "description": "Acute toxic conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10221",
+    "displayCode": "H10.221",
+    "description": "Pseudomembranous conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10222",
+    "displayCode": "H10.222",
+    "description": "Pseudomembranous conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10223",
+    "displayCode": "H10.223",
+    "description": "Pseudomembranous conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10229",
+    "displayCode": "H10.229",
+    "description": "Pseudomembranous conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10231",
+    "displayCode": "H10.231",
+    "description": "Serous conjunctivitis, except viral, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10232",
+    "displayCode": "H10.232",
+    "description": "Serous conjunctivitis, except viral, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10233",
+    "displayCode": "H10.233",
+    "description": "Serous conjunctivitis, except viral, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10239",
+    "displayCode": "H10.239",
+    "description": "Serous conjunctivitis, except viral, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1030",
+    "displayCode": "H10.30",
+    "description": "Unspecified acute conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1031",
+    "displayCode": "H10.31",
+    "description": "Unspecified acute conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1032",
+    "displayCode": "H10.32",
+    "description": "Unspecified acute conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1033",
+    "displayCode": "H10.33",
+    "description": "Unspecified acute conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10401",
+    "displayCode": "H10.401",
+    "description": "Unspecified chronic conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10402",
+    "displayCode": "H10.402",
+    "description": "Unspecified chronic conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10403",
+    "displayCode": "H10.403",
+    "description": "Unspecified chronic conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10409",
+    "displayCode": "H10.409",
+    "description": "Unspecified chronic conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10411",
+    "displayCode": "H10.411",
+    "description": "Chronic giant papillary conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10412",
+    "displayCode": "H10.412",
+    "description": "Chronic giant papillary conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10413",
+    "displayCode": "H10.413",
+    "description": "Chronic giant papillary conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10419",
+    "displayCode": "H10.419",
+    "description": "Chronic giant papillary conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10421",
+    "displayCode": "H10.421",
+    "description": "Simple chronic conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10422",
+    "displayCode": "H10.422",
+    "description": "Simple chronic conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10423",
+    "displayCode": "H10.423",
+    "description": "Simple chronic conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10429",
+    "displayCode": "H10.429",
+    "description": "Simple chronic conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10431",
+    "displayCode": "H10.431",
+    "description": "Chronic follicular conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10432",
+    "displayCode": "H10.432",
+    "description": "Chronic follicular conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10433",
+    "displayCode": "H10.433",
+    "description": "Chronic follicular conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10439",
+    "displayCode": "H10.439",
+    "description": "Chronic follicular conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1044",
+    "displayCode": "H10.44",
+    "description": "Vernal conjunctivitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1045",
+    "displayCode": "H10.45",
+    "description": "Other chronic allergic conjunctivitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10501",
+    "displayCode": "H10.501",
+    "description": "Unspecified blepharoconjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10502",
+    "displayCode": "H10.502",
+    "description": "Unspecified blepharoconjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10503",
+    "displayCode": "H10.503",
+    "description": "Unspecified blepharoconjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10509",
+    "displayCode": "H10.509",
+    "description": "Unspecified blepharoconjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10511",
+    "displayCode": "H10.511",
+    "description": "Ligneous conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10512",
+    "displayCode": "H10.512",
+    "description": "Ligneous conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10513",
+    "displayCode": "H10.513",
+    "description": "Ligneous conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10519",
+    "displayCode": "H10.519",
+    "description": "Ligneous conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10521",
+    "displayCode": "H10.521",
+    "description": "Angular blepharoconjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10522",
+    "displayCode": "H10.522",
+    "description": "Angular blepharoconjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10523",
+    "displayCode": "H10.523",
+    "description": "Angular blepharoconjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10529",
+    "displayCode": "H10.529",
+    "description": "Angular blepharoconjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10531",
+    "displayCode": "H10.531",
+    "description": "Contact blepharoconjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10532",
+    "displayCode": "H10.532",
+    "description": "Contact blepharoconjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10533",
+    "displayCode": "H10.533",
+    "description": "Contact blepharoconjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10539",
+    "displayCode": "H10.539",
+    "description": "Contact blepharoconjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10811",
+    "displayCode": "H10.811",
+    "description": "Pingueculitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10812",
+    "displayCode": "H10.812",
+    "description": "Pingueculitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10813",
+    "displayCode": "H10.813",
+    "description": "Pingueculitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10819",
+    "displayCode": "H10.819",
+    "description": "Pingueculitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10821",
+    "displayCode": "H10.821",
+    "description": "Rosacea conjunctivitis, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10822",
+    "displayCode": "H10.822",
+    "description": "Rosacea conjunctivitis, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10823",
+    "displayCode": "H10.823",
+    "description": "Rosacea conjunctivitis, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H10829",
+    "displayCode": "H10.829",
+    "description": "Rosacea conjunctivitis, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H1089",
+    "displayCode": "H10.89",
+    "description": "Other conjunctivitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H109",
+    "displayCode": "H10.9",
+    "description": "Unspecified conjunctivitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25011",
+    "displayCode": "H25.011",
+    "description": "Cortical age-related cataract, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25012",
+    "displayCode": "H25.012",
+    "description": "Cortical age-related cataract, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25013",
+    "displayCode": "H25.013",
+    "description": "Cortical age-related cataract, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25019",
+    "displayCode": "H25.019",
+    "description": "Cortical age-related cataract, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25031",
+    "displayCode": "H25.031",
+    "description": "Anterior subcapsular polar age-related cataract, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25032",
+    "displayCode": "H25.032",
+    "description": "Anterior subcapsular polar age-related cataract, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25033",
+    "displayCode": "H25.033",
+    "description": "Anterior subcapsular polar age-related cataract, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25039",
+    "displayCode": "H25.039",
+    "description": "Anterior subcapsular polar age-related cataract, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25041",
+    "displayCode": "H25.041",
+    "description": "Posterior subcapsular polar age-related cataract, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25042",
+    "displayCode": "H25.042",
+    "description": "Posterior subcapsular polar age-related cataract, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25043",
+    "displayCode": "H25.043",
+    "description": "Posterior subcapsular polar age-related cataract, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25049",
+    "displayCode": "H25.049",
+    "description": "Posterior subcapsular polar age-related cataract, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25091",
+    "displayCode": "H25.091",
+    "description": "Other age-related incipient cataract, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25092",
+    "displayCode": "H25.092",
+    "description": "Other age-related incipient cataract, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25093",
+    "displayCode": "H25.093",
+    "description": "Other age-related incipient cataract, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25099",
+    "displayCode": "H25.099",
+    "description": "Other age-related incipient cataract, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2510",
+    "displayCode": "H25.10",
+    "description": "Age-related nuclear cataract, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2511",
+    "displayCode": "H25.11",
+    "description": "Age-related nuclear cataract, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2512",
+    "displayCode": "H25.12",
+    "description": "Age-related nuclear cataract, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2513",
+    "displayCode": "H25.13",
+    "description": "Age-related nuclear cataract, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2520",
+    "displayCode": "H25.20",
+    "description": "Age-related cataract, morgagnian type, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2521",
+    "displayCode": "H25.21",
+    "description": "Age-related cataract, morgagnian type, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2522",
+    "displayCode": "H25.22",
+    "description": "Age-related cataract, morgagnian type, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2523",
+    "displayCode": "H25.23",
+    "description": "Age-related cataract, morgagnian type, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25811",
+    "displayCode": "H25.811",
+    "description": "Combined forms of age-related cataract, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25812",
+    "displayCode": "H25.812",
+    "description": "Combined forms of age-related cataract, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25813",
+    "displayCode": "H25.813",
+    "description": "Combined forms of age-related cataract, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H25819",
+    "displayCode": "H25.819",
+    "description": "Combined forms of age-related cataract, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H2589",
+    "displayCode": "H25.89",
+    "description": "Other age-related cataract",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H259",
+    "displayCode": "H25.9",
+    "description": "Unspecified age-related cataract",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5200",
+    "displayCode": "H52.00",
+    "description": "Hypermetropia, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5201",
+    "displayCode": "H52.01",
+    "description": "Hypermetropia, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5202",
+    "displayCode": "H52.02",
+    "description": "Hypermetropia, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5203",
+    "displayCode": "H52.03",
+    "description": "Hypermetropia, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5210",
+    "displayCode": "H52.10",
+    "description": "Myopia, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5211",
+    "displayCode": "H52.11",
+    "description": "Myopia, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5212",
+    "displayCode": "H52.12",
+    "description": "Myopia, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5213",
+    "displayCode": "H52.13",
+    "description": "Myopia, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52201",
+    "displayCode": "H52.201",
+    "description": "Unspecified astigmatism, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52202",
+    "displayCode": "H52.202",
+    "description": "Unspecified astigmatism, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52203",
+    "displayCode": "H52.203",
+    "description": "Unspecified astigmatism, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52209",
+    "displayCode": "H52.209",
+    "description": "Unspecified astigmatism, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52211",
+    "displayCode": "H52.211",
+    "description": "Irregular astigmatism, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52212",
+    "displayCode": "H52.212",
+    "description": "Irregular astigmatism, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52213",
+    "displayCode": "H52.213",
+    "description": "Irregular astigmatism, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52219",
+    "displayCode": "H52.219",
+    "description": "Irregular astigmatism, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52221",
+    "displayCode": "H52.221",
+    "description": "Regular astigmatism, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52222",
+    "displayCode": "H52.222",
+    "description": "Regular astigmatism, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52223",
+    "displayCode": "H52.223",
+    "description": "Regular astigmatism, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52229",
+    "displayCode": "H52.229",
+    "description": "Regular astigmatism, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5231",
+    "displayCode": "H52.31",
+    "description": "Anisometropia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H5232",
+    "displayCode": "H52.32",
+    "description": "Aniseikonia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H524",
+    "displayCode": "H52.4",
+    "description": "Presbyopia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52511",
+    "displayCode": "H52.511",
+    "description": "Internal ophthalmoplegia (complete) (total), right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52512",
+    "displayCode": "H52.512",
+    "description": "Internal ophthalmoplegia (complete) (total), left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52513",
+    "displayCode": "H52.513",
+    "description": "Internal ophthalmoplegia (complete) (total), bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52519",
+    "displayCode": "H52.519",
+    "description": "Internal ophthalmoplegia (complete) (total), unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52521",
+    "displayCode": "H52.521",
+    "description": "Paresis of accommodation, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52522",
+    "displayCode": "H52.522",
+    "description": "Paresis of accommodation, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52523",
+    "displayCode": "H52.523",
+    "description": "Paresis of accommodation, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52529",
+    "displayCode": "H52.529",
+    "description": "Paresis of accommodation, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52531",
+    "displayCode": "H52.531",
+    "description": "Spasm of accommodation, right eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52532",
+    "displayCode": "H52.532",
+    "description": "Spasm of accommodation, left eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52533",
+    "displayCode": "H52.533",
+    "description": "Spasm of accommodation, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H52539",
+    "displayCode": "H52.539",
+    "description": "Spasm of accommodation, unspecified eye",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H526",
+    "displayCode": "H52.6",
+    "description": "Other disorders of refraction",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H527",
+    "displayCode": "H52.7",
+    "description": "Unspecified disorder of refraction",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66001",
+    "displayCode": "H66.001",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66002",
+    "displayCode": "H66.002",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66003",
+    "displayCode": "H66.003",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66004",
+    "displayCode": "H66.004",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, recurrent, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66005",
+    "displayCode": "H66.005",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, recurrent, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66006",
+    "displayCode": "H66.006",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, recurrent, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66007",
+    "displayCode": "H66.007",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, recurrent, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66009",
+    "displayCode": "H66.009",
+    "description": "Acute suppurative otitis media without spontaneous rupture of ear drum, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66011",
+    "displayCode": "H66.011",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66012",
+    "displayCode": "H66.012",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66013",
+    "displayCode": "H66.013",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66014",
+    "displayCode": "H66.014",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, recurrent, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66015",
+    "displayCode": "H66.015",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, recurrent, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66016",
+    "displayCode": "H66.016",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, recurrent, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66017",
+    "displayCode": "H66.017",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, recurrent, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H66019",
+    "displayCode": "H66.019",
+    "description": "Acute suppurative otitis media with spontaneous rupture of ear drum, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6610",
+    "displayCode": "H66.10",
+    "description": "Chronic tubotympanic suppurative otitis media, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6611",
+    "displayCode": "H66.11",
+    "description": "Chronic tubotympanic suppurative otitis media, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6612",
+    "displayCode": "H66.12",
+    "description": "Chronic tubotympanic suppurative otitis media, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6613",
+    "displayCode": "H66.13",
+    "description": "Chronic tubotympanic suppurative otitis media, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6620",
+    "displayCode": "H66.20",
+    "description": "Chronic atticoantral suppurative otitis media, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6621",
+    "displayCode": "H66.21",
+    "description": "Chronic atticoantral suppurative otitis media, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6622",
+    "displayCode": "H66.22",
+    "description": "Chronic atticoantral suppurative otitis media, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6623",
+    "displayCode": "H66.23",
+    "description": "Chronic atticoantral suppurative otitis media, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H663X1",
+    "displayCode": "H66.3X1",
+    "description": "Other chronic suppurative otitis media, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H663X2",
+    "displayCode": "H66.3X2",
+    "description": "Other chronic suppurative otitis media, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H663X3",
+    "displayCode": "H66.3X3",
+    "description": "Other chronic suppurative otitis media, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H663X9",
+    "displayCode": "H66.3X9",
+    "description": "Other chronic suppurative otitis media, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6640",
+    "displayCode": "H66.40",
+    "description": "Suppurative otitis media, unspecified, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6641",
+    "displayCode": "H66.41",
+    "description": "Suppurative otitis media, unspecified, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6642",
+    "displayCode": "H66.42",
+    "description": "Suppurative otitis media, unspecified, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6643",
+    "displayCode": "H66.43",
+    "description": "Suppurative otitis media, unspecified, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6690",
+    "displayCode": "H66.90",
+    "description": "Otitis media, unspecified, unspecified ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6691",
+    "displayCode": "H66.91",
+    "description": "Otitis media, unspecified, right ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6692",
+    "displayCode": "H66.92",
+    "description": "Otitis media, unspecified, left ear",
+    "source": "fe-curated"
+  },
+  {
+    "code": "H6693",
+    "displayCode": "H66.93",
+    "description": "Otitis media, unspecified, bilateral",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I10",
+    "displayCode": "I10",
+    "description": "Essential (primary) hypertension",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I200",
+    "displayCode": "I20.0",
+    "description": "Unstable angina",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I201",
+    "displayCode": "I20.1",
+    "description": "Angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I202",
+    "displayCode": "I20.2",
+    "description": "Refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2081",
+    "displayCode": "I20.81",
+    "description": "Angina pectoris with coronary microvascular dysfunction",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2089",
+    "displayCode": "I20.89",
+    "description": "Other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I209",
+    "displayCode": "I20.9",
+    "description": "Angina pectoris, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2510",
+    "displayCode": "I25.10",
+    "description": "Atherosclerotic heart disease of native coronary artery without angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25110",
+    "displayCode": "I25.110",
+    "description": "Atherosclerotic heart disease of native coronary artery with unstable angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25111",
+    "displayCode": "I25.111",
+    "description": "Atherosclerotic heart disease of native coronary artery with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25112",
+    "displayCode": "I25.112",
+    "description": "Atherosclerotic heart disease of native coronary artery with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25118",
+    "displayCode": "I25.118",
+    "description": "Atherosclerotic heart disease of native coronary artery with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25119",
+    "displayCode": "I25.119",
+    "description": "Atherosclerotic heart disease of native coronary artery with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I252",
+    "displayCode": "I25.2",
+    "description": "Old myocardial infarction",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I253",
+    "displayCode": "I25.3",
+    "description": "Aneurysm of heart",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2541",
+    "displayCode": "I25.41",
+    "description": "Coronary artery aneurysm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2542",
+    "displayCode": "I25.42",
+    "description": "Coronary artery dissection",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I255",
+    "displayCode": "I25.5",
+    "description": "Ischemic cardiomyopathy",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I256",
+    "displayCode": "I25.6",
+    "description": "Silent myocardial ischemia",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25700",
+    "displayCode": "I25.700",
+    "description": "Atherosclerosis of coronary artery bypass graft(s), unspecified, with unstable angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25701",
+    "displayCode": "I25.701",
+    "description": "Atherosclerosis of coronary artery bypass graft(s), unspecified, with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25702",
+    "displayCode": "I25.702",
+    "description": "Atherosclerosis of coronary artery bypass graft(s), unspecified, with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25708",
+    "displayCode": "I25.708",
+    "description": "Atherosclerosis of coronary artery bypass graft(s), unspecified, with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25709",
+    "displayCode": "I25.709",
+    "description": "Atherosclerosis of coronary artery bypass graft(s), unspecified, with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25710",
+    "displayCode": "I25.710",
+    "description": "Atherosclerosis of autologous vein coronary artery bypass graft(s) with unstable angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25711",
+    "displayCode": "I25.711",
+    "description": "Atherosclerosis of autologous vein coronary artery bypass graft(s) with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25712",
+    "displayCode": "I25.712",
+    "description": "Atherosclerosis of autologous vein coronary artery bypass graft(s) with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25718",
+    "displayCode": "I25.718",
+    "description": "Atherosclerosis of autologous vein coronary artery bypass graft(s) with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25719",
+    "displayCode": "I25.719",
+    "description": "Atherosclerosis of autologous vein coronary artery bypass graft(s) with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25720",
+    "displayCode": "I25.720",
+    "description": "Atherosclerosis of autologous artery coronary artery bypass graft(s) with unstable angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25721",
+    "displayCode": "I25.721",
+    "description": "Atherosclerosis of autologous artery coronary artery bypass graft(s) with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25722",
+    "displayCode": "I25.722",
+    "description": "Atherosclerosis of autologous artery coronary artery bypass graft(s) with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25728",
+    "displayCode": "I25.728",
+    "description": "Atherosclerosis of autologous artery coronary artery bypass graft(s) with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25729",
+    "displayCode": "I25.729",
+    "description": "Atherosclerosis of autologous artery coronary artery bypass graft(s) with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25730",
+    "displayCode": "I25.730",
+    "description": "Atherosclerosis of nonautologous biological coronary artery bypass graft(s) with unstable angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25731",
+    "displayCode": "I25.731",
+    "description": "Atherosclerosis of nonautologous biological coronary artery bypass graft(s) with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25732",
+    "displayCode": "I25.732",
+    "description": "Atherosclerosis of nonautologous biological coronary artery bypass graft(s) with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25738",
+    "displayCode": "I25.738",
+    "description": "Atherosclerosis of nonautologous biological coronary artery bypass graft(s) with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25739",
+    "displayCode": "I25.739",
+    "description": "Atherosclerosis of nonautologous biological coronary artery bypass graft(s) with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25750",
+    "displayCode": "I25.750",
+    "description": "Atherosclerosis of native coronary artery of transplanted heart with unstable angina",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25751",
+    "displayCode": "I25.751",
+    "description": "Atherosclerosis of native coronary artery of transplanted heart with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25752",
+    "displayCode": "I25.752",
+    "description": "Atherosclerosis of native coronary artery of transplanted heart with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25758",
+    "displayCode": "I25.758",
+    "description": "Atherosclerosis of native coronary artery of transplanted heart with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25759",
+    "displayCode": "I25.759",
+    "description": "Atherosclerosis of native coronary artery of transplanted heart with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25760",
+    "displayCode": "I25.760",
+    "description": "Atherosclerosis of bypass graft of coronary artery of transplanted heart with unstable angina",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25761",
+    "displayCode": "I25.761",
+    "description": "Atherosclerosis of bypass graft of coronary artery of transplanted heart with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25762",
+    "displayCode": "I25.762",
+    "description": "Atherosclerosis of bypass graft of coronary artery of transplanted heart with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25768",
+    "displayCode": "I25.768",
+    "description": "Atherosclerosis of bypass graft of coronary artery of transplanted heart with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25769",
+    "displayCode": "I25.769",
+    "description": "Atherosclerosis of bypass graft of coronary artery of transplanted heart with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25790",
+    "displayCode": "I25.790",
+    "description": "Atherosclerosis of other coronary artery bypass graft(s) with unstable angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25791",
+    "displayCode": "I25.791",
+    "description": "Atherosclerosis of other coronary artery bypass graft(s) with angina pectoris with documented spasm",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25792",
+    "displayCode": "I25.792",
+    "description": "Atherosclerosis of other coronary artery bypass graft(s) with refractory angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25798",
+    "displayCode": "I25.798",
+    "description": "Atherosclerosis of other coronary artery bypass graft(s) with other forms of angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25799",
+    "displayCode": "I25.799",
+    "description": "Atherosclerosis of other coronary artery bypass graft(s) with unspecified angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25810",
+    "displayCode": "I25.810",
+    "description": "Atherosclerosis of coronary artery bypass graft(s) without angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25811",
+    "displayCode": "I25.811",
+    "description": "Atherosclerosis of native coronary artery of transplanted heart without angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I25812",
+    "displayCode": "I25.812",
+    "description": "Atherosclerosis of bypass graft of coronary artery of transplanted heart without angina pectoris",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2582",
+    "displayCode": "I25.82",
+    "description": "Chronic total occlusion of coronary artery",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2583",
+    "displayCode": "I25.83",
+    "description": "Coronary atherosclerosis due to lipid rich plaque",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2584",
+    "displayCode": "I25.84",
+    "description": "Coronary atherosclerosis due to calcified coronary lesion",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2585",
+    "displayCode": "I25.85",
+    "description": "Chronic coronary microvascular dysfunction",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I2589",
+    "displayCode": "I25.89",
+    "description": "Other forms of chronic ischemic heart disease",
+    "source": "fe-curated"
+  },
+  {
+    "code": "I259",
+    "displayCode": "I25.9",
+    "description": "Chronic ischemic heart disease, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J00",
+    "displayCode": "J00",
+    "description": "Acute nasopharyngitis [common cold]",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0100",
+    "displayCode": "J01.00",
+    "description": "Acute maxillary sinusitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0101",
+    "displayCode": "J01.01",
+    "description": "Acute recurrent maxillary sinusitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0110",
+    "displayCode": "J01.10",
+    "description": "Acute frontal sinusitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0111",
+    "displayCode": "J01.11",
+    "description": "Acute recurrent frontal sinusitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0120",
+    "displayCode": "J01.20",
+    "description": "Acute ethmoidal sinusitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0121",
+    "displayCode": "J01.21",
+    "description": "Acute recurrent ethmoidal sinusitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0130",
+    "displayCode": "J01.30",
+    "description": "Acute sphenoidal sinusitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0131",
+    "displayCode": "J01.31",
+    "description": "Acute recurrent sphenoidal sinusitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0140",
+    "displayCode": "J01.40",
+    "description": "Acute pansinusitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0141",
+    "displayCode": "J01.41",
+    "description": "Acute recurrent pansinusitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0180",
+    "displayCode": "J01.80",
+    "description": "Other acute sinusitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0181",
+    "displayCode": "J01.81",
+    "description": "Other acute recurrent sinusitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0190",
+    "displayCode": "J01.90",
+    "description": "Acute sinusitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0191",
+    "displayCode": "J01.91",
+    "description": "Acute recurrent sinusitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J020",
+    "displayCode": "J02.0",
+    "description": "Streptococcal pharyngitis",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J028",
+    "displayCode": "J02.8",
+    "description": "Acute pharyngitis due to other specified organisms",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J029",
+    "displayCode": "J02.9",
+    "description": "Acute pharyngitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "J0300",
+    "displayCode": "J03.00",
+    "description": "Acute streptococcal tonsillitis, unspecified",
+    "source": "fe-curated"
+  },
+  {
+    "code": "M545",
+    "displayCode": "M54.5",
+    "description": "Low back pain",
+    "source": "wp30-supplement"
+  },
+  {
+    "code": "R51",
+    "displayCode": "R51",
+    "description": "Headache",
+    "source": "wp30-supplement"
+  },
+  {
+    "code": "J069",
+    "displayCode": "J06.9",
+    "description": "Acute upper respiratory infection, unspecified",
+    "source": "wp30-supplement"
+  }
+]

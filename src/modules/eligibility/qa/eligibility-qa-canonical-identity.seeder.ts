@@ -149,6 +149,7 @@ export type EligibilityQaCanonicalPrismaTx = {
 export type EligibilityQaCanonicalPrisma = {
   $transaction: <T>(
     fn: (tx: EligibilityQaCanonicalPrismaTx) => Promise<T>,
+    options?: unknown,
   ) => Promise<T>;
 };
 

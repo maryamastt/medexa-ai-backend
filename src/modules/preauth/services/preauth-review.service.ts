@@ -416,7 +416,7 @@ export class PreauthReviewService {
       const didEscalate = await this.escalateOnSlaBreach({
         tenantId: auth.tenantId,
         authorizationRequestId: auth.id,
-        serviceOrderId: auth.serviceOrderId,
+        serviceOrderId: auth.serviceOrderId ?? '',
         version: auth.version,
         reviewStatus: auth.reviewStatus,
         dueAt: sla.dueAt,

@@ -19,6 +19,8 @@ export type DomainEventName =
   | 'case.created'
   | 'case.ready_for_rcm'
   | 'encounter.attested'
+  | 'scribe.note.generated'
+  | 'scribe.failed'
   | 'reconciliation.remittance.ingested'
   | 'reconciliation.payment.posted'
   | 'reconciliation.variance.flagged'
@@ -28,7 +30,7 @@ export type DomainEventName =
   | 'reconciliation.data_issue.flagged'
   | 'variance.investigation_opened'
   | 'variance.routed_to_appeal'
-  | 'variance.written_off';
+  | 'variance.written_off'
 
 export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
   eventId: string;
@@ -73,6 +75,22 @@ export interface LearnedRulePromotedPayload {
   code: string;
   divergenceResolutionId: string;
   status: 'Under review';
+}
+
+export interface ScribeNoteGeneratedPayload {
+  scribeSessionId: string;
+  consultationNoteId: string;
+  encounterId: string;
+  noteKind: 'SOAP';
+  stub: boolean;
+  promptVersion: string;
+}
+
+export interface ScribeFailedPayload {
+  scribeSessionId: string;
+  encounterId?: string;
+  stage: 'soap_generation';
+  reason: string;
 }
 
 export function makeDomainEvent<T>(

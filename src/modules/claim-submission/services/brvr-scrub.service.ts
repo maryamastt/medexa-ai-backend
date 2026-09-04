@@ -7,7 +7,7 @@ import {
   type Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
-import { AuditEventWriter } from '../../../fhir/services/audit-event.writer';
+import { appendAuditEvent } from '../../../fhir/services/audit-event-append';
 import { mapDbSeverityToApi } from '../../../common/claim-submission/status-mapping';
 import {
   BRVR_REQUIRED_FIX,
@@ -109,7 +109,6 @@ function checkEclVr043(
 export class BrvrScrubService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly auditWriter: AuditEventWriter,
   ) {}
 
   /** Seed mock BRVR rules (ledger item #2). Official `local=false` rows are never overwritten. */
@@ -182,11 +181,9 @@ export class BrvrScrubService {
         where: { id: submission.id },
         data: { scrubFlags: findings.length },
       });
-    });
 
-    const blockers = findings.filter((f) => f.severity === ScrubSeverity.Blocker);
-    try {
-      await this.auditWriter.append({
+      const blockers = findings.filter((f) => f.severity === ScrubSeverity.Blocker);
+      await appendAuditEvent(tx, {
         tenantId: submission.tenantId,
         caseId: submission.caseId,
         action: blockers.length ? 'CLAIM_SCRUB_BLOCKED' : 'CLAIM_SCRUB_PASSED',
@@ -195,9 +192,7 @@ export class BrvrScrubService {
           findings.length - blockers.length
         } warning(s)`,
       });
-    } catch {
-      // audit must not break scrub
-    }
+    });
 
     return this.toScrubResult(findings);
   }

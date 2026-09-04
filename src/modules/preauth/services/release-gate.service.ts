@@ -74,9 +74,6 @@ export class ReleaseGateService {
         // `allowed` and `releaseState` agree by construction; the redundant
         // guard is kept so a future gate change cannot release by accident.
         releaseState: gate.allowed ? gate.releaseState : ReleaseState.BLOCKED,
-        releaseBlockCode: gate.code,
-        releaseBlockReason: gate.reason,
-        releaseEvaluatedAt: new Date(),
         updatedBy: input.actor,
       },
     });

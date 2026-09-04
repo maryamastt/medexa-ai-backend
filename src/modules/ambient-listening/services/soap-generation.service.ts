@@ -8,6 +8,7 @@ import { createHash } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { BedrockGateway } from '../../../infrastructure/bedrock/bedrock.gateway';
 import { BedrockModelRole } from '../../../infrastructure/bedrock/models';
+import { encryptPhi } from '../../../infrastructure/database/phi-crypto';
 import { TokenizationService } from '../../../infrastructure/deidentification/tokenization.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
@@ -16,6 +17,16 @@ import {
 } from '../ambient-listening.enums';
 import { AttestSoapNoteDto } from '../dto/attest-soap-note.dto';
 import { UpdateSoapNoteDto } from '../dto/update-soap-note.dto';
+import { emitScribeOutboxEvent } from './scribe-outbox';
+import {
+  AiProvenance,
+  invocationToAiProvenance,
+  sectionsToSoapApiShape,
+  SoapNotePresentation,
+  toSoapNotePresentation,
+} from './soap-note.mapper';
+
+export const SOAP_PROMPT_TEMPLATE_VERSION = 'soap-generation-1.0';
 
 export type SoapNoteStructure = {
   subjective: {
@@ -42,7 +53,7 @@ export type SoapNoteStructure = {
   };
 };
 
-const PROMPT_TEMPLATE_VERSION = 'soap-generation-1.0';
+const PROMPT_TEMPLATE_VERSION = SOAP_PROMPT_TEMPLATE_VERSION;
 
 /**
  * WP-29 — SOAP note generation (Tokenization → Bedrock) + edit + attest.
@@ -160,6 +171,8 @@ export class SoapGenerationService {
           model: bedrockResult.modelId.slice(0, 32),
           promptVersion: PROMPT_TEMPLATE_VERSION,
           tokenized: true,
+          inputTokens: bedrockResult.inputTokens ?? 0,
+          outputTokens: bedrockResult.outputTokens ?? 0,
           latencyMs: Date.now() - started,
           guardrailAction: looksStub ? 'STUB' : 'PASSED',
           requestRef: sessionId,
@@ -167,6 +180,15 @@ export class SoapGenerationService {
       });
 
       return noteRow;
+    });
+
+    await emitScribeOutboxEvent(this.prisma, session.tenantId, 'scribe.note.generated', {
+      scribeSessionId: session.id,
+      consultationNoteId: note.id,
+      encounterId: session.encounterId,
+      noteKind: 'SOAP',
+      stub: looksStub,
+      promptVersion: PROMPT_TEMPLATE_VERSION,
     });
 
     this.logger.log(`[WP-29] SOAP note ${note.id} ready for review`);
@@ -179,7 +201,7 @@ export class SoapGenerationService {
 
   async updateSoapNote(sessionId: string, updates: UpdateSoapNoteDto) {
     const note = await this.requireEditableNote(sessionId);
-    const current = this.sectionsToSoap(note.sections);
+    const current = sectionsToSoapApiShape(note.sections);
     const priorEdits =
       (
         note.sections.find((s) => s.section === SoapNoteSection.PLAN)
@@ -201,6 +223,7 @@ export class SoapGenerationService {
         authoredById: note.sections[0]?.authoredById || note.createdBy,
         soap: merged,
         replace: true,
+        aiAssisted: false,
         editHistoryAppend: {
           timestamp: new Date().toISOString(),
           editCount,
@@ -245,6 +268,53 @@ export class SoapGenerationService {
     };
   }
 
+  async getAiProvenance(sessionId: string): Promise<AiProvenance | null> {
+    const session = await this.prisma.scribeSession.findFirst({
+      where: { id: sessionId, deletedAt: null },
+      select: { tenantId: true },
+    });
+    if (!session) return null;
+
+    const log = await this.prisma.modelInvocationLog.findFirst({
+      where: {
+        tenantId: session.tenantId,
+        requestRef: sessionId,
+        agent: 'ambient_scribe',
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return invocationToAiProvenance(log);
+  }
+
+  async getSoapNotePresentation(sessionId: string): Promise<SoapNotePresentation | null> {
+    const note = await this.findNoteForSession(sessionId);
+    if (!note) return null;
+    return toSoapNotePresentation(note);
+  }
+
+  async recordGenerationFailure(sessionId: string, reason: string) {
+    try {
+      const session = await this.prisma.scribeSession.findFirst({
+        where: { id: sessionId, deletedAt: null },
+        select: { id: true, tenantId: true, encounterId: true },
+      });
+      if (!session) return;
+
+      await emitScribeOutboxEvent(this.prisma, session.tenantId, 'scribe.failed', {
+        scribeSessionId: session.id,
+        encounterId: session.encounterId,
+        stage: 'soap_generation',
+        reason: reason.slice(0, 500),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `[WP-29] recordGenerationFailure skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    this.logger.warn(`[WP-29] SOAP generation failed session=${sessionId}: ${reason}`);
+  }
+
   async findNoteForSession(sessionId: string) {
     return this.prisma.consultationNote.findFirst({
       where: { scribeSessionId: sessionId, deletedAt: null },
@@ -276,11 +346,19 @@ export class SoapGenerationService {
       authoredById: string;
       soap: SoapNoteStructure;
       replace: boolean;
+      aiAssisted?: boolean;
       editHistoryAppend?: Record<string, unknown>;
     },
   ) {
-    const { tenantId, noteId, authoredById, soap, replace, editHistoryAppend } =
-      params;
+    const {
+      tenantId,
+      noteId,
+      authoredById,
+      soap,
+      replace,
+      aiAssisted = true,
+      editHistoryAppend,
+    } = params;
 
     if (replace) {
       await tx.noteSection.deleteMany({ where: { noteId } });
@@ -312,41 +390,15 @@ export class SoapGenerationService {
           tenantId,
           noteId,
           section: entry.section,
-          bodyEnc: Buffer.from(body, 'utf8'),
+          bodyEnc: Uint8Array.from(
+            encryptPhi(body) ?? Buffer.from(body, 'utf8'),
+          ),
           structured: entry.structured as Prisma.InputJsonValue,
           authoredById,
-          aiAssisted: true,
+          aiAssisted,
         },
       });
     }
-  }
-
-  private sectionsToSoap(
-    sections: Array<{ section: string; structured: Prisma.JsonValue }>,
-  ): SoapNoteStructure {
-    const empty = this.emptySoap();
-    for (const s of sections) {
-      const data = (s.structured || {}) as Record<string, string>;
-      if (s.section === SoapNoteSection.SUBJECTIVE) {
-        empty.subjective = { ...empty.subjective, ...data };
-      } else if (s.section === SoapNoteSection.OBJECTIVE) {
-        empty.objective = { ...empty.objective, ...data };
-      } else if (s.section === SoapNoteSection.ASSESSMENT) {
-        empty.assessment = { ...empty.assessment, ...data };
-      } else if (s.section === SoapNoteSection.PLAN) {
-        const raw = data as Record<string, unknown>;
-        const {
-          __lastEdit: _e,
-          __editCount: _c,
-          ...plan
-        } = raw;
-        empty.plan = {
-          ...empty.plan,
-          ...(plan as SoapNoteStructure['plan']),
-        };
-      }
-    }
-    return empty;
   }
 
   private buildSoapPrompt(deidentifiedTranscript: string, sessionType: string) {

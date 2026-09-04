@@ -80,7 +80,11 @@ export class EligibilityDownstreamHandoffService {
   async execute(
     input: EligibilityDownstreamHandoffInput,
   ): Promise<EligibilityDownstreamHandoffResult> {
-    if (!this.prisma || !process.env.DATABASE_URL) {
+    if (
+      !this.prisma ||
+      !process.env.DATABASE_URL ||
+      typeof this.prisma.$transaction !== 'function'
+    ) {
       throw new EligibilityError(
         'CANONICAL_ELIGIBILITY_SYNC_FAILED',
         'Canonical Prisma Visit sync unavailable (database not configured).',
@@ -139,7 +143,11 @@ export class EligibilityDownstreamHandoffService {
       'tenantId' | 'visitId' | 'eligibilityCheckId' | 'outcome' | 'department'
     >,
   ): Promise<void> {
-    if (!this.prisma || !process.env.DATABASE_URL) {
+    if (
+      !this.prisma ||
+      !process.env.DATABASE_URL ||
+      typeof this.prisma.$transaction !== 'function'
+    ) {
       throw new EligibilityError(
         'CANONICAL_ELIGIBILITY_SYNC_FAILED',
         'Canonical Prisma Visit sync unavailable (database not configured).',
@@ -355,7 +363,7 @@ export class EligibilityDownstreamHandoffService {
           tenantId: input.tenantId,
           visitId: input.visitId,
           deletedAt: null,
-          authorizationRequest: { isNot: null },
+          authorizationRequest: { some: {} },
         },
         include: {
           authorizationRequest: true,
@@ -374,18 +382,23 @@ export class EligibilityDownstreamHandoffService {
       }
 
       for (const order of orders) {
-        const auth = order.authorizationRequest;
-        if (!auth) continue;
-        if (this.authorizationProvesEligibilityCheck(auth.topFactors, input)) {
-          return {
-            ...base,
-            route: 'PREAUTH',
-            status: 'READY',
-            authorizationRequestId: auth.id,
-            reused: true,
-            reason:
-              'Existing AuthorizationRequest provenance matches current EligibilityCheck.',
-          };
+        const auths = Array.isArray(order.authorizationRequest)
+          ? order.authorizationRequest
+          : order.authorizationRequest
+            ? [order.authorizationRequest]
+            : [];
+        for (const auth of auths) {
+          if (this.authorizationProvesEligibilityCheck(auth.topFactors, input)) {
+            return {
+              ...base,
+              route: 'PREAUTH',
+              status: 'READY',
+              authorizationRequestId: auth.id,
+              reused: true,
+              reason:
+                'Existing AuthorizationRequest provenance matches current EligibilityCheck.',
+            };
+          }
         }
       }
 

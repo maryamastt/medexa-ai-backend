@@ -12,6 +12,7 @@ import { Coverage } from './entities/coverage.entity';
 import { Visit } from './entities/visit.entity';
 import { CheckInReadController } from './check-in-read.controller';
 import { CheckInReadService } from './check-in-read.service';
+import { ContinuityOfCareService } from './services/continuity-of-care.service';
 import { VisitService } from './visit.service';
 import { VisitsController } from './visits.controller';
 import {
@@ -38,10 +39,11 @@ import { CanonicalTerminologyValidator } from './adapters/canonical-terminology.
     EncountersService,
     VisitService,
     CheckInReadService,
+    ContinuityOfCareService,
     EncounterIdempotencyStore,
     { provide: FhirStructuralValidator, useClass: FhirR4StructuralValidator },
     { provide: TerminologyValidator, useClass: CanonicalTerminologyValidator },
   ],
-  exports: [EncountersService, VisitService, CheckInReadService, forwardRef(() => EligibilityModule)],
+  exports: [EncountersService, VisitService, CheckInReadService, ContinuityOfCareService, forwardRef(() => EligibilityModule)],
 })
 export class EncountersModule {}

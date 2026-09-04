@@ -64,6 +64,8 @@ export enum Scope {
   INTEGRATION_READ = 'integration:read',
   /** Retrieval over the clinical corpus. Read-only by construction. */
   RAG_QUERY = 'rag:query',
+  /** WP-176 — read prior signed consultation notes for continuity of care. */
+  NOTES_READ = 'notes:read',
 
   /*
     ---- Legacy permission strings ----
@@ -107,6 +109,7 @@ const READ_ONLY_DESK: readonly Scope[] = [
   Scope.RAG_QUERY,
   Scope.ELIGIBILITY_READ,
   Scope.VIEW_PATIENT,
+  Scope.NOTES_READ,
 ];
 
 /** Everything a coordinator needs to move work forward, minus approval. */

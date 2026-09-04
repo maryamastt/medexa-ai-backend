@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ClaimSubmissionStatus, type ClaimSubmission } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { appendAuditEvent } from '../../../fhir/services/audit-event-append';
 import { caseToFhirClaim } from '../mappers/claim-mapper';
 import { ClaimAssemblyBlockedException } from '../exceptions/claim-assembly-blocked.exception';
 import { EligibilityGateException } from '../exceptions/eligibility-gate.exception';
@@ -154,14 +155,12 @@ export class ClaimAssemblyService {
     actor: string,
   ): Promise<void> {
     try {
-      await this.prisma.auditEvent.create({
-        data: {
-          tenantId: caseRow.tenantId,
-          caseId: caseRow.id,
-          action,
-          actor,
-          detail,
-        },
+      await appendAuditEvent(this.prisma, {
+        tenantId: caseRow.tenantId,
+        caseId: caseRow.id,
+        action,
+        actor,
+        detail,
       });
     } catch {
       // audit must not break pipeline

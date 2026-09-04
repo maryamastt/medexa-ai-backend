@@ -62,24 +62,6 @@ function poolOptsForUrl(): { ssl?: { rejectUnauthorized: boolean }; max: number 
   };
 }
 
-async function ensurePgvectorExtension(): Promise<void> {
-  const pool = new Pool({ connectionString: databaseUrl, ...poolOptsForUrl() });
-  const client = await pool.connect();
-  try {
-    await client.query('CREATE EXTENSION IF NOT EXISTS vector');
-    console.log('pgvector extension enabled.');
-  } catch (err) {
-    console.warn(
-      `pgvector unavailable (${err instanceof Error ? err.message : String(err)}). ` +
-        'Continuing — RCM mock seed does not need RagEmbedding. ' +
-        'For full RAG features use: cd backend && docker compose up -d postgres',
-    );
-  } finally {
-    client.release();
-    await pool.end();
-  }
-}
-
 async function wipePublicSchema(): Promise<void> {
   const poolOpts = poolOptsForUrl();
 
@@ -178,7 +160,6 @@ async function main(): Promise<void> {
   assertLocalhost(databaseUrl);
   console.log(`Target: ${databaseUrl.replace(/:[^:@/]+@/, ':***@')}`);
   await wipePublicSchema();
-  await ensurePgvectorExtension();
   // Migrations are incremental only (no full baseline) — db push creates schema.prisma on empty DB.
   run('npx prisma db push --accept-data-loss');
   run('npx prisma generate');

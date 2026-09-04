@@ -7,7 +7,7 @@ import {
 export function serializeAuthorizationRequest(row: {
   id: string;
   tenantId: string;
-  serviceOrderId: string;
+  serviceOrderId: string | null;
   requirement: string;
   reviewStatus: string;
   submissionStatus: string;
@@ -45,7 +45,8 @@ export function serializeAuthorizationRequest(row: {
     authRequirement: string;
     authorizationNumber?: string | null;
     releaseState: string;
-  };
+    [key: string]: unknown;
+  } | null;
 }) {
   return {
     id: row.id,

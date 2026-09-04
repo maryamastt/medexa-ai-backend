@@ -42,7 +42,7 @@ describe('All Claims patient projection', () => {
   it('persists through canonical Patient ingest, then GET returns one NO_CLAIM row', async () => {
     const harness = persistenceHarness();
     const service = harness.service;
-    const controller = new PatientsController(service, {} as never);
+    const controller = new PatientsController(service, {} as never, {} as never);
     const patient = await service.ingestPatient({
       emiratesId: '784-1990-1234567-1',
       fullName: 'Amina Al Mansoori',
