@@ -22,7 +22,8 @@ export type AuditEventRow = Pick<
   | 'prevHash'
 > & {
   case?: Pick<Case, 'caseRef'> | null;
-  sequence?: number | null;
+  occurredAt?: Date | null;
+  sequence?: number | bigint | null;
   contentHash?: string | null;
   prevHash?: string | null;
 };
@@ -42,7 +43,7 @@ export function auditEventToFhir(event: AuditEventRow): Record<string, unknown> 
   if (event.sequence != null) {
     extensions.push({
       url: codesys.AUDIT_EVENT_SEQUENCE_EXTENSION,
-      valueDecimal: event.sequence,
+      valueDecimal: Number(event.sequence),
     });
   }
   if (event.contentHash) {
@@ -73,7 +74,7 @@ export function auditEventToFhir(event: AuditEventRow): Record<string, unknown> 
       code: event.action,
       display: event.action,
     },
-    recorded: event.createdAt.toISOString(),
+    recorded: (event.createdAt ?? event.occurredAt ?? new Date()).toISOString(),
     outcomeDesc: event.detail,
     agent: [{ who: { display: event.actor }, requestor: true }],
     source: {

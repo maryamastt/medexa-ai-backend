@@ -7,6 +7,7 @@ import {
   type Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { appendAuditEvent } from '../../../fhir/services/audit-event-append';
 import { mapDbSeverityToApi } from '../../../common/claim-submission/status-mapping';
 import {
   BRVR_REQUIRED_FIX,
@@ -180,16 +181,14 @@ export class BrvrScrubService {
       });
 
       const blockers = findings.filter((f) => f.severity === ScrubSeverity.Blocker);
-      await tx.auditEvent.create({
-        data: {
-          tenantId: submission.tenantId,
-          caseId: submission.caseId,
-          action: blockers.length ? 'CLAIM_SCRUB_BLOCKED' : 'CLAIM_SCRUB_PASSED',
-          actor,
-          detail: `claim_submission ${submission.id} scrub: ${blockers.length} blocker(s), ${
-            findings.length - blockers.length
-          } warning(s)`,
-        },
+      await appendAuditEvent(tx, {
+        tenantId: submission.tenantId,
+        caseId: submission.caseId,
+        action: blockers.length ? 'CLAIM_SCRUB_BLOCKED' : 'CLAIM_SCRUB_PASSED',
+        actor,
+        detail: `claim_submission ${submission.id} scrub: ${blockers.length} blocker(s), ${
+          findings.length - blockers.length
+        } warning(s)`,
       });
     });
 

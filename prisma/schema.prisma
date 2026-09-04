@@ -9,16 +9,16 @@ datasource db {
 
 model Tenant {
   id                        String                     @id @default(uuid()) @db.Uuid
-  createdAt                 DateTime                   @map("created_at") @db.Timestamptz(6)
-  updatedAt                 DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt                 DateTime @default(now())                   @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime @default(now())                   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                 DateTime?                  @map("deleted_at") @db.Timestamptz(6)
   name                      String
   slug                      String                     @unique
-  status                    String                     @db.VarChar(32)
+  status                    String                     @default("ACTIVE") @db.VarChar(32)
   facilityLicense           String?                    @map("facility_license")
-  region                    String
+  region                    String                     @default("me-central-1")
   kmsKeyArn                 String?                    @map("kms_key_arn")
-  settings                  Json
+  settings                  Json                       @default("{}")
   activityObservations      ActivityObservation[]
   admissionInfos            AdmissionInfo[]
   admissionRules            AdmissionRule[]
@@ -114,14 +114,14 @@ model Tenant {
 /// Global eClaimLink payer registry (no tenant).
 model Payer {
   id               String            @id @default(uuid()) @db.Uuid
-  createdAt        DateTime          @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now())          @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt        DateTime?         @map("deleted_at") @db.Timestamptz(6)
   payerCode        String            @unique @map("payer_code")
   name             String
   license          String?
-  type             String            @db.VarChar(32)
-  active           Boolean
+  type             String            @default("INSURER") @db.VarChar(32)
+  active           Boolean          @default(true)
   cases            Case[]
   claimSubmissions ClaimSubmission[]
   coverages        Coverage[]
@@ -139,8 +139,8 @@ model Payer {
 /// Global TPA channel registry (no tenant).
 model Tpa {
   id               String            @id @default(uuid()) @db.Uuid
-  createdAt        DateTime          @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now())          @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt        DateTime?         @map("deleted_at") @db.Timestamptz(6)
   tpaCode          String            @unique @map("tpa_code")
   name             String
@@ -154,17 +154,17 @@ model Tpa {
 
 model Coverage {
   id                     String             @id @default(uuid()) @db.Uuid
-  createdAt              DateTime           @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt              DateTime @default(now())           @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @default(now())           @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt              DateTime?          @map("deleted_at") @db.Timestamptz(6)
-  createdBy              String             @map("created_by") @db.VarChar(128)
-  updatedBy              String             @map("updated_by") @db.VarChar(128)
+  createdBy              String @default("")             @map("created_by") @db.VarChar(128)
+  updatedBy              String @default("")             @map("updated_by") @db.VarChar(128)
   memberIdEnc            Bytes              @map("member_id_enc")
   memberIdHash           String             @map("member_id_hash")
   policyNumberEnc        Bytes?             @map("policy_number_enc")
   planName               String?            @map("plan_name")
   coverageType           String?            @map("coverage_type")
-  networkStatus          String             @map("network_status") @db.VarChar(32)
+  networkStatus          String             @default("Unknown") @map("network_status") @db.VarChar(32)
   effectiveFrom          DateTime?          @map("effective_from") @db.Date
   effectiveTo            DateTime?          @map("effective_to") @db.Date
   deductibleAed          Decimal?           @map("deductible_aed") @db.Decimal(12, 2)
@@ -207,18 +207,18 @@ model Coverage {
 
 model Visit {
   id                        String                     @id @default(uuid()) @db.Uuid
-  createdAt                 DateTime                   @map("created_at") @db.Timestamptz(6)
-  updatedAt                 DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt                 DateTime @default(now())                   @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime @default(now())                   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                 DateTime?                  @map("deleted_at") @db.Timestamptz(6)
-  createdBy                 String                     @map("created_by") @db.VarChar(128)
-  updatedBy                 String                     @map("updated_by") @db.VarChar(128)
+  createdBy                 String @default("")                     @map("created_by") @db.VarChar(128)
+  updatedBy                 String @default("")                     @map("updated_by") @db.VarChar(128)
   facilityId                String                     @map("facility_id")
   department                String
   visitType                 String                     @map("visit_type") @db.VarChar(32)
   emiratesIdEnc             Bytes?                     @map("emirates_id_enc")
   emiratesIdHash            String?                    @map("emirates_id_hash")
   checkedInAt               DateTime                   @map("checked_in_at") @db.Timestamptz(6)
-  eligibilityState          String                     @map("eligibility_state") @db.VarChar(32)
+  eligibilityState          String                     @default("UNKNOWN") @map("eligibility_state") @db.VarChar(32)
   bypassReason              String?                    @map("bypass_reason")
   bypassReconciledAt        DateTime?                  @map("bypass_reconciled_at") @db.Timestamptz(6)
   closedAt                  DateTime?                  @map("closed_at") @db.Timestamptz(6)
@@ -226,14 +226,14 @@ model Visit {
   coverageId                String?                    @map("coverage_id") @db.Uuid
   patientId                 String                     @map("patient_id") @db.Uuid
   tenantId                  String                     @map("tenant_id") @db.Uuid
-  benefitCategory           String                     @map("benefit_category") @db.VarChar(128)
-  departmentKey             String                     @map("department_key") @db.VarChar(128)
+  benefitCategory           String                     @default("") @map("benefit_category") @db.VarChar(128)
+  departmentKey             String                     @default("") @map("department_key") @db.VarChar(128)
   eligibilityReference      String?                    @map("eligibility_reference") @db.VarChar(128)
   identityVerificationRef   String?                    @map("identity_verification_ref") @db.VarChar(255)
-  registeredOn              DateTime                   @map("registered_on") @db.Date
-  requestedCptCode          String                     @map("requested_cpt_code") @db.VarChar(32)
-  serviceContextSource      String                     @map("service_context_source") @db.VarChar(32)
-  serviceDescription        String                     @map("service_description") @db.VarChar(600)
+  registeredOn              DateTime                   @default(now()) @map("registered_on") @db.Date
+  requestedCptCode          String                     @default("") @map("requested_cpt_code") @db.VarChar(32)
+  serviceContextSource      String                     @default("MANUAL") @map("service_context_source") @db.VarChar(32)
+  serviceDescription        String                     @default("") @map("service_description") @db.VarChar(600)
   agentDecisions            AgentDecision[]
   agentRuns                 AgentRun[]
   aiInvocations             AIInvocation[]
@@ -265,11 +265,11 @@ model Visit {
 /// Minimal patient row for WP-73 Claim.EmiratesIDNumber / Encounter.PatientID.
 model Patient {
   id                String          @id @default(uuid()) @db.Uuid
-  createdAt         DateTime        @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())        @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now())        @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime?       @map("deleted_at") @db.Timestamptz(6)
-  createdBy         String          @map("created_by") @db.VarChar(128)
-  updatedBy         String          @map("updated_by") @db.VarChar(128)
+  createdBy         String @default("")          @map("created_by") @db.VarChar(128)
+  updatedBy         String @default("")          @map("updated_by") @db.VarChar(128)
   emiratesIdEnc     Bytes           @map("emirates_id_enc")
   emiratesIdHash    String          @map("emirates_id_hash")
   mrn               String?
@@ -306,11 +306,11 @@ model Patient {
 /// caseId stays null until Case linkage (WP-31 / attestation — not this step).
 model Encounter {
   id                     String            @id @default(uuid()) @db.Uuid
-  createdAt              DateTime          @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt              DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @default(now())          @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt              DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  createdBy              String            @map("created_by") @db.VarChar(128)
-  updatedBy              String            @map("updated_by") @db.VarChar(128)
+  createdBy              String @default("")            @map("created_by") @db.VarChar(128)
+  updatedBy              String @default("")            @map("updated_by") @db.VarChar(128)
   facilityId             String            @map("facility_id")
   /// LLD §3.3.3 clinician_id NOT NULL — default "" preserves Group H fixtures.
   clinicianId            String            @map("clinician_id")
@@ -328,7 +328,7 @@ model Encounter {
   /// Set when attested (WP-31); null = editable open encounter.
   attestedAt             DateTime?         @map("attested_at") @db.Timestamptz(6)
   /// Optimistic concurrency for API Spec If-Match (WP-24).
-  version                Int?              @default(1)
+  version                Int               @default(1)
   casesAsOrigin          Case[]            @relation("CaseOriginEncounter")
   consultationNotes      ConsultationNote?
   diagnoses              Diagnosis[]
@@ -337,6 +337,7 @@ model Encounter {
   tenant                 Tenant            @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "encounter_tenant_id_4e3ebc92_fk_tenant_id")
   visit                  Visit?            @relation(fields: [visitId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "encounter_visit_id_6d8ce248_fk_visit_id")
   scribeSessions         ScribeSession[]
+  serviceLines           ServiceLine[]
   serviceOrders          ServiceOrder[]
 
   @@index([coverageId])
@@ -349,11 +350,11 @@ model Encounter {
 
 model DocumentationQuery {
   id             String            @id @default(uuid()) @db.Uuid
-  createdAt      DateTime          @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now())          @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt      DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  createdBy      String            @map("created_by") @db.VarChar(128)
-  updatedBy      String            @map("updated_by") @db.VarChar(128)
+  createdBy      String @default("")            @map("created_by") @db.VarChar(128)
+  updatedBy      String @default("")            @map("updated_by") @db.VarChar(128)
   reason         String            @db.VarChar(32)
   question       String
   raisedAt       DateTime          @map("raised_at") @db.Timestamptz(6)
@@ -383,27 +384,27 @@ model DocumentationQuery {
 /// Minimal Case aggregate for Claim Submission FKs + AwaitRemittance axis.
 model Case {
   id                   String               @id @default(uuid()) @db.Uuid
-  createdAt            DateTime             @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())             @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())             @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?            @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String               @map("created_by") @db.VarChar(128)
-  updatedBy            String               @map("updated_by") @db.VarChar(128)
+  createdBy            String @default("")               @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")               @map("updated_by") @db.VarChar(128)
   caseRef              String               @map("case_ref")
   serviceSummary       String               @map("service_summary")
-  workflowStep         String               @map("workflow_step") @db.VarChar(32)
+  workflowStep         String               @default("INTAKE") @map("workflow_step") @db.VarChar(32)
   riskLevel            String               @map("risk_level") @db.VarChar(32)
-  readinessScore       Int                  @map("readiness_score")
+  readinessScore       Int                  @default(0) @map("readiness_score")
   agentDecision        String               @map("agent_decision") @db.VarChar(32)
   agentExplanation     String               @map("agent_explanation")
   ruleCited            String?              @map("rule_cited") @db.Uuid
   slaMinutesRemaining  Int                  @map("sla_minutes_remaining")
-  nearBreach           Boolean              @map("near_breach")
-  shadowMode           Boolean              @map("shadow_mode")
-  reviewStatus         String               @map("review_status") @db.VarChar(32)
+  nearBreach           Boolean              @default(false) @map("near_breach")
+  shadowMode           Boolean              @default(false) @map("shadow_mode")
+  reviewStatus         String               @default("Pending") @map("review_status") @db.VarChar(32)
   submissionStatus     CaseSubmissionStatus @map("submission_status")
-  decisionStatus       String               @map("decision_status") @db.VarChar(32)
-  billingStatus        String               @map("billing_status") @db.VarChar(32)
-  paymentStatus        String               @map("payment_status") @db.VarChar(32)
+  decisionStatus       String               @default("Pending") @map("decision_status") @db.VarChar(32)
+  billingStatus        String               @default("Pending") @map("billing_status") @db.VarChar(32)
+  paymentStatus        String               @default("Pending") @map("payment_status") @db.VarChar(32)
   status               String               @db.VarChar(32)
   overrideReason       Json?                @map("override_reason")
   encounterId          String?              @map("encounter_id") @db.Uuid
@@ -413,7 +414,7 @@ model Case {
   payerId              String               @map("payer_id") @db.Uuid
   consultationNoteId   String               @map("consultation_note_id") @db.Uuid
   visitId              String               @map("visit_id") @db.Uuid
-  eligibilityReference String               @map("eligibility_reference")
+  eligibilityReference String               @default("") @map("eligibility_reference")
   agentDecisions       AgentDecision[]
   agentRuns            AgentRun[]
   auditEvents          AuditEvent[]
@@ -430,7 +431,7 @@ model Case {
   complaintCases       ComplaintCase[]
   consultationNotes    ConsultationNote[]   @relation("CaseConsultationNotes")
   denialCases          DenialCase[]
-  diagnoses            Diagnosis?
+  diagnoses            Diagnosis[]
   divergences          Divergence[]
   documentationQueries DocumentationQuery[]
   edchCorrelations     EdchCorrelation[]
@@ -462,17 +463,17 @@ model Case {
 /// caseId nullable until Case linkage (WP-31).
 model Diagnosis {
   id          String        @id @default(uuid()) @db.Uuid
-  createdAt   DateTime      @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now())      @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now())      @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt   DateTime?     @map("deleted_at") @db.Timestamptz(6)
-  createdBy   String        @map("created_by") @db.VarChar(128)
-  updatedBy   String        @map("updated_by") @db.VarChar(128)
+  createdBy   String @default("")        @map("created_by") @db.VarChar(128)
+  updatedBy   String @default("")        @map("updated_by") @db.VarChar(128)
   code        String
   description String
   type        DiagnosisType
   isPrimary   Boolean       @map("is_primary")
   ordinal     Int
-  caseId      String?       @unique(map: "uniq_diagnosis_one_primary_per_case", where: raw("is_primary")) @map("case_id") @db.Uuid
+  caseId      String?       @map("case_id") @db.Uuid
   encounterId String?       @map("encounter_id") @db.Uuid
   tenantId    String        @map("tenant_id") @db.Uuid
   case        Case?         @relation(fields: [caseId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "diagnosis_case_id_1911bdcb_fk_case_id")
@@ -480,6 +481,7 @@ model Diagnosis {
   encounter   Encounter?    @relation(fields: [encounterId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "diagnosis_encounter_id_ec28b4ec_fk_encounter_id")
   tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "diagnosis_tenant_id_30b80f3a_fk_tenant_id")
 
+  @@unique([caseId], map: "uniq_diagnosis_one_primary_per_case", where: raw("is_primary"))
   @@unique([caseId, ordinal], map: "uniq_diagnosis_case_ordinal")
   @@index([tenantId, encounterId])
   @@index([caseId], map: "diagnosis_case_id_1911bdcb")
@@ -494,25 +496,25 @@ model Diagnosis {
 /// Service line / Activity — WP-24 encounter-owned before Case; Group H via caseId.
 model ServiceLine {
   id                   String                @id @default(uuid()) @db.Uuid
-  createdAt            DateTime              @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())              @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())              @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?             @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String                @map("created_by") @db.VarChar(128)
-  updatedBy            String                @map("updated_by") @db.VarChar(128)
+  createdBy            String @default("")                @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")                @map("updated_by") @db.VarChar(128)
   code                 String
-  codeSystem           String                @map("code_system") @db.VarChar(32)
+  codeSystem           String                @default("CPT") @map("code_system") @db.VarChar(32)
   description          String
-  quantity             Decimal               @db.Decimal(10, 2)
+  quantity             Decimal               @default(1) @db.Decimal(10, 2)
   modifier             String?
   netAed               Decimal               @map("net_aed") @db.Decimal(12, 2)
   clinicianId          String                @map("clinician_id")
-  diagnosisRefs        Json                  @map("diagnosis_refs")
-  authRequired         Boolean               @map("auth_required")
-  authDecision         String                @map("auth_decision") @db.VarChar(32)
-  docReady             Boolean               @map("doc_ready")
+  diagnosisRefs        Json                  @default("[]") @map("diagnosis_refs")
+  authRequired         Boolean               @default(false) @map("auth_required")
+  authDecision         String                @default("Pending") @map("auth_decision") @db.VarChar(32)
+  docReady             Boolean               @default(false) @map("doc_ready")
   requestedAmountAed   Decimal               @map("requested_amount_aed") @db.Decimal(12, 2)
   approvedAmountAed    Decimal?              @map("approved_amount_aed") @db.Decimal(12, 2)
-  caseId               String                @map("case_id") @db.Uuid
+  caseId               String?               @map("case_id") @db.Uuid
   tenantId             String                @map("tenant_id") @db.Uuid
   activityId           String                @map("activity_id")
   priorAuthorizationId String?               @map("prior_authorization_id")
@@ -520,8 +522,9 @@ model ServiceLine {
   observations         ActivityObservation[]
   reconExceptions      ReconException[]
   remitLines           RemitLine[]
-  case                 Case                  @relation(fields: [caseId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "service_line_case_id_1f4ff82f_fk_case_id")
+  case                 Case?                 @relation(fields: [caseId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "service_line_case_id_1f4ff82f_fk_case_id")
   cptCode              DictCpt               @relation(fields: [code], references: [code], onDelete: NoAction, onUpdate: NoAction, map: "service_line_code_46555ce1_fk_dict_cpt_code")
+  encounter            Encounter?            @relation(fields: [encounterId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "service_line_tenant_id_75290825_fk_tenant_id")
   variances            Variance[]
 
@@ -597,11 +600,11 @@ model AuditEvent {
   detail         String
   reasonCategory String?             @map("reason_category")
   reasonNotes    String?             @map("reason_notes")
-  occurredAt     DateTime            @map("occurred_at") @db.Timestamptz(6)
+  occurredAt     DateTime @default(now())            @map("occurred_at") @db.Timestamptz(6)
   /// WP-39 hash chain (app-maintained; DB trigger also refuses UPDATE/DELETE).
   sequence       BigInt
   prevHash       String?             @map("prev_hash")
-  hash           Bytes
+  hash           Bytes?
   caseId         String?             @map("case_id") @db.Uuid
   tenantId       String              @map("tenant_id") @db.Uuid
   createdAt      DateTime?           @default(now()) @map("created_at")
@@ -628,7 +631,7 @@ model Provenance {
   source            String
   agent             String?
   ruleIds           Json                @map("rule_ids")
-  createdAt         DateTime            @map("created_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())            @map("created_at") @db.Timestamptz(6)
   tenantId          String              @map("tenant_id") @db.Uuid
   modelInvocationId String?             @map("model_invocation_id") @db.Uuid
   modelInvocation   ModelInvocationLog? @relation(fields: [modelInvocationId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "provenance_model_invocation_id_fc02603f_fk_model_inv")
@@ -643,18 +646,18 @@ model Provenance {
 
 model ClaimSubmission {
   id               String                @id @default(uuid()) @db.Uuid
-  createdAt        DateTime              @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now())              @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now())              @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt        DateTime?             @map("deleted_at") @db.Timestamptz(6)
-  createdBy        String                @map("created_by") @db.VarChar(128)
-  updatedBy        String                @map("updated_by") @db.VarChar(128)
+  createdBy        String @default("")                @map("created_by") @db.VarChar(128)
+  updatedBy        String @default("")                @map("updated_by") @db.VarChar(128)
   claimId          String                @map("claim_id")
   grossAed         Decimal               @map("gross_aed") @db.Decimal(12, 2)
-  patientShareAed  Decimal               @map("patient_share_aed") @db.Decimal(12, 2)
+  patientShareAed  Decimal               @default(0) @map("patient_share_aed") @db.Decimal(12, 2)
   netAed           Decimal               @map("net_aed") @db.Decimal(12, 2)
   status           ClaimSubmissionStatus
-  scrubFlags       Int                   @map("scrub_flags")
-  dispositionFlag  String                @map("disposition_flag")
+  scrubFlags       Int                   @default(0) @map("scrub_flags")
+  dispositionFlag  String                @default("PRODUCTION") @map("disposition_flag")
   paymentReference String?               @map("payment_reference")
   submittedAt      DateTime?             @map("submitted_at") @db.Timestamptz(6)
   /// LLD dual-use: DHPO ack time (WP-76) or technical-reject time (WP-77).
@@ -686,18 +689,18 @@ model ClaimSubmission {
 /// One row per transmitted (or prepared) Claim.Submission envelope — append new rows per attempt.
 model EclaimPayload {
   id                String          @id @default(uuid()) @db.Uuid
-  createdAt         DateTime        @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())        @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now())        @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime?       @map("deleted_at") @db.Timestamptz(6)
-  createdBy         String          @map("created_by") @db.VarChar(128)
-  updatedBy         String          @map("updated_by") @db.VarChar(128)
+  createdBy         String @default("")          @map("created_by") @db.VarChar(128)
+  updatedBy         String @default("")          @map("updated_by") @db.VarChar(128)
   transactionType   String          @map("transaction_type") @db.VarChar(32)
   senderId          String          @map("sender_id")
   receiverId        String          @map("receiver_id")
   payerId           String          @map("payer_id")
   xmlS3Key          String          @map("xml_s3_key")
   signatureRef      String?         @map("signature_ref")
-  generatedAt       DateTime        @map("generated_at") @db.Timestamptz(6)
+  generatedAt       DateTime        @default(now()) @map("generated_at") @db.Timestamptz(6)
   claimSubmissionId String          @map("claim_submission_id") @db.Uuid
   tenantId          String          @map("tenant_id") @db.Uuid
   claimSubmission   ClaimSubmission @relation(fields: [claimSubmissionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "eclaim_payload_claim_submission_id_a7f0404f_fk_claim_sub")
@@ -717,7 +720,7 @@ model ScrubFinding {
   message           String
   severity          String          @db.VarChar(32)
   fix               String?
-  createdAt         DateTime        @map("created_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())        @map("created_at") @db.Timestamptz(6)
   claimSubmissionId String          @map("claim_submission_id") @db.Uuid
   tenantId          String          @map("tenant_id") @db.Uuid
   /// FK to BrvrRule.eclVrId (LLD / Django to_field=ecl_vr_id).
@@ -738,15 +741,15 @@ model ScrubFinding {
 /// Corrected re-lodge after technical rejection — original ClaimSubmission stays Rejected.
 model Resubmission {
   id                String             @id @default(uuid()) @db.Uuid
-  createdAt         DateTime           @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())           @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now())           @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz(6)
-  createdBy         String             @map("created_by") @db.VarChar(128)
-  updatedBy         String             @map("updated_by") @db.VarChar(128)
+  createdBy         String @default("")             @map("created_by") @db.VarChar(128)
+  updatedBy         String @default("")             @map("updated_by") @db.VarChar(128)
   status            ResubmissionStatus
   correctedDecision PreAuthDecision    @map("corrected_decision")
   notes             String?
-  submittedAt       DateTime           @map("submitted_at") @db.Timestamptz(6)
+  submittedAt       DateTime           @default(now()) @map("submitted_at") @db.Timestamptz(6)
   resolvedAt        DateTime?          @map("resolved_at") @db.Timestamptz(6)
   caseId            String             @map("case_id") @db.Uuid
   claimSubmissionId String             @map("claim_submission_id") @db.Uuid
@@ -770,8 +773,8 @@ model Resubmission {
 /// Global DHA eClaimLink BRVR register — LLD §3.3.10 (no tenant).
 model BrvrRule {
   id            String         @id @default(uuid()) @db.Uuid
-  createdAt     DateTime       @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt     DateTime @default(now())       @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now())       @updatedAt @map("updated_at") @db.Timestamptz(6)
   eclVrId       String         @unique @map("ecl_vr_id")
   object        String
   element       String
@@ -788,8 +791,8 @@ model BrvrRule {
 
 model Facility {
   id        String   @id @default(uuid()) @db.Uuid
-  createdAt DateTime @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   code      String   @db.VarChar(128)
   name      String
   active    Boolean
@@ -803,17 +806,17 @@ model Facility {
 
 model AppUser {
   id                        String                 @id @default(uuid()) @db.Uuid
-  createdAt                 DateTime               @map("created_at") @db.Timestamptz(6)
-  updatedAt                 DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt                 DateTime @default(now())               @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime @default(now())               @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                 DateTime?              @map("deleted_at") @db.Timestamptz(6)
   cognitoSub                String                 @unique @map("cognito_sub")
   email                     String                 @db.Citext
   displayName               String                 @map("display_name")
-  status                    String                 @db.VarChar(32)
-  mfaEnabled                Boolean                @map("mfa_enabled")
+  status                    String                 @default("ACTIVE") @db.VarChar(32)
+  mfaEnabled                Boolean                @default(false) @map("mfa_enabled")
   lastLoginAt               DateTime?              @map("last_login_at") @db.Timestamptz(6)
-  createdBy                 String                 @map("created_by") @db.VarChar(128)
-  updatedBy                 String                 @map("updated_by") @db.VarChar(128)
+  createdBy                 String @default("")                 @map("created_by") @db.VarChar(128)
+  updatedBy                 String @default("")                 @map("updated_by") @db.VarChar(128)
   tenantId                  String                 @map("tenant_id") @db.Uuid
   tenant                    Tenant                 @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "app_user_tenant_id_9b71d386_fk_tenant_id")
   concurrentReviews         ConcurrentReview[]     @relation("ConcurrentReviews")
@@ -857,7 +860,7 @@ model Role {
 
 model UserRole {
   id         String   @id @default(uuid()) @db.Uuid
-  assignedAt DateTime @map("assigned_at") @db.Timestamptz(6)
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
   assignedBy String?  @map("assigned_by") @db.Uuid
   roleId     String   @map("role_id") @db.Uuid
   tenantId   String   @map("tenant_id") @db.Uuid
@@ -901,7 +904,7 @@ model LoginAudit {
   ip             String?  @db.Inet
   userAgent      String?  @map("user_agent")
   reason         String?
-  occurredAt     DateTime @map("occurred_at") @db.Timestamptz(6)
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
   userId         String?  @map("user_id") @db.Uuid
   tenantId       String?  @map("tenant_id") @db.Uuid
   tenant         Tenant?  @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "login_audit_tenant_id_e24f3f82_fk_tenant_id")
@@ -922,7 +925,7 @@ model IdempotencyRecord {
   state          String   @db.VarChar(16)
   responseStatus Int?     @map("response_status")
   responseBody   Json?    @map("response_body")
-  createdAt      DateTime @map("created_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
   tenantId       String?  @map("tenant_id") @db.Uuid
   tenant         Tenant?  @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "idempotency_record_tenant_id_b1b95c08_fk_tenant_id")
@@ -1005,8 +1008,8 @@ model DenialCode {
   effectiveFrom     DateTime?    @map("effective_from") @db.Date
   effectiveTo       DateTime?    @map("effective_to") @db.Date
   evidenceCategory  String?      @map("evidence_category") @db.VarChar(100)
-  fwaFlag           Boolean      @map("fwa_flag")
-  importedAt        DateTime     @map("imported_at") @db.Timestamptz(6)
+  fwaFlag           Boolean      @default(false) @map("fwa_flag")
+  importedAt        DateTime     @default(now()) @map("imported_at") @db.Timestamptz(6)
   payerSpecificNote String?      @map("payer_specific_note")
   denialCases       DenialCase[]
   remitLines        RemitLine[]
@@ -1042,8 +1045,8 @@ model RefObservationCode {
 
 model RegulatoryRule {
   id           String   @id @default(uuid()) @db.Uuid
-  createdAt    DateTime @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   key          String   @unique
   category     String   @db.VarChar(32)
   title        String
@@ -1055,8 +1058,8 @@ model RegulatoryRule {
   stages       Json?
   penaltyAed   Decimal? @map("penalty_aed") @db.Decimal(12, 2)
   penaltyNote  String?  @map("penalty_note")
-  authority    String   @db.VarChar(16)
-  custom       Boolean
+  authority    String   @default("DHA") @db.VarChar(16)
+  custom       Boolean  @default(false)
 
   @@index([category], map: "regulatory__categor_5cdaad_idx")
   @@index([key], map: "regulatory_rule_key_13288ce9_like")
@@ -1079,8 +1082,8 @@ model ResolutionCategory {
 
 model DrgPricing {
   id                 String             @id @default(uuid()) @db.Uuid
-  createdAt          DateTime           @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())           @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())           @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?          @map("deleted_at") @db.Timestamptz(6)
   irdrgCode          String             @unique @map("irdrg_code")
   description        String
@@ -1096,11 +1099,11 @@ model DrgPricing {
 
 model PayerPlaybook {
   id        String         @id @default(uuid()) @db.Uuid
-  createdAt DateTime       @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now())       @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now())       @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt DateTime?      @map("deleted_at") @db.Timestamptz(6)
-  createdBy String         @map("created_by") @db.VarChar(128)
-  updatedBy String         @map("updated_by") @db.VarChar(128)
+  createdBy String @default("")         @map("created_by") @db.VarChar(128)
+  updatedBy String @default("")         @map("updated_by") @db.VarChar(128)
   summary   String?
   payerId   String         @map("payer_id") @db.Uuid
   tenantId  String         @map("tenant_id") @db.Uuid
@@ -1116,11 +1119,11 @@ model PayerPlaybook {
 
 model PayerInsight {
   id          String         @id @default(uuid()) @db.Uuid
-  createdAt   DateTime       @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now())       @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now())       @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt   DateTime?      @map("deleted_at") @db.Timestamptz(6)
-  createdBy   String         @map("created_by") @db.VarChar(128)
-  updatedBy   String         @map("updated_by") @db.VarChar(128)
+  createdBy   String @default("")         @map("created_by") @db.VarChar(128)
+  updatedBy   String @default("")         @map("updated_by") @db.VarChar(128)
   text        String
   kind        String         @db.VarChar(32)
   learnedFrom String?        @map("learned_from")
@@ -1174,7 +1177,7 @@ model ScribeSession {
   createdBy            String             @default("") @map("created_by") @db.VarChar(128)
   updatedBy            String             @default("") @map("updated_by") @db.VarChar(128)
   createdAt            DateTime           @default(now()) @map("created_at")
-  updatedAt            DateTime           @updatedAt @map("updated_at")
+  updatedAt            DateTime @default(now())           @updatedAt @map("updated_at")
   deletedAt            DateTime?          @map("deleted_at")
   consultationNotes    ConsultationNote[]
   encounter            Encounter          @relation(fields: [encounterId], references: [id], onDelete: Cascade)
@@ -1189,12 +1192,12 @@ model ScribeSession {
 
 model ConsultationNote {
   id                   String               @id @default(uuid()) @db.Uuid
-  createdAt            DateTime             @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())             @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())             @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?            @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String               @map("created_by") @db.VarChar(128)
-  updatedBy            String               @map("updated_by") @db.VarChar(128)
-  noteKind             String               @map("note_kind") @db.VarChar(32)
+  createdBy            String @default("")               @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")               @map("updated_by") @db.VarChar(128)
+  noteKind             String               @default("CONSULTATION") @map("note_kind") @db.VarChar(32)
   status               String               @db.VarChar(32)
   signedAt             DateTime?            @map("signed_at") @db.Timestamptz(6)
   signerLicenceId      String?              @map("signer_licence_id")
@@ -1234,11 +1237,11 @@ model ConsultationNote {
 
 model NoteSection {
   id           String           @id @default(uuid()) @db.Uuid
-  createdAt    DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy    String           @map("created_by") @db.VarChar(128)
-  updatedBy    String           @map("updated_by") @db.VarChar(128)
+  createdBy    String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy    String @default("")           @map("updated_by") @db.VarChar(128)
   section      String           @db.VarChar(32)
   bodyEnc      Bytes            @map("body_enc")
   structured   Json
@@ -1262,11 +1265,11 @@ model NoteSection {
 /// without authorization_number.
 model ServiceOrder {
   id                                                                         String                 @id @default(uuid()) @db.Uuid
-  createdAt                                                                  DateTime               @map("created_at") @db.Timestamptz(6)
-  updatedAt                                                                  DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt                                                                  DateTime @default(now())               @map("created_at") @db.Timestamptz(6)
+  updatedAt                                                                  DateTime @default(now())               @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                                                                  DateTime?              @map("deleted_at") @db.Timestamptz(6)
-  createdBy                                                                  String                 @map("created_by") @db.VarChar(128)
-  updatedBy                                                                  String                 @map("updated_by") @db.VarChar(128)
+  createdBy                                                                  String @default("")                 @map("created_by") @db.VarChar(128)
+  updatedBy                                                                  String @default("")                 @map("updated_by") @db.VarChar(128)
   code                                                                       String
   description                                                                String
   orderedAt                                                                  DateTime               @map("ordered_at") @db.Timestamptz(6)
@@ -1275,7 +1278,7 @@ model ServiceOrder {
   releaseState                                                               String                 @map("release_state") @db.VarChar(32)
   patientNotifiedAt                                                          DateTime?              @map("patient_notified_at") @db.Timestamptz(6)
   patientDecision                                                            String?                @map("patient_decision") @db.VarChar(32)
-  isTimeBased                                                                Boolean                @map("is_time_based")
+  isTimeBased                                                                Boolean                @default(false) @map("is_time_based")
   startedAt                                                                  DateTime?              @map("started_at") @db.Timestamptz(6)
   endedAt                                                                    DateTime?              @map("ended_at") @db.Timestamptz(6)
   units                                                                      Int?
@@ -1313,11 +1316,11 @@ model ServiceOrder {
 
 model EligibilityCheck {
   id                                String                    @id @default(uuid()) @db.Uuid
-  createdAt                         DateTime                  @map("created_at") @db.Timestamptz(6)
-  updatedAt                         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt                         DateTime @default(now())                  @map("created_at") @db.Timestamptz(6)
+  updatedAt                         DateTime @default(now())                  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                         DateTime?                 @map("deleted_at") @db.Timestamptz(6)
-  createdBy                         String                    @map("created_by") @db.VarChar(128)
-  updatedBy                         String                    @map("updated_by") @db.VarChar(128)
+  createdBy                         String @default("")                    @map("created_by") @db.VarChar(128)
+  updatedBy                         String @default("")                    @map("updated_by") @db.VarChar(128)
   status                            String                    @db.VarChar(32)
   verificationMethod                String                    @map("verification_method")
   networkStatus                     String                    @map("network_status") @db.VarChar(32)
@@ -1391,11 +1394,11 @@ model EligibilityCheck {
 
 model EligibilityCheckItem {
   id                 String           @id @default(uuid()) @db.Uuid
-  createdAt          DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy          String           @map("created_by") @db.VarChar(128)
-  updatedBy          String           @map("updated_by") @db.VarChar(128)
+  createdBy          String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")           @map("updated_by") @db.VarChar(128)
   checkType          String           @map("check_type") @db.VarChar(32)
   result             String           @db.VarChar(32)
   ruleAppliedId      String?          @map("rule_applied") @db.Uuid
@@ -1419,11 +1422,11 @@ model EligibilityCheckItem {
 
 model EligibilityBenefit {
   id                 String           @id @default(uuid()) @db.Uuid
-  createdAt          DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy          String           @map("created_by") @db.VarChar(128)
-  updatedBy          String           @map("updated_by") @db.VarChar(128)
+  createdBy          String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")           @map("updated_by") @db.VarChar(128)
   category           String
   covered            Boolean
   copayAed           Decimal?         @map("copay_aed") @db.Decimal(12, 2)
@@ -1445,11 +1448,11 @@ model EligibilityBenefit {
 
 model EligibilityCandidate {
   id                 String           @id @default(uuid()) @db.Uuid
-  createdAt          DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy          String           @map("created_by") @db.VarChar(128)
-  updatedBy          String           @map("updated_by") @db.VarChar(128)
+  createdBy          String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")           @map("updated_by") @db.VarChar(128)
   reference          String           @db.VarChar(128)
   label              String           @db.VarChar(255)
   metadata           Json
@@ -1465,11 +1468,11 @@ model EligibilityCandidate {
 
 model EligibilityRoutingIntent {
   id                 String           @id @default(uuid()) @db.Uuid
-  createdAt          DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy          String           @map("created_by") @db.VarChar(128)
-  updatedBy          String           @map("updated_by") @db.VarChar(128)
+  createdBy          String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")           @map("updated_by") @db.VarChar(128)
   route              String           @db.VarChar(32)
   status             String           @db.VarChar(32)
   reason             String
@@ -1488,11 +1491,11 @@ model EligibilityRoutingIntent {
 
 model EligibilityBypass {
   id                    String            @id @default(uuid()) @db.Uuid
-  createdAt             DateTime          @map("created_at") @db.Timestamptz(6)
-  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt             DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @default(now())          @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt             DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  createdBy             String            @map("created_by") @db.VarChar(128)
-  updatedBy             String            @map("updated_by") @db.VarChar(128)
+  createdBy             String @default("")            @map("created_by") @db.VarChar(128)
+  updatedBy             String @default("")            @map("updated_by") @db.VarChar(128)
   justification         String
   bypassedAt            DateTime          @map("bypassed_at") @db.Timestamptz(6)
   reconciledAt          DateTime?         @map("reconciled_at") @db.Timestamptz(6)
@@ -1518,11 +1521,11 @@ model EligibilityBypass {
 
 model EligibilityReview {
   id                 String           @id @default(uuid()) @db.Uuid
-  createdAt          DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy          String           @map("created_by") @db.VarChar(128)
-  updatedBy          String           @map("updated_by") @db.VarChar(128)
+  createdBy          String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")           @map("updated_by") @db.VarChar(128)
   reason             String
   priority           String           @db.VarChar(16)
   status             String           @db.VarChar(16)
@@ -1550,19 +1553,19 @@ model EligibilityReview {
 /// API caseId is derived via order → visit → case (not stored here).
 model AuthorizationRequest {
   id                                                                 String                @id @default(uuid()) @db.Uuid
-  createdAt                                                          DateTime              @map("created_at") @db.Timestamptz(6)
-  updatedAt                                                          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt                                                          DateTime @default(now())              @map("created_at") @db.Timestamptz(6)
+  updatedAt                                                          DateTime @default(now())              @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                                                          DateTime?             @map("deleted_at") @db.Timestamptz(6)
-  createdBy                                                          String                @map("created_by") @db.VarChar(128)
-  updatedBy                                                          String                @map("updated_by") @db.VarChar(128)
+  createdBy                                                          String @default("")                @map("created_by") @db.VarChar(128)
+  updatedBy                                                          String @default("")                @map("updated_by") @db.VarChar(128)
   requirement                                                        String                @db.VarChar(32)
-  reviewStatus                                                       String                @map("review_status") @db.VarChar(32)
-  submissionStatus                                                   String                @map("submission_status") @db.VarChar(32)
-  payerDecision                                                      String                @map("payer_decision") @db.VarChar(32)
+  reviewStatus                                                       String                @default("Pending") @map("review_status") @db.VarChar(32)
+  submissionStatus                                                   String                @default("NotReady") @map("submission_status") @db.VarChar(32)
+  payerDecision                                                      String                @default("Pending") @map("payer_decision") @db.VarChar(32)
   expiresAt                                                          DateTime?             @map("expires_at") @db.Timestamptz(6)
   approvalLikelihood                                                 Int?                  @map("approval_likelihood")
-  topFactors                                                         Json                  @map("top_factors")
-  missingDocuments                                                   Json                  @map("missing_documents")
+  topFactors                                                         Json                  @default("[]") @map("top_factors")
+  missingDocuments                                                   Json                  @default("[]") @map("missing_documents")
   fhirClaimresponseId                                                String?               @map("fhir_claimresponse_id")
   decisionCode                                                       String?               @map("decision_code") @db.VarChar(64)
   readinessScore                                                     Int?                  @map("readiness_score")
@@ -1589,15 +1592,15 @@ model AuthorizationRequest {
 
 model RuleLayerResult {
   id                     String               @id @default(uuid()) @db.Uuid
-  createdAt              DateTime             @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt              DateTime @default(now())             @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @default(now())             @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt              DateTime?            @map("deleted_at") @db.Timestamptz(6)
-  createdBy              String               @map("created_by") @db.VarChar(128)
-  updatedBy              String               @map("updated_by") @db.VarChar(128)
+  createdBy              String @default("")               @map("created_by") @db.VarChar(128)
+  updatedBy              String @default("")               @map("updated_by") @db.VarChar(128)
   layer                  String               @db.VarChar(32)
   outcome                String               @db.VarChar(32)
   reason                 String
-  evaluatedAt            DateTime             @map("evaluated_at") @db.Timestamptz(6)
+  evaluatedAt            DateTime @default(now())             @map("evaluated_at") @db.Timestamptz(6)
   authorizationRequestId String               @map("authorization_request_id") @db.Uuid
   rule_id                String               @db.Uuid
   rule_version_id        String?              @db.Uuid
@@ -1618,11 +1621,11 @@ model RuleLayerResult {
 
 model DocumentRequirement {
   id                     String               @id @default(uuid()) @db.Uuid
-  createdAt              DateTime             @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt              DateTime @default(now())             @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @default(now())             @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt              DateTime?            @map("deleted_at") @db.Timestamptz(6)
-  createdBy              String               @map("created_by") @db.VarChar(128)
-  updatedBy              String               @map("updated_by") @db.VarChar(128)
+  createdBy              String @default("")               @map("created_by") @db.VarChar(128)
+  updatedBy              String @default("")               @map("updated_by") @db.VarChar(128)
   label                  String
   /// API DocumentRequirement.kind (Imaging | Lab | Referral | Other).
   kind                   String               @default("Other") @db.VarChar(32)
@@ -1648,8 +1651,8 @@ model DocumentRequirement {
 /// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model PriorAuthPolicy {
   id           String    @id @default(uuid()) @db.Uuid
-  createdAt    DateTime  @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now())  @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now())  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
   /// Use "" (not NULL) for payer-agnostic defaults so UNIQUE(payer, service_code) works.
   payer        String?   @default("")
@@ -1698,11 +1701,11 @@ model CaseStatusHistory {
 
 model SupportingDoc {
   id                   String                @id @default(uuid()) @db.Uuid
-  createdAt            DateTime              @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())              @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())              @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?             @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String                @map("created_by") @db.VarChar(128)
-  updatedBy            String                @map("updated_by") @db.VarChar(128)
+  createdBy            String @default("")                @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")                @map("updated_by") @db.VarChar(128)
   filename             String
   kind                 String
   state                String                @db.VarChar(32)
@@ -1751,11 +1754,11 @@ model Referral {
 
 model Stay {
   id                String             @id @default(uuid()) @db.Uuid
-  createdAt         DateTime           @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())           @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now())           @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime?          @map("deleted_at") @db.Timestamptz(6)
-  createdBy         String             @map("created_by") @db.VarChar(128)
-  updatedBy         String             @map("updated_by") @db.VarChar(128)
+  createdBy         String @default("")             @map("created_by") @db.VarChar(128)
+  updatedBy         String @default("")             @map("updated_by") @db.VarChar(128)
   payer             String
   admissionType     String             @map("admission_type") @db.VarChar(32)
   wardType          String             @map("ward_type") @db.VarChar(32)
@@ -1797,8 +1800,8 @@ model Stay {
 
 model AdmissionInfo {
   id                   String   @id @default(uuid()) @db.Uuid
-  createdAt            DateTime @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   admissionType        String   @map("admission_type") @db.VarChar(32)
   wardType             String   @map("ward_type") @db.VarChar(32)
   admittingDiagnosis   String   @map("admitting_diagnosis")
@@ -1817,8 +1820,8 @@ model AdmissionInfo {
 
 model ConcurrentReview {
   id                         String    @id @default(uuid()) @db.Uuid
-  createdAt                  DateTime  @map("created_at") @db.Timestamptz(6)
-  updatedAt                  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt                  DateTime @default(now())  @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime @default(now())  @updatedAt @map("updated_at") @db.Timestamptz(6)
   sequence                   Int
   dueDate                    DateTime  @map("due_date") @db.Date
   preparationStatus          String    @map("preparation_status") @db.VarChar(32)
@@ -1848,8 +1851,8 @@ model ConcurrentReview {
 
 model DischargeSummary {
   id                 String      @id @default(uuid()) @db.Uuid
-  createdAt          DateTime    @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())    @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())    @updatedAt @map("updated_at") @db.Timestamptz(6)
   dischargeDiagnosis String      @map("discharge_diagnosis")
   disposition        String      @db.VarChar(32)
   drgCode            String?     @map("drg_code")
@@ -1873,8 +1876,8 @@ model DischargeSummary {
 
 model StayCoverage {
   id              String   @id @default(uuid()) @db.Uuid
-  createdAt       DateTime @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   memberIdEnc     Bytes    @map("member_id_enc")
   policyNumberEnc Bytes?   @map("policy_number_enc")
   planName        String?  @map("plan_name")
@@ -1891,11 +1894,11 @@ model StayCoverage {
 
 model Remittance {
   id                   String           @id @default(uuid()) @db.Uuid
-  createdAt            DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String           @map("created_by") @db.VarChar(128)
-  updatedBy            String           @map("updated_by") @db.VarChar(128)
+  createdBy            String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")           @map("updated_by") @db.VarChar(128)
   paymentReference     String           @map("payment_reference")
   idPayer              String?          @map("id_payer")
   dateSettlement       DateTime         @map("date_settlement") @db.Date
@@ -1931,7 +1934,7 @@ model RemitLine {
   paymentAmountAed Decimal          @map("payment_amount_aed") @db.Decimal(12, 2)
   denialCodeId     String?          @map("denial_code")
   status           String           @db.VarChar(32)
-  createdAt        DateTime         @map("created_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
   tenantId         String           @map("tenant_id") @db.Uuid
   remittanceId     String           @map("remittance_id") @db.Uuid
   adjustmentReason String?          @map("adjustment_reason")
@@ -1959,11 +1962,11 @@ model RemitLine {
 
 model Reconciliation {
   id                  String           @id @default(uuid()) @db.Uuid
-  createdAt           DateTime         @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt           DateTime @default(now())         @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @default(now())         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt           DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  createdBy           String           @map("created_by") @db.VarChar(128)
-  updatedBy           String           @map("updated_by") @db.VarChar(128)
+  createdBy           String @default("")           @map("created_by") @db.VarChar(128)
+  updatedBy           String @default("")           @map("updated_by") @db.VarChar(128)
   claimId             String           @map("claim_id")
   billedAed           Decimal          @map("billed_aed") @db.Decimal(12, 2)
   paidAed             Decimal          @map("paid_aed") @db.Decimal(12, 2)
@@ -1999,11 +2002,11 @@ model Reconciliation {
 
 model Variance {
   id               String         @id @default(uuid()) @db.Uuid
-  createdAt        DateTime       @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now())       @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now())       @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt        DateTime?      @map("deleted_at") @db.Timestamptz(6)
-  createdBy        String         @map("created_by") @db.VarChar(128)
-  updatedBy        String         @map("updated_by") @db.VarChar(128)
+  createdBy        String @default("")         @map("created_by") @db.VarChar(128)
+  updatedBy        String @default("")         @map("updated_by") @db.VarChar(128)
   amountAed        Decimal        @map("amount_aed") @db.Decimal(12, 2)
   denialCodeId     String?        @map("denial_code")
   reason           String?
@@ -2043,8 +2046,8 @@ model Variance {
 
 model ReconException {
   id               String         @id @default(uuid()) @db.Uuid
-  createdAt        DateTime       @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now())       @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now())       @updatedAt @map("updated_at") @db.Timestamptz(6)
   kind             String         @db.VarChar(32)
   status           String         @db.VarChar(32)
   resolutionKind   String?        @map("resolution_kind") @db.VarChar(32)
@@ -2075,11 +2078,11 @@ model ReconException {
 
 model DenialCase {
   id                    String              @id @default(uuid()) @db.Uuid
-  createdAt             DateTime            @map("created_at") @db.Timestamptz(6)
-  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt             DateTime @default(now())            @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @default(now())            @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt             DateTime?           @map("deleted_at") @db.Timestamptz(6)
-  createdBy             String              @map("created_by") @db.VarChar(128)
-  updatedBy             String              @map("updated_by") @db.VarChar(128)
+  createdBy             String @default("")              @map("created_by") @db.VarChar(128)
+  updatedBy             String @default("")              @map("updated_by") @db.VarChar(128)
   claimId               String              @map("claim_id")
   denialCodeId          String              @map("denial_code")
   amountAed             Decimal             @map("amount_aed") @db.Decimal(12, 2)
@@ -2133,11 +2136,11 @@ model DenialCase {
 
 model Appeal {
   id                   String     @id @default(uuid()) @db.Uuid
-  createdAt            DateTime   @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())   @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?  @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String     @map("created_by") @db.VarChar(128)
-  updatedBy            String     @map("updated_by") @db.VarChar(128)
+  createdBy            String @default("")     @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")     @map("updated_by") @db.VarChar(128)
   status               String     @db.VarChar(32)
   draftedBy            String     @map("drafted_by") @db.VarChar(16)
   evidence             Json
@@ -2171,11 +2174,11 @@ model Appeal {
 
 model ComplaintCase {
   id           String    @id @default(uuid()) @db.Uuid
-  createdAt    DateTime  @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now())  @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now())  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
-  createdBy    String    @map("created_by") @db.VarChar(128)
-  updatedBy    String    @map("updated_by") @db.VarChar(128)
+  createdBy    String @default("")    @map("created_by") @db.VarChar(128)
+  updatedBy    String @default("")    @map("updated_by") @db.VarChar(128)
   category     String    @db.VarChar(64)
   detail       String
   status       String    @db.VarChar(64)
@@ -2196,14 +2199,14 @@ model ComplaintCase {
 
 model RecoveryCase {
   id                String        @id @default(uuid()) @db.Uuid
-  createdAt         DateTime      @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())      @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now())      @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime?     @map("deleted_at") @db.Timestamptz(6)
-  createdBy         String        @map("created_by") @db.VarChar(128)
-  updatedBy         String        @map("updated_by") @db.VarChar(128)
+  createdBy         String @default("")        @map("created_by") @db.VarChar(128)
+  updatedBy         String @default("")        @map("updated_by") @db.VarChar(128)
   reason            String        @db.VarChar(64)
   subrogationTarget String?       @map("subrogation_target") @db.VarChar(64)
-  status            String        @db.VarChar(64)
+  status            String        @default("Open") @db.VarChar(64)
   amountAed         Decimal       @map("amount_aed") @db.Decimal(12, 2)
   fwaFlag           Boolean       @map("fwa_flag")
   hicalRequired     Boolean       @map("hical_required")
@@ -2223,11 +2226,11 @@ model RecoveryCase {
 
 model HicalReport {
   id             String       @id @default(uuid()) @db.Uuid
-  createdAt      DateTime     @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now())     @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now())     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt      DateTime?    @map("deleted_at") @db.Timestamptz(6)
-  createdBy      String       @map("created_by") @db.VarChar(128)
-  updatedBy      String       @map("updated_by") @db.VarChar(128)
+  createdBy      String @default("")       @map("created_by") @db.VarChar(128)
+  updatedBy      String @default("")       @map("updated_by") @db.VarChar(128)
   reportRef      String       @map("report_ref")
   submittedTo    String       @map("submitted_to")
   lawReference   String       @map("law_reference")
@@ -2251,11 +2254,11 @@ model HicalReport {
 
 model EvidenceItem {
   id             String     @id @default(uuid()) @db.Uuid
-  createdAt      DateTime   @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now())   @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now())   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt      DateTime?  @map("deleted_at") @db.Timestamptz(6)
-  createdBy      String     @map("created_by") @db.VarChar(128)
-  updatedBy      String     @map("updated_by") @db.VarChar(128)
+  createdBy      String @default("")     @map("created_by") @db.VarChar(128)
+  updatedBy      String @default("")     @map("updated_by") @db.VarChar(128)
   evidenceType   String     @map("evidence_type") @db.VarChar(32)
   sourceType     String     @map("source_type") @db.VarChar(32)
   sourceId       String?    @map("source_id")
@@ -2275,13 +2278,13 @@ model EvidenceItem {
 
 model AppealAssignment {
   id                 String     @id @default(uuid()) @db.Uuid
-  createdAt          DateTime   @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())   @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?  @map("deleted_at") @db.Timestamptz(6)
-  createdBy          String     @map("created_by") @db.VarChar(128)
-  updatedBy          String     @map("updated_by") @db.VarChar(128)
+  createdBy          String @default("")     @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")     @map("updated_by") @db.VarChar(128)
   assignedReviewerId String     @map("assigned_reviewer_id") @db.Uuid
-  assignmentDate     DateTime   @map("assignment_date") @db.Timestamptz(6)
+  assignmentDate     DateTime   @default(now()) @map("assignment_date") @db.Timestamptz(6)
   assignmentReason   String?    @map("assignment_reason") @db.VarChar(100)
   status             String     @db.VarChar(32)
   denialCaseId       String     @map("denial_case_id") @db.Uuid
@@ -2298,11 +2301,11 @@ model AppealAssignment {
 
 model DenialCaseHistory {
   id              String     @id @default(uuid()) @db.Uuid
-  createdAt       DateTime   @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now())   @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now())   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt       DateTime?  @map("deleted_at") @db.Timestamptz(6)
-  createdBy       String     @map("created_by") @db.VarChar(128)
-  updatedBy       String     @map("updated_by") @db.VarChar(128)
+  createdBy       String @default("")     @map("created_by") @db.VarChar(128)
+  updatedBy       String @default("")     @map("updated_by") @db.VarChar(128)
   eventType       String     @map("event_type") @db.VarChar(100)
   fromStatus      String?    @map("from_status") @db.VarChar(50)
   toStatus        String?    @map("to_status") @db.VarChar(50)
@@ -2326,11 +2329,11 @@ model DenialCaseHistory {
 
 model HicalSubmission {
   id                  String     @id @default(uuid()) @db.Uuid
-  createdAt           DateTime   @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt           DateTime @default(now())   @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @default(now())   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt           DateTime?  @map("deleted_at") @db.Timestamptz(6)
-  createdBy           String     @map("created_by") @db.VarChar(128)
-  updatedBy           String     @map("updated_by") @db.VarChar(128)
+  createdBy           String @default("")     @map("created_by") @db.VarChar(128)
+  updatedBy           String @default("")     @map("updated_by") @db.VarChar(128)
   submissionReference String     @unique @map("submission_reference")
   submissionContent   Json       @map("submission_content")
   submittedAt         DateTime   @map("submitted_at") @db.Timestamptz(6)
@@ -2352,21 +2355,21 @@ model HicalSubmission {
 
 model AgentRun {
   id                String            @id @default(uuid()) @db.Uuid
-  createdAt         DateTime          @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now())          @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt         DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  createdBy         String            @map("created_by") @db.VarChar(128)
-  updatedBy         String            @map("updated_by") @db.VarChar(128)
+  createdBy         String @default("")            @map("created_by") @db.VarChar(128)
+  updatedBy         String @default("")            @map("updated_by") @db.VarChar(128)
   agent             String            @db.VarChar(32)
   mode              String            @db.VarChar(32)
   status            String            @db.VarChar(32)
   startedAt         DateTime?         @map("started_at") @db.Timestamptz(6)
   completedAt       DateTime?         @map("completed_at") @db.Timestamptz(6)
-  errorMessage      String            @map("error_message")
+  errorMessage      String            @default("") @map("error_message")
   executionMetadata Json              @map("execution_metadata")
-  modelProvider     String            @map("model_provider") @db.VarChar(64)
-  inputTokens       Int               @map("input_tokens")
-  outputTokens      Int               @map("output_tokens")
+  modelProvider     String            @default("") @map("model_provider") @db.VarChar(64)
+  inputTokens       Int               @default(0) @map("input_tokens")
+  outputTokens      Int               @default(0) @map("output_tokens")
   caseId            String?           @map("case_id") @db.Uuid
   tenantId          String            @map("tenant_id") @db.Uuid
   visitId           String?           @map("visit_id") @db.Uuid
@@ -2389,14 +2392,14 @@ model ModelInvocationLog {
   agent           String          @db.VarChar(32)
   model           String          @db.VarChar(32)
   promptVersion   String          @map("prompt_version")
-  inputTokens     Int             @map("input_tokens")
-  outputTokens    Int             @map("output_tokens")
-  cached          Boolean
+  inputTokens     Int             @default(0) @map("input_tokens")
+  outputTokens    Int             @default(0) @map("output_tokens")
+  cached          Boolean         @default(false)
   latencyMs       Int?            @map("latency_ms")
   guardrailAction String?         @map("guardrail_action")
   tokenized       Boolean
   requestRef      String?         @map("request_ref")
-  createdAt       DateTime        @map("created_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now())        @map("created_at") @db.Timestamptz(6)
   tenantId        String          @map("tenant_id") @db.Uuid
   agentDecisions  AgentDecision[]
   tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "model_invocation_log_tenant_id_8b537f2d_fk_tenant_id")
@@ -2416,7 +2419,7 @@ model AgentDecision {
   ruleCited         String?             @map("rule_cited")
   readinessScore    Int?                @map("readiness_score")
   inputsRef         Json                @map("inputs_ref")
-  createdAt         DateTime            @map("created_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())            @map("created_at") @db.Timestamptz(6)
   caseId            String?             @map("case_id") @db.Uuid
   tenantId          String              @map("tenant_id") @db.Uuid
   modelInvocationId String?             @map("model_invocation_id") @db.Uuid
@@ -2440,11 +2443,11 @@ model AgentDecision {
 
 model AIInvocation {
   id                 String            @id @default(uuid()) @db.Uuid
-  createdAt          DateTime          @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())          @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt          DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  createdBy          String            @map("created_by") @db.VarChar(128)
-  updatedBy          String            @map("updated_by") @db.VarChar(128)
+  createdBy          String @default("")            @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")            @map("updated_by") @db.VarChar(128)
   task               String            @db.VarChar(128)
   provider           String            @db.VarChar(64)
   modelIdentifier    String            @map("model_identifier") @db.VarChar(255)
@@ -2479,15 +2482,18 @@ model AIInvocation {
 
 model ShadowComparison {
   id            String       @id @default(uuid()) @db.Uuid
-  createdAt     DateTime     @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt     DateTime @default(now())     @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now())     @updatedAt @map("updated_at") @db.Timestamptz(6)
   humanDecision String       @map("human_decision")
   agentDecision String       @map("agent_decision")
   isDivergence  Boolean      @map("is_divergence")
-  resolved      Boolean
-  detectedAt    DateTime     @map("detected_at") @db.Timestamptz(6)
+  resolved      Boolean      @default(false)
+  detectedAt    DateTime @default(now())     @map("detected_at") @db.Timestamptz(6)
   caseId        String       @map("case_id") @db.Uuid
   tenantId      String       @map("tenant_id") @db.Uuid
+  payer         String       @default("")
+  agentId       String       @default("preauth") @map("agent_id")
+  procedureCode String?      @map("procedure_code")
   divergences   Divergence[]
   case          Case         @relation(fields: [caseId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shadow_comparison_case_id_b33fb16b_fk_case_id")
   tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "shadow_comparison_tenant_id_f9eab499_fk_tenant_id")
@@ -2501,14 +2507,14 @@ model ShadowComparison {
 
 model Divergence {
   id                 String                @id @default(uuid()) @db.Uuid
-  createdAt          DateTime              @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now())              @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @default(now())              @updatedAt @map("updated_at") @db.Timestamptz(6)
   agent              String
   payer              String
   status             String                @db.VarChar(32)
-  detectedAt         DateTime              @map("detected_at") @db.Timestamptz(6)
-  createdBy          String                @map("created_by") @db.VarChar(128)
-  updatedBy          String                @map("updated_by") @db.VarChar(128)
+  detectedAt         DateTime @default(now())              @map("detected_at") @db.Timestamptz(6)
+  createdBy          String @default("")                @map("created_by") @db.VarChar(128)
+  updatedBy          String @default("")                @map("updated_by") @db.VarChar(128)
   caseId             String                @map("case_id") @db.Uuid
   tenantId           String                @map("tenant_id") @db.Uuid
   shadowComparisonId String                @map("shadow_comparison_id") @db.Uuid
@@ -2531,7 +2537,7 @@ model DivergenceResolution {
   category           String
   notes              String
   rulesEngineChange  Boolean            @map("rules_engine_change")
-  resolvedAt         DateTime           @map("resolved_at") @db.Timestamptz(6)
+  resolvedAt         DateTime @default(now())           @map("resolved_at") @db.Timestamptz(6)
   divergenceId       String             @unique @map("divergence_id") @db.Uuid
   resolvedById       String             @map("resolved_by") @db.Uuid
   tenantId           String             @map("tenant_id") @db.Uuid
@@ -2553,13 +2559,15 @@ model DivergenceResolution {
 
 model GraduationCell {
   id        String   @id @default(uuid()) @db.Uuid
-  createdAt DateTime @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   agentId   String   @map("agent_id")
   payer     String
   mode      String   @db.VarChar(32)
   accuracy  Decimal  @db.Decimal(5, 2)
   cases     Int
+  holdUntilCases Int @default(0) @map("hold_until_cases")
+  demotedAt DateTime? @map("demoted_at") @db.Timestamptz(6)
   tenantId  String   @map("tenant_id") @db.Uuid
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "graduation_cell_tenant_id_61b1197c_fk_tenant_id")
 
@@ -2577,7 +2585,7 @@ model LearningEvent {
   detail    String
   impact    String?
   href      String?
-  createdAt DateTime @map("created_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   tenantId  String   @map("tenant_id") @db.Uuid
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "learning_event_tenant_id_820ae159_fk_tenant_id")
 
@@ -2590,8 +2598,8 @@ model LearningEvent {
 /// BRVR / regulatory / admission live in sibling tables. API CitationSource maps at the edge.
 model Rule {
   id                    String                 @id @default(uuid()) @db.Uuid
-  createdAt             DateTime               @map("created_at") @db.Timestamptz(6)
-  updatedAt             DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt             DateTime @default(now())               @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @default(now())               @updatedAt @map("updated_at") @db.Timestamptz(6)
   /// Prefer status=Retired + effectiveTo over hard delete.
   deletedAt             DateTime?              @map("deleted_at") @db.Timestamptz(6)
   code                  String
@@ -2607,8 +2615,8 @@ model Rule {
   addedFrom             String?                @map("added_from")
   effectiveFrom         DateTime?              @map("effective_from") @db.Date
   effectiveTo           DateTime?              @map("effective_to") @db.Date
-  createdBy             String                 @map("created_by") @db.VarChar(128)
-  updatedBy             String                 @map("updated_by") @db.VarChar(128)
+  createdBy             String @default("")                 @map("created_by") @db.VarChar(128)
+  updatedBy             String @default("")                 @map("updated_by") @db.VarChar(128)
   tenantId              String?                @map("tenant_id") @db.Uuid
   /// API RuleSelector.procedureCodes — empty = any procedure.
   procedureCodes        String[]               @default([]) @map("procedure_codes")
@@ -2636,13 +2644,13 @@ model RuleVersion {
   rulesetVersion    String            @map("ruleset_version")
   effectiveDate     DateTime          @map("effective_date") @db.Date
   definition        Json?
-  createdAt         DateTime          @map("created_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now())          @map("created_at") @db.Timestamptz(6)
   ruleId            String            @map("rule_id") @db.Uuid
   condition         String
   effectiveTo       DateTime?         @map("effective_to") @db.Date
   outcome           String            @db.VarChar(32)
-  publishedAt       DateTime          @map("published_at") @db.Timestamptz(6)
-  publishedBy       String            @map("published_by") @db.VarChar(128)
+  publishedAt       DateTime @default(now())          @map("published_at") @db.Timestamptz(6)
+  publishedBy       String @default("")            @map("published_by") @db.VarChar(128)
   reasonCode        String            @map("reason_code") @db.VarChar(64)
   text              String?
   rule_layer_result RuleLayerResult[]
@@ -2656,8 +2664,8 @@ model RuleVersion {
 
 model AdmissionRule {
   id         String   @id @default(uuid()) @db.Uuid
-  createdAt  DateTime @map("created_at") @db.Timestamptz(6)
-  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   code       String
   payer      String
   scope      String
@@ -2666,8 +2674,8 @@ model AdmissionRule {
   provenance String
   status     String   @db.VarChar(32)
   addedFrom  String?  @map("added_from")
-  createdBy  String   @map("created_by") @db.VarChar(128)
-  updatedBy  String   @map("updated_by") @db.VarChar(128)
+  createdBy  String @default("")   @map("created_by") @db.VarChar(128)
+  updatedBy  String @default("")   @map("updated_by") @db.VarChar(128)
   tenantId   String?  @map("tenant_id") @db.Uuid
   tenant     Tenant?  @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "admission_rule_tenant_id_1149b624_fk_tenant_id")
 
@@ -2700,7 +2708,7 @@ model Notification {
   detail    String
   href      String?
   unread    Boolean
-  createdAt DateTime @map("created_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   tenantId  String   @map("tenant_id") @db.Uuid
   userId    String   @map("user_id") @db.Uuid
   tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "notification_tenant_id_c55fb9f0_fk_tenant_id")
@@ -2752,7 +2760,7 @@ model DocumentAccessLog {
   userEmail  String   @map("user_email") @db.Citext
   action     String
   ip         String?  @db.Inet
-  occurredAt DateTime @map("occurred_at") @db.Timestamptz(6)
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
   documentId String   @map("document_id") @db.Uuid
   tenantId   String   @map("tenant_id") @db.Uuid
   document   Document @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "document_access_log_document_id_ebbb7785_fk_document_id")
@@ -2770,7 +2778,7 @@ model TokenVault {
   token      String
   valueEnc   Bytes     @map("value_enc")
   entityType String    @map("entity_type")
-  createdAt  DateTime  @map("created_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now())  @map("created_at") @db.Timestamptz(6)
   expiresAt  DateTime? @map("expires_at") @db.Timestamptz(6)
   tenantId   String    @map("tenant_id") @db.Uuid
   tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "token_vault_tenant_id_d249ce49_fk_tenant_id")
@@ -2783,11 +2791,11 @@ model TokenVault {
 
 model EdchCorrelation {
   id                   String               @id @default(uuid()) @db.Uuid
-  createdAt            DateTime             @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())             @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())             @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?            @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String               @map("created_by") @db.VarChar(128)
-  updatedBy            String               @map("updated_by") @db.VarChar(128)
+  createdBy            String @default("")               @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")               @map("updated_by") @db.VarChar(128)
   correlationId        String               @map("correlation_id")
   purpose              String               @db.VarChar(32)
   status               String               @db.VarChar(32)
@@ -2826,11 +2834,11 @@ model EdchCorrelation {
 
 model EdchInboundMessage {
   id                   String               @id @default(uuid()) @db.Uuid
-  createdAt            DateTime             @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now())             @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @default(now())             @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt            DateTime?            @map("deleted_at") @db.Timestamptz(6)
-  createdBy            String               @map("created_by") @db.VarChar(128)
-  updatedBy            String               @map("updated_by") @db.VarChar(128)
+  createdBy            String @default("")               @map("created_by") @db.VarChar(128)
+  updatedBy            String @default("")               @map("updated_by") @db.VarChar(128)
   messageId            String               @map("message_id")
   payloadSha256        String               @map("payload_sha256") @db.VarChar(64)
   source               String               @db.VarChar(16)
@@ -2861,8 +2869,8 @@ model EdchInboundMessage {
 
 model QuarantinedResource {
   id             String    @id @default(uuid()) @db.Uuid
-  createdAt      DateTime  @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now())  @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now())  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdBy      String    @default("") @map("created_by") @db.VarChar(128)
   updatedBy      String    @default("") @map("updated_by") @db.VarChar(128)
@@ -3108,7 +3116,7 @@ model OutboxEvent {
   payload   Json
   published Boolean  @default(false)
   createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -3126,7 +3134,7 @@ model PreauthReview {
   taskToken              String?  @map("task_token")
   reviewedAt             DateTime @default(now()) @map("reviewed_at")
   createdAt              DateTime @default(now()) @map("created_at")
-  updatedAt              DateTime @updatedAt @map("updated_at")
+  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at")
 
   tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   authorizationRequest AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -3149,7 +3157,7 @@ model PreauthOperation {
   startedAt      DateTime  @default(now()) @map("started_at")
   completedAt    DateTime? @map("completed_at")
   createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  updatedAt      DateTime @default(now())  @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -3211,7 +3219,7 @@ model IntegrationConnection {
   createdBy   String    @default("") @map("created_by") @db.VarChar(128)
   updatedBy   String    @default("") @map("updated_by") @db.VarChar(128)
   createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  updatedAt   DateTime @default(now())  @updatedAt @map("updated_at")
   deletedAt   DateTime? @map("deleted_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)

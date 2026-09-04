@@ -1,9 +1,8 @@
 import {
-  CaseStatus,
   DiagnosisType,
   EligibilityOutcome,
-  QueryStatus,
 } from '@prisma/client';
+import { CaseStatus, QueryStatus } from '../../../common/enums';
 import {
   assertCaseApproved,
   collectUpstreamBlockers,

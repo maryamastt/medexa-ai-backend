@@ -91,8 +91,10 @@ export class DemoAgentOrchestratorService {
     const facts = profile?.clinicalFacts;
     const serviceLine = kase.serviceLines[0];
     const serviceOrder = kase.serviceOrders[0];
-    const authRequest = serviceOrder?.authorizationRequest ?? null;
-    const missingDocs = authRequest?.documentRequirements?.filter((d) => d.state !== 'SATISFIED').length ?? 0;
+    const authRequest = Array.isArray(serviceOrder?.authorizationRequest)
+      ? serviceOrder.authorizationRequest[0] ?? null
+      : serviceOrder?.authorizationRequest ?? null;
+    const missingDocs = authRequest?.documentRequirements?.filter((d: { state: string }) => d.state !== 'SATISFIED').length ?? 0;
 
     const serviceDate = kase.visit?.registeredOn.toISOString().slice(0, 10) ?? new Date().toISOString().slice(0, 10);
     const evaluationResult = await this.medicalNecessity.evaluate({

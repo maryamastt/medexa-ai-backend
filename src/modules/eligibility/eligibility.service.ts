@@ -200,6 +200,7 @@ export class EligibilityService {
       await manager.getRepository(EligibilityCheck).update({ tenantId, visitId, isCurrent: true }, { isCurrent: false });
       const now = new Date();
       const check = manager.getRepository(EligibilityCheck).create({
+        id: randomUUID(),
         tenantId, visitId, coverageId: visit.coverageId, caseId: null, department: visit.department,
         outcome: EligibilityOutcome.BYPASSED, status: EligibilityProcessingStatus.COMPLETED,
         verificationMethod: 'emergency-bypass', networkStatus: NetworkStatus.UNKNOWN,
@@ -213,17 +214,22 @@ export class EligibilityService {
         benefitCategory: visit.benefitCategory, advisoryContext: {}, fhirRequestProjection: {}, fhirProjection: {},
         fhirCoverageEligibilityResponseId: null, operationId: randomUUID(), idempotencyKey: null,
         isCurrent: true, resolvedBy: null, resolutionNote: '', requestedAt: now, completedAt: now,
+        createdBy: actor.id, updatedBy: actor.id, createdAt: now, updatedAt: now,
       });
       await manager.getRepository(EligibilityCheck).save(check);
       const pendingItems = ELIGIBILITY_CHECK_TYPES.map((type) => manager.getRepository(EligibilityCheckItem).create({
+        id: randomUUID(),
         tenantId, eligibilityCheckId: check.id, checkType: type, result: EligibilityCheckResult.PENDING,
         ruleText: 'emergency_bypass', evidence: {}, failureReason: 'Retrospective payer verification required.',
+        createdBy: actor.id, updatedBy: actor.id, createdAt: now, updatedAt: now,
       }));
       await manager.getRepository(EligibilityCheckItem).save(pendingItems);
       await this.refreshFhir(check, visit, manager);
       const bypass = manager.getRepository(EligibilityBypass).create({
+        id: randomUUID(),
         tenantId, visitId, bypassCheckId: check.id, justification: justification.trim(), authorizedBy: actor.id,
-        reconciledAt: null, reconciliationCheckId: null, financialDisposition: '', financialNote: '',
+        bypassedAt: now, reconciledAt: null, reconciliationCheckId: null, financialDisposition: '', financialNote: '',
+        createdBy: actor.id, updatedBy: actor.id, createdAt: now, updatedAt: now,
       });
       await manager.getRepository(EligibilityBypass).save(bypass);
       visit.eligibilityState = persistVisitEligibilityState(EligibilityOutcome.BYPASSED) as EligibilityOutcome;
@@ -338,6 +344,7 @@ export class EligibilityService {
     await manager.getRepository(EligibilityCheck).update({ tenantId: visit.tenantId, visitId: visit.id, isCurrent: true }, { isCurrent: false });
     const now = new Date();
     const check = manager.getRepository(EligibilityCheck).create({
+      id: randomUUID(),
       tenantId: visit.tenantId, visitId: visit.id, coverageId: coverage.id, caseId: null, department: visit.department,
       outcome, status: processingStatus(outcome), verificationMethod: `${this.adapters.provider}:deterministic`,
       networkStatus: coverage.networkStatus, effectiveFrom: record?.coverageEffectiveFrom ?? null,
@@ -354,25 +361,32 @@ export class EligibilityService {
       fhirCoverageEligibilityResponseId: String(responseFhir.id), operationId, idempotencyKey,
       isCurrent: true, resolvedBy: null, resolutionNote: '', requestedAt: now,
       completedAt: outcome === EligibilityOutcome.PENDING ? null : now,
+      createdBy: '', updatedBy: '', createdAt: now, updatedAt: now,
     });
     await manager.getRepository(EligibilityCheck).save(check);
     await manager.getRepository(EligibilityCheckItem).save(decisions.map((item) => manager.getRepository(EligibilityCheckItem).create({
+      id: randomUUID(),
       tenantId: visit.tenantId, eligibilityCheckId: check.id, checkType: item.type, result: item.result,
       ruleText: item.rule, evidence: item.evidence, failureReason: item.failureReason ?? '',
+      createdBy: '', updatedBy: '', createdAt: now, updatedAt: now,
     })));
     if (record) {
       await manager.getRepository(EligibilityBenefit).save(manager.getRepository(EligibilityBenefit).create({
+        id: randomUUID(),
         tenantId: visit.tenantId, eligibilityCheckId: check.id, category: visit.benefitCategory || 'general',
         covered: benefit.covered === true, copayAed: benefit.copayAmount ?? null,
         coinsurancePct: benefit.coinsurancePercentage ?? null, limitAed: benefit.annualLimit ?? null,
         remainingAed: benefit.remainingAmount ?? null, note: 'Payer benefit snapshot',
         sourceReference: benefit.sourceReference ?? payer.referenceId,
+        createdBy: '', updatedBy: '', createdAt: now, updatedAt: now,
       }));
     }
     if (payer.records.length > 1) {
       await manager.getRepository(EligibilityCandidate).save(payer.records.map((_candidate, index) => manager.getRepository(EligibilityCandidate).create({
+        id: randomUUID(),
         tenantId: visit.tenantId, eligibilityCheckId: check.id, reference: `${payer.referenceId}:${index + 1}`,
         label: `Payer candidate ${index + 1}`, metadata: { candidateIndex: index + 1 },
+        createdBy: '', updatedBy: '', createdAt: now, updatedAt: now,
       })));
     }
     await this.createRouting(manager, visit, check);
@@ -386,19 +400,24 @@ export class EligibilityService {
 
   private async createRouting(manager: EntityManager, visit: Visit, check: EligibilityCheck): Promise<void> {
     const [route, status, reason] = routing(check);
+    const now = new Date();
     await manager.getRepository(EligibilityRoutingIntent).save(manager.getRepository(EligibilityRoutingIntent).create({
+      id: randomUUID(),
       tenantId: visit.tenantId, visitId: visit.id, eligibilityCheckId: check.id, route, status, reason,
       metadata: { outcome: check.outcome },
+      createdBy: '', updatedBy: '', createdAt: now, updatedAt: now,
     }));
     if ([EligibilityOutcome.NOT_ELIGIBLE, EligibilityOutcome.AMBIGUOUS].includes(check.outcome)) {
       const failed = await manager.getRepository(EligibilityCheckItem).find({
         where: { tenantId: visit.tenantId, eligibilityCheckId: check.id, result: EligibilityCheckResult.FAIL },
       });
       await manager.getRepository(EligibilityReview).save(manager.getRepository(EligibilityReview).create({
+        id: randomUUID(),
         tenantId: visit.tenantId, visitId: visit.id, eligibilityCheckId: check.id,
         reason: failed.length ? `Failed checks: ${failed.map((item) => item.checkType).join(', ')}` : 'Candidate ambiguity requires resolution.',
         priority: check.outcome === EligibilityOutcome.NOT_ELIGIBLE ? 'HIGH' : 'NORMAL', status: 'OPEN',
         reviewerId: null, decision: '', explanation: check.explanation, resolvedAt: null,
+        createdBy: '', updatedBy: '', createdAt: now, updatedAt: now,
       }));
     }
   }

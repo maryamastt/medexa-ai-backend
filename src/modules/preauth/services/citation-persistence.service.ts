@@ -25,15 +25,41 @@ export class CitationPersistenceService {
     let written = 0;
     for (const layer of layers) {
       for (const match of layer.matches) {
+        const rule =
+          (await this.prisma.db.rule.findFirst({
+            where: {
+              OR: [
+                { tenantId, code: match.code },
+                { tenantId: null, code: match.code },
+              ],
+            },
+            select: { id: true },
+          })) ??
+          (await this.prisma.db.rule.create({
+            data: {
+              tenantId,
+              code: match.code,
+              source: match.source ?? 'Medexa-Agent',
+              workflowStep: 'PREAUTH',
+              scope: 'procedure',
+              condition: match.code,
+              handling: match.handling,
+              provenance: 'citation-persistence',
+              status: 'Active',
+              createdBy: actor,
+              updatedBy: actor,
+            },
+            select: { id: true },
+          }));
+
         await this.prisma.db.ruleLayerResult.create({
           data: {
             tenantId,
             authorizationRequestId,
             layer: layer.layer,
             outcome: match.outcome,
-            sourceRegister: match.source,
-            ruleKey: match.code,
-            reason: match.handling,
+            reason: `${match.source ?? ''}:${match.code} — ${match.handling}`,
+            rule_id: rule.id,
             createdBy: actor,
             updatedBy: actor,
           },

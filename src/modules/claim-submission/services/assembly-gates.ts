@@ -1,7 +1,5 @@
 import {
-  CaseStatus,
   EligibilityOutcome,
-  QueryStatus,
   type Case,
   type Coverage,
   type Diagnosis,
@@ -11,6 +9,7 @@ import {
   type Visit,
   type Tpa,
 } from '@prisma/client';
+import { CaseStatus, QueryStatus } from '../../../common/enums';
 
 export type CaseAssemblyContext = Pick<
   Case,

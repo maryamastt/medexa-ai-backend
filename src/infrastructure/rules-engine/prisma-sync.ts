@@ -251,6 +251,8 @@ export class RulesPrismaSync implements OnModuleInit {
         outcome: version.outcome,
         reasonCode: version.reasonCode,
         text: version.text,
+        publishedAt: dateField(version.effectiveDate) ?? new Date(),
+        publishedBy: 'rules-engine-sync',
       },
       update: {
         effectiveTo: dateField(version.effectiveTo),

@@ -7,11 +7,11 @@
 import { randomUUID } from 'crypto';
 import { Decimal } from '@prisma/client/runtime/library';
 import {
-  CaseStatus,
   DiagnosisType,
   EligibilityOutcome,
   PrismaClient,
 } from '@prisma/client';
+import { CaseStatus } from '../src/common/enums';
 import { ClaimAssemblyService } from '../src/modules/claim-submission/services/claim-assembly.service';
 import { BrvrScrubService } from '../src/modules/claim-submission/services/brvr-scrub.service';
 

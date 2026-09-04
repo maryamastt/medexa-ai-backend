@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique } from 'typeorm';
 import { NetworkStatus } from '../../eligibility/eligibility.types';
 import { Patient } from './patient.entity';
 import { Payer } from './payer.entity';
@@ -73,9 +73,15 @@ export class Coverage {
   @Column({ name: 'fhir_coverage_id', type: 'text', nullable: true })
   fhirCoverageId: string | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @Column({ name: 'created_by', type: 'varchar', length: 128 })
+  createdBy: string;
+
+  @Column({ name: 'updated_by', type: 'varchar', length: 128 })
+  updatedBy: string;
+
+  @Column({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @Column({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 }

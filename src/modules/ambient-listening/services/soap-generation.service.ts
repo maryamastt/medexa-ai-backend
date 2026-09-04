@@ -179,16 +179,16 @@ export class SoapGenerationService {
         },
       });
 
-      await emitScribeOutboxEvent(tx, session.tenantId, 'scribe.note.generated', {
-        scribeSessionId: session.id,
-        consultationNoteId: noteRow.id,
-        encounterId: session.encounterId,
-        noteKind: 'SOAP',
-        stub: looksStub,
-        promptVersion: PROMPT_TEMPLATE_VERSION,
-      });
-
       return noteRow;
+    });
+
+    await emitScribeOutboxEvent(this.prisma, session.tenantId, 'scribe.note.generated', {
+      scribeSessionId: session.id,
+      consultationNoteId: note.id,
+      encounterId: session.encounterId,
+      noteKind: 'SOAP',
+      stub: looksStub,
+      promptVersion: PROMPT_TEMPLATE_VERSION,
     });
 
     this.logger.log(`[WP-29] SOAP note ${note.id} ready for review`);
@@ -293,20 +293,24 @@ export class SoapGenerationService {
   }
 
   async recordGenerationFailure(sessionId: string, reason: string) {
-    const session = await this.prisma.scribeSession.findFirst({
-      where: { id: sessionId, deletedAt: null },
-      select: { id: true, tenantId: true, encounterId: true },
-    });
-    if (!session) return;
+    try {
+      const session = await this.prisma.scribeSession.findFirst({
+        where: { id: sessionId, deletedAt: null },
+        select: { id: true, tenantId: true, encounterId: true },
+      });
+      if (!session) return;
 
-    await this.prisma.$transaction(async (tx) => {
-      await emitScribeOutboxEvent(tx, session.tenantId, 'scribe.failed', {
+      await emitScribeOutboxEvent(this.prisma, session.tenantId, 'scribe.failed', {
         scribeSessionId: session.id,
         encounterId: session.encounterId,
         stage: 'soap_generation',
         reason: reason.slice(0, 500),
       });
-    });
+    } catch (err) {
+      this.logger.warn(
+        `[WP-29] recordGenerationFailure skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     this.logger.warn(`[WP-29] SOAP generation failed session=${sessionId}: ${reason}`);
   }

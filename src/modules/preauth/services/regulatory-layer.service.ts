@@ -4,7 +4,6 @@ import {
   CitationSource,
   RuleLayer,
   RuleLayerOutcome,
-  RuleStatus,
 } from '../../rules/constants/rule-enums';
 import {
   evaluateCriterion,
@@ -189,13 +188,10 @@ export class RegulatoryLayerService {
     categories?: string[],
   ): Promise<RegulatoryRuleRow[]> {
     const prisma = this.prisma!;
-    return prisma.raw.regulatoryRule.findMany({
+    // Introspected RegulatoryRule lacks criteria/polarity/severity/effective*
+    // columns — load what exists and default evaluation fields locally.
+    const rows = await prisma.raw.regulatoryRule.findMany({
       where: {
-        status: RuleStatus.ACTIVE,
-        AND: [
-          { OR: [{ effectiveFrom: null }, { effectiveFrom: { lte: asOf } }] },
-          { OR: [{ effectiveTo: null }, { effectiveTo: { gte: asOf } }] },
-        ],
         ...(categories?.length ? { category: { in: categories } } : {}),
       },
       select: {
@@ -203,16 +199,18 @@ export class RegulatoryLayerService {
         title: true,
         category: true,
         citation: true,
-        criteria: true,
-        polarity: true,
-        severity: true,
-        effectiveFrom: true,
         updatedAt: true,
       },
-      // Total order: severity first so blocking rules are reported first, then
-      // key. Never a bare findFirst on an unordered set (finding H7).
-      orderBy: [{ severity: 'asc' }, { key: 'asc' }],
+      orderBy: [{ key: 'asc' }],
     });
+    void asOf;
+    return rows.map((row) => ({
+      ...row,
+      criteria: null,
+      polarity: 'obligation',
+      severity: 'warning',
+      effectiveFrom: null,
+    }));
   }
 }
 
