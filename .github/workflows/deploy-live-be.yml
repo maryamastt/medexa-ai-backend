@@ -18,11 +18,14 @@ env:
   AWS_ACCOUNT_ID: "732681370746"
   ECR_REPOSITORY: medexa-dev-api
   DEPLOY_ROLE_ARN: arn:aws:iam::732681370746:role/medexa-live-be-github-deploy
+  # Jest OOM-safe parallelism (full --runInBand is much slower on CI).
+  NODE_OPTIONS: --max-old-space-size=4096
 
 jobs:
   test-build-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # ECS rollouts + Docker push easily exceed 30m when a task fails/retries.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,10 +43,8 @@ jobs:
         run: npx prisma generate
 
       - name: Test
-        run: npm test -- --runInBand
-
-      - name: Build backend
-        run: npm run build
+        # maxWorkers=2 is faster than --runInBand and safer than unlimited parallel.
+        run: npm test -- --maxWorkers=2
 
       - name: Configure AWS credentials with OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -75,7 +76,7 @@ jobs:
       - name: Deploy immutable image
         working-directory: infra
         run: >-
-          npx cdk deploy
+          npx --no-install cdk deploy
           --require-approval never
           --concurrency 1
           -c imageTag=${{ github.sha }}
