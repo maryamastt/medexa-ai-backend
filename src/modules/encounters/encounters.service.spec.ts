@@ -9,11 +9,54 @@ import { Patient } from './entities/patient.entity';
 import { Visit } from './entities/visit.entity';
 
 describe('Visit creation contract', () => {
+  const visitRows: Visit[] = [];
+  const findVisit = async (
+    options?: { where?: Record<string, unknown> },
+  ): Promise<Visit | null> => {
+    const where = options?.where ?? {};
+    return visitRows.find((row) => Object.entries(where).every(([key, expected]) =>
+      (row as unknown as Record<string, unknown>)[key] === expected,
+    )) ?? null;
+  };
   const visits = {
-    findOne: jest.fn(),
+    findOne: jest.fn(findVisit),
+    findOneOrFail: jest.fn(async (options?: { where?: Record<string, unknown> }) => {
+      const found = await findVisit(options);
+      if (!found) throw new Error('Visit not found');
+      return found;
+    }),
     create: jest.fn((value: Partial<Visit>) => Object.assign(new Visit(), value, {
-      id: '00000000-0000-4000-8000-000000000004',
+      id: value.id ?? '00000000-0000-4000-8000-000000000004',
     })),
+    query: jest.fn(async (_sql: string, params: unknown[] = []) => {
+      const row = Object.assign(new Visit(), {
+        id: String(params[0]),
+        tenantId: String(params[1]),
+        patientId: String(params[2]),
+        coverageId: params[3] == null ? null : String(params[3]),
+        facilityId: String(params[4]),
+        department: String(params[5]),
+        departmentKey: String(params[6]),
+        visitType: params[7],
+        requestedCptCode: String(params[8]),
+        serviceDescription: String(params[9]),
+        benefitCategory: String(params[10]),
+        serviceContextSource: String(params[11]),
+        registeredOn: String(params[12]),
+        checkedInAt: new Date(String(params[13])),
+        checkedInBy: String(params[14]),
+        eligibilityState: params[15],
+        eligibilityReference: params[16],
+        bypassReason: params[17],
+        bypassReconciledAt: params[18],
+        closedAt: params[19],
+        createdBy: String(params[20]),
+        updatedBy: String(params[21]),
+        createdAt: new Date(String(params[22])),
+        updatedAt: new Date(String(params[23])),
+      });
+      visitRows.push(row);
+    }),
     save: jest.fn(async (value: Visit) => value),
   };
   const patients = { findOne: jest.fn() };
@@ -28,7 +71,7 @@ describe('Visit creation contract', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    visits.findOne.mockResolvedValue(null);
+    visitRows.length = 0;
     facilities.findOne.mockResolvedValue(Object.assign(new Facility(), {
       code: 'QA-FACILITY', tenantId: 'tenant-a', active: true,
     }));
@@ -63,7 +106,7 @@ describe('Visit creation contract', () => {
     expect(result.visit.requestedCptCode).toBe('99213');
     expect(result.visit.serviceDescription).toBe(description);
     expect(result.visit.serviceDescription).toHaveLength(586);
-    expect(visits.save).toHaveBeenCalledTimes(1);
+    expect(visits.query).toHaveBeenCalledTimes(1);
   });
 
   it('reuses an existing Visit for the same patient/department/CPT/day', async () => {
@@ -71,12 +114,14 @@ describe('Visit creation contract', () => {
       id: '00000000-0000-4000-8000-000000000099',
       tenantId: 'tenant-a',
       patientId: '00000000-0000-4000-8000-000000000001',
+      coverageId: '00000000-0000-4000-8000-000000000002',
       department: 'General Medicine',
       departmentKey: 'general medicine',
+      registeredOn: new Date().toISOString().slice(0, 10),
       requestedCptCode: '99213',
       serviceDescription: 'Established patient outpatient visit',
     });
-    visits.findOne.mockResolvedValue(existing);
+    visitRows.push(existing);
 
     const result = await service.create(
       'tenant-a',
@@ -94,12 +139,10 @@ describe('Visit creation contract', () => {
 
     expect(result.reused).toBe(true);
     expect(result.visit.id).toBe(existing.id);
-    expect(visits.save).not.toHaveBeenCalled();
+    expect(visits.query).not.toHaveBeenCalled();
   });
 
   it('creates a distinct Visit when department differs', async () => {
-    visits.findOne.mockResolvedValue(null);
-
     const result = await service.create(
       'tenant-a',
       '00000000-0000-4000-8000-000000000003',
@@ -120,7 +163,7 @@ describe('Visit creation contract', () => {
       }),
     );
     expect(result.reused).toBe(false);
-    expect(visits.save).toHaveBeenCalledTimes(1);
+    expect(visits.query).toHaveBeenCalledTimes(1);
   });
 
   it('rejects an oversized serviceType with a controlled 400 before persistence', async () => {
@@ -144,7 +187,7 @@ describe('Visit creation contract', () => {
 
     expect(caught).toBeInstanceOf(BadRequestException);
     expect((caught as BadRequestException).getStatus()).toBe(400);
-    expect(visits.save).not.toHaveBeenCalled();
+    expect(visits.query).not.toHaveBeenCalled();
   });
 });
 

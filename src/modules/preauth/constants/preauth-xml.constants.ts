@@ -17,6 +17,8 @@ export const PREAUTH_ACTIVITY_TYPE_CODE: Record<ActivityCodeSystem, string> = {
   [ActivityCodeSystem.CPT]: '3',
   [ActivityCodeSystem.DDC]: '5',
   [ActivityCodeSystem.DHA]: '8',
+  [ActivityCodeSystem.DHA_SERVICE]: '8',
+  [ActivityCodeSystem.HCPCS]: '3',
 };
 
 /** Drug / DDC barcode pattern → activity type 5 */

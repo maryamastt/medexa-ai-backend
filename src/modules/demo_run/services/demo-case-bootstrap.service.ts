@@ -1,10 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
-  CaseStatus,
   CaseSubmissionStatus,
   DiagnosisType,
   Prisma,
 } from '@prisma/client';
+import { CaseStatus } from '../../../common/enums';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
   DEMO_RUN_APP_USER_ID,

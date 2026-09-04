@@ -1,11 +1,11 @@
 import { Decimal } from '@prisma/client/runtime/client';
 import {
   ActivityCodeSystem,
-  CaseStatus,
   DiagnosisType,
   EncounterType,
   ResubmissionType,
 } from '@prisma/client';
+import { CaseStatus } from '../../../common/enums';
 import {
   claimSubmissionXml,
   fmtDhpoDateTime,

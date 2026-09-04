@@ -16,9 +16,16 @@ export type ProvenanceRow = {
   source: string;
   agent?: string | null;
   modelInvocationId?: string | null;
-  ruleIds: string[];
+  ruleIds: string[] | unknown;
   createdAt: Date;
 };
+
+function ruleIdList(ruleIds: string[] | unknown): string[] {
+  if (Array.isArray(ruleIds)) {
+    return ruleIds.filter((id): id is string => typeof id === 'string');
+  }
+  return [];
+}
 
 /** WP-40 — provenance → FHIR Provenance (read-only). */
 export function provenanceToFhir(row: ProvenanceRow): Record<string, unknown> {
@@ -31,7 +38,7 @@ export function provenanceToFhir(row: ProvenanceRow): Record<string, unknown> {
 
   const extensions = [
     tenantExtension(row.tenantId),
-    ...row.ruleIds.map((ruleId) => ({
+    ...ruleIdList(row.ruleIds).map((ruleId) => ({
       url: codesys.PROVENANCE_RULE_CITED_EXTENSION,
       valueString: ruleId,
     })),

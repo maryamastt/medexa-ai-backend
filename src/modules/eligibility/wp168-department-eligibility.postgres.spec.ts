@@ -35,6 +35,7 @@ import { EligibilityCheckItem } from './entities/eligibility-check-item.entity';
 import { EligibilityReview } from './entities/eligibility-review.entity';
 import { EligibilityRoutingIntent } from './entities/eligibility-routing-intent.entity';
 import { buildCaseEligibilityHandoff } from './services/eligibility-case-handoff';
+import { PrismaService } from '../../infrastructure/database/prisma.service';
 
 const runPostgres = Boolean(process.env.DATABASE_URL);
 const databaseTest = runPostgres ? describe : describe.skip;
@@ -65,18 +66,26 @@ databaseTest('WP-168 PostgreSQL department-scoped Eligibility', () => {
   };
 
   beforeAll(async () => {
-    for (const name of ['DEPLOYMENT_ENVIRONMENT', 'ELIGIBILITY_QA_MODE', 'PAYER_PROVIDER']) {
+    for (const name of ['DEPLOYMENT_ENVIRONMENT', 'ELIGIBILITY_QA_MODE', 'PAYER_PROVIDER', 'PRISMA_ENABLE_IN_JEST'] as const) {
       originalEnvironment[name] = process.env[name];
     }
     process.env.DEPLOYMENT_ENVIRONMENT = 'test';
     process.env.ELIGIBILITY_QA_MODE = 'true';
     process.env.PAYER_PROVIDER = 'mock';
+    // Nest PrismaService is disabled under Jest by default; WP-168 needs the
+    // canonical Visit sync path (EligibilityDownstreamHandoffService).
+    process.env.PRISMA_ENABLE_IN_JEST = 'true';
     app = await NestFactory.createApplicationContext(AppModule, { logger: false });
     dataSource = app.get(DataSource);
     eligibility = app.get(EligibilityService);
+    const prisma = app.get(PrismaService);
+    const prismaReady = await prisma.ensureConnected();
     try {
       await dataSource.query('SELECT 1 FROM users LIMIT 1');
-      schemaReady = true;
+      schemaReady = prismaReady;
+      if (!prismaReady) {
+        console.warn('[wp168] Prisma not connected — skipping DB tests');
+      }
     } catch {
       schemaReady = false;
       console.warn('[wp168] DATABASE_URL set but TypeORM schema missing — skipping DB tests');
@@ -273,25 +282,44 @@ async function seedOwnedFixture(
   opts: { runId: string; tenantSlug: string; payerCode: string; cognitoSub: string },
 ) {
   return dataSource.transaction(async (manager) => {
+    const now = new Date();
     const tenant = await manager.getRepository(Tenant).save(
       manager.getRepository(Tenant).create({
+        id: randomUUID(),
         name: `WP168 QA ${opts.runId}`,
         slug: opts.tenantSlug,
         status: 'ACTIVE',
+        createdAt: now,
+        updatedAt: now,
       }),
+    );
+    // Facility/Visit FKs reference Prisma `tenant`, while TypeORM Tenant maps to legacy `tenants`.
+    await manager.query(
+      `INSERT INTO tenant (id, name, slug, status, region, settings, created_at, updated_at)
+       VALUES ($1::uuid, $2, $3, $4, 'me-central-1', '{}'::jsonb, $5::timestamptz, $5::timestamptz)
+       ON CONFLICT (id) DO NOTHING`,
+      [tenant.id, tenant.name, tenant.slug, tenant.status, now.toISOString()],
     );
 
     let role = await manager.getRepository(Role).findOne({ where: { name: 'ELIGIBILITY_QA_ADMIN' } });
     if (!role) {
       role = await manager.getRepository(Role).save(
-        manager.getRepository(Role).create({ name: 'ELIGIBILITY_QA_ADMIN', isActive: true }),
+        manager.getRepository(Role).create({
+          id: randomUUID(),
+          name: 'ELIGIBILITY_QA_ADMIN',
+          isActive: true,
+        }),
       );
     }
     for (const name of ['eligibility:read', 'eligibility:run', 'eligibility:bypass'] as const) {
       let permission = await manager.getRepository(Permission).findOne({ where: { name } });
       if (!permission) {
         permission = await manager.getRepository(Permission).save(
-          manager.getRepository(Permission).create({ name, description: name }),
+          manager.getRepository(Permission).create({
+            id: randomUUID(),
+            name,
+            description: name,
+          }),
         );
       }
       const mapping = await manager.getRepository(RolePermission).findOne({
@@ -300,13 +328,14 @@ async function seedOwnedFixture(
       });
       if (!mapping) {
         await manager.getRepository(RolePermission).save(
-          manager.getRepository(RolePermission).create({ role, permission }),
+          manager.getRepository(RolePermission).create({ id: randomUUID(), role, permission }),
         );
       }
     }
 
     const user = await manager.getRepository(User).save(
       manager.getRepository(User).create({
+        id: randomUUID(),
         cognitoSub: opts.cognitoSub,
         email: `wp168.${opts.runId}@medexa.local`,
         firstName: 'WP168',
@@ -314,38 +343,73 @@ async function seedOwnedFixture(
         tenant,
         role,
         isActive: true,
+        createdAt: now,
+        updatedAt: now,
       }),
+    );
+    // Visit.checked_in_by FK references Prisma `app_user`, not legacy `users`.
+    await manager.query(
+      `INSERT INTO app_user (
+         id, tenant_id, cognito_sub, email, display_name, status, mfa_enabled,
+         created_by, updated_by, created_at, updated_at
+       ) VALUES (
+         $1::uuid, $2::uuid, $3, $4, $5, 'ACTIVE', false,
+         '', '', $6::timestamptz, $6::timestamptz
+       )
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        user.id,
+        tenant.id,
+        user.cognitoSub,
+        user.email,
+        `${user.firstName} ${user.lastName}`,
+        now.toISOString(),
+      ],
     );
 
     const facility = await manager.getRepository(Facility).save(
       manager.getRepository(Facility).create({
+        id: randomUUID(),
         tenantId: tenant.id,
         code: `WP168-FAC-${opts.runId}`,
         name: 'WP168 QA Facility',
         active: true,
+        createdAt: now,
+        updatedAt: now,
       }),
     );
 
     const payer = await manager.getRepository(Payer).save(
       manager.getRepository(Payer).create({
+        id: randomUUID(),
         payerCode: opts.payerCode,
         name: `Mock WP168 ${opts.runId}`,
+        type: 'INSURER',
         active: true,
+        createdAt: now,
+        updatedAt: now,
       }),
     );
 
     const patient = manager.getRepository(Patient).create({
+      id: randomUUID(),
       tenantId: tenant.id,
       mrn: `WP168-MRN-${opts.runId}`,
       dateOfBirth: '1990-01-01',
       gender: 'Male',
       fhirPatientId: null,
+      source: 'TEST',
+      createdBy: 'wp168',
+      updatedBy: 'wp168',
+      createdAt: now,
+      updatedAt: now,
     });
     patient.emiratesId = `784-1990-${opts.runId.replace(/[^0-9a-f]/gi, '0').padEnd(7, '0').slice(0, 7)}-1`;
     patient.fullName = `WP168 Patient ${opts.runId}`;
     const savedPatient = await manager.getRepository(Patient).save(patient);
 
     const coverage = manager.getRepository(Coverage).create({
+      id: randomUUID(),
       tenantId: tenant.id,
       patientId: savedPatient.id,
       patient: savedPatient,
@@ -360,6 +424,10 @@ async function seedOwnedFixture(
       referralRequired: false,
       status: 'ACTIVE',
       fhirCoverageId: null,
+      createdBy: 'wp168',
+      updatedBy: 'wp168',
+      createdAt: now,
+      updatedAt: now,
     });
     coverage.memberId = `WP168-MEM-${opts.runId}`;
     coverage.policyNumber = null;
@@ -368,6 +436,7 @@ async function seedOwnedFixture(
     const registeredOn = new Date().toISOString().slice(0, 10);
     const visitOrtho = await manager.getRepository(Visit).save(
       manager.getRepository(Visit).create({
+        id: randomUUID(),
         tenantId: tenant.id,
         patientId: savedPatient.id,
         patient: savedPatient,
@@ -382,17 +451,22 @@ async function seedOwnedFixture(
         benefitCategory: 'Evaluation and Management',
         serviceContextSource: 'MANUAL',
         registeredOn,
-        checkedInAt: new Date(),
+        checkedInAt: now,
         checkedInBy: user.id,
         eligibilityState: EligibilityOutcome.PENDING,
         eligibilityReference: null,
         bypassReason: null,
         bypassReconciledAt: null,
         closedAt: null,
+        createdBy: user.id,
+        updatedBy: user.id,
+        createdAt: now,
+        updatedAt: now,
       }),
     );
     const visitPhysio = await manager.getRepository(Visit).save(
       manager.getRepository(Visit).create({
+        id: randomUUID(),
         tenantId: tenant.id,
         patientId: savedPatient.id,
         patient: savedPatient,
@@ -407,13 +481,17 @@ async function seedOwnedFixture(
         benefitCategory: 'Medicine',
         serviceContextSource: 'MANUAL',
         registeredOn,
-        checkedInAt: new Date(),
+        checkedInAt: now,
         checkedInBy: user.id,
         eligibilityState: EligibilityOutcome.PENDING,
         eligibilityReference: null,
         bypassReason: null,
         bypassReconciledAt: null,
         closedAt: null,
+        createdBy: user.id,
+        updatedBy: user.id,
+        createdAt: now,
+        updatedAt: now,
       }),
     );
 
@@ -460,7 +538,9 @@ async function cleanupOwnedRows(
   await dataSource.getRepository(Patient).delete({ tenantId });
   await dataSource.getRepository(Facility).delete({ tenantId });
   await dataSource.getRepository(User).delete({ cognitoSub });
+  await dataSource.query(`DELETE FROM app_user WHERE cognito_sub = $1`, [cognitoSub]).catch(() => undefined);
   await dataSource.getRepository(Tenant).delete({ id: tenantId });
+  await dataSource.query(`DELETE FROM tenant WHERE id = $1::uuid`, [tenantId]).catch(() => undefined);
   await dataSource.getRepository(Payer).delete({ payerCode });
 }
 

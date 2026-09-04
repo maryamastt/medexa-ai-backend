@@ -1,10 +1,10 @@
 import { Decimal } from '@prisma/client/runtime/client';
 import {
   ActivityCodeSystem,
-  CaseStatus,
   DiagnosisType,
   EncounterType,
 } from '@prisma/client';
+import { CaseStatus } from '../../../common/enums';
 import { ClaimSubmissionService } from '../claim-submission.service';
 import { ClaimAssemblyService } from './claim-assembly.service';
 import {

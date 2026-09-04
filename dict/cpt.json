@@ -1,0 +1,290 @@
+[
+  {
+    "code": "82947",
+    "description": "Glucose; quantitative, blood (except reagent strip)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "72100",
+    "description": "Radiologic examination, spine, lumbosacral; 2 or 3 views",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "81000",
+    "description": "Urinalysis, by dip stick or tablet reagent for bilirubin, glucose, hemoglobin, ketones, leukocytes, nitrite, pH, protein, specific gravity, urobilinogen, any number of these constituents; non-automated, with microscopy",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "81001",
+    "description": "Urinalysis, by dip stick or tablet reagent for bilirubin, glucose, hemoglobin, ketones, leukocytes, nitrite, pH, protein, specific gravity, urobilinogen, any number of these constituents; automated, with microscopy",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "93306",
+    "description": "Echocardiography, transthoracic, real-time with image documentation (2D), includes M-mode recording, when performed, complete, with spectral Doppler echocardiography, and with color flow Doppler echocardiography",
+    "groupName": "Medicine",
+    "source": "fe-curated"
+  },
+  {
+    "code": "80053",
+    "description": "Comprehensive metabolic panel This panel must include the following: Albumin (82040), Bilirubin, total (82247), Calcium, total (82310), Carbon dioxide (bicarbonate) (82374), Chloride (82435), Creatinine (82565), Glucose (82947), Phosphatase, alkaline (84075), Potassium (84132), Protein, total (84155), Sodium (84295), Transferase, alanine amino (ALT) (SGPT) (84460), Transferase, aspartate amino (AST) (SGOT) (84450), Urea nitrogen (BUN) (84520)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "93000",
+    "description": "Electrocardiogram, routine ECG with at least 12 leads; with interpretation and report",
+    "groupName": "Medicine",
+    "source": "fe-curated"
+  },
+  {
+    "code": "83036",
+    "description": "Hemoglobin; glycosylated (A1C)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99215",
+    "description": "Office or other outpatient visit for the evaluation and management of an established patient, which requires at least 2 of these 3 key components: A comprehensive history; A comprehensive examination; Medical decision making of high complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of moderate to high severity. Physicians typically spend 40 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99214",
+    "description": "Office or other outpatient visit for the evaluation and management of an established patient, which requires at least 2 of these 3 key components: A detailed history; A detailed examination; Medical decision making of moderate complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of moderate to high severity. Physicians typically spend 25 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99211",
+    "description": "Office or other outpatient visit for the evaluation and management of an established patient, that may not require the presence of a physician. Usually, the presenting problem(s) are minimal. Typically, 5 minutes are spent performing or supervising these services.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "95806",
+    "description": "Sleep study, unattended, simultaneous recording of, heart rate, oxygen saturation, respiratory airflow, and respiratory effort (eg, thoracoabdominal movement)",
+    "groupName": "Medicine",
+    "source": "fe-curated"
+  },
+  {
+    "code": "84443",
+    "description": "Thyroid stimulating hormone (TSH)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99213",
+    "description": "Office or other outpatient visit for the evaluation and management of an established patient, which requires at least 2 of these 3 key components: An expanded problem focused history; An expanded problem focused examination; Medical decision making of low complexity. Counseling and coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of low to moderate severity. Physicians typically spend 15 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "80048",
+    "description": "Basic metabolic panel (Calcium, total) This panel must include the following: Calcium, total (82310), Carbon dioxide (82374), Chloride (82435), Creatinine (82565), Glucose (82947), Potassium (84132), Sodium (84295), Urea nitrogen (BUN) (84520)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "97140",
+    "description": "Manual therapy techniques (eg, mobilization/ manipulation, manual lymphatic drainage, manual traction), 1 or more regions, each 15 minutes",
+    "groupName": "Medicine",
+    "source": "fe-curated"
+  },
+  {
+    "code": "70450",
+    "description": "Computed tomography, head or brain; without contrast material",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99284",
+    "description": "Emergency department visit for the evaluation and management of a patient, which requires these 3 key components: A detailed history; A detailed examination; and Medical decision making of moderate complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of high severity, and require urgent evaluation by the physician but do not pose an immediate significant threat to life or physiologic function.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99283",
+    "description": "Emergency department visit for the evaluation and management of a patient, which requires these 3 key components: An expanded problem focused history; An expanded problem focused examination; and Medical decision making of moderate complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of moderate severity.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99285",
+    "description": "Emergency department visit for the evaluation and management of a patient, which requires these 3 key components within the constraints imposed by the urgency of the patient's clinical condition and/or mental status: A comprehensive history; A comprehensive examination; and Medical decision making of high complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of high severity and pose an immediate significant threat to life or physiologic function.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99282",
+    "description": "Emergency department visit for the evaluation and management of a patient, which requires these 3 key components: An expanded problem focused history; An expanded problem focused examination; and Medical decision making of low complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of low to moderate severity.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99281",
+    "description": "Emergency department visit for the evaluation and management of a patient, which requires these 3 key components: A problem focused history; A problem focused examination; and Straightforward medical decision making. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are self limited or minor.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "86140",
+    "description": "C-reactive protein;",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99212",
+    "description": "Office or other outpatient visit for the evaluation and management of an established patient, which requires at least 2 of these 3 key components: A problem focused history; A problem focused examination; Straightforward medical decision making. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are self limited or minor. Physicians typically spend 10 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "66984",
+    "description": "Extracapsular cataract removal with insertion of intraocular lens prosthesis (1 stage procedure), manual or mechanical technique (eg, irrigation and aspiration or phacoemulsification)",
+    "groupName": "Eye and Ocular Adnexa",
+    "source": "fe-curated"
+  },
+  {
+    "code": "10060",
+    "description": "Incision and drainage of abscess (eg, carbuncle, suppurative hidradenitis, cutaneous or subcutaneous abscess, cyst, furuncle, or paronychia); simple or single",
+    "groupName": "Integumentary system",
+    "source": "fe-curated"
+  },
+  {
+    "code": "29125",
+    "description": "Application of short arm splint (forearm to hand); static",
+    "groupName": "Musculoskeletal System",
+    "source": "fe-curated"
+  },
+  {
+    "code": "73630",
+    "description": "Radiologic examination, foot; complete, minimum of 3 views",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "72148",
+    "description": "Magnetic resonance (eg, proton) imaging, spinal canal and contents, lumbar; without contrast material",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "80061",
+    "description": "Lipid panel This panel must include the following: Cholesterol, serum, total (82465), Lipoprotein, direct measurement, high density cholesterol (HDL cholesterol) (83718), Triglycerides (84478)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "76700",
+    "description": "Ultrasound, abdominal, real time with image documentation; complete",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "12001",
+    "description": "Simple repair of superficial wounds of scalp, neck, axillae, external genitalia, trunk and/or extremities (including hands and feet); 2.5 cm or less",
+    "groupName": "Integumentary system",
+    "source": "fe-curated"
+  },
+  {
+    "code": "76805",
+    "description": "Ultrasound, pregnant uterus, real time with image documentation, fetal and maternal evaluation, after first trimester (> or = 14 weeks 0 days), transabdominal approach; single or first gestation",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "84450",
+    "description": "Transferase; aspartate amino (AST) (SGOT)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "73030",
+    "description": "Radiologic examination, shoulder; complete, minimum of 2 views",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "85025",
+    "description": "Blood count; complete (CBC), automated (Hgb, Hct, RBC, WBC and platelet count) and automated differential WBC count",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "85027",
+    "description": "Blood count; complete (CBC), automated (Hgb, Hct, RBC, WBC and platelet count)",
+    "groupName": "Pathology and Laboratory",
+    "source": "fe-curated"
+  },
+  {
+    "code": "97110",
+    "description": "Therapeutic procedure, 1 or more areas, each 15 minutes; therapeutic exercises to develop strength and endurance, range of motion and flexibility",
+    "groupName": "Medicine",
+    "source": "fe-curated"
+  },
+  {
+    "code": "74177",
+    "description": "Computed tomography, abdomen and pelvis; with contrast material(s)",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "43235",
+    "description": "Upper gastrointestinal endoscopy including esophagus, stomach, and either the duodenum and/or jejunum as appropriate; diagnostic, with or without collection of specimen(s) by brushing or washing (separate procedure)",
+    "groupName": "Digestive System",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99204",
+    "description": "Office or other outpatient visit for the evaluation and management of a new patient, which requires these 3 key components: A comprehensive history; A comprehensive examination; Medical decision making of moderate complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of moderate to high severity. Physicians typically spend 45 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99203",
+    "description": "Office or other outpatient visit for the evaluation and management of a new patient, which requires these 3 key components: A detailed history; A detailed examination; Medical decision making of low complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of moderate severity. Physicians typically spend 30 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99205",
+    "description": "Office or other outpatient visit for the evaluation and management of a new patient, which requires these 3 key components: A comprehensive history; A comprehensive examination; Medical decision making of high complexity. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of moderate to high severity. Physicians typically spend 60 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "99202",
+    "description": "Office or other outpatient visit for the evaluation and management of a new patient, which requires these 3 key components: An expanded problem focused history; An expanded problem focused examination; Straightforward medical decision making. Counseling and/or coordination of care with other providers or agencies are provided consistent with the nature of the problem(s) and the patient's and/or family's needs. Usually, the presenting problem(s) are of low to moderate severity. Physicians typically spend 20 minutes face-to-face with the patient and/or family.",
+    "groupName": "Evaluation and Management",
+    "source": "fe-curated"
+  },
+  {
+    "code": "20610",
+    "description": "Arthrocentesis, aspiration and/or injection; major joint or bursa (eg, shoulder, hip, knee joint, subacromial bursa)",
+    "groupName": "Musculoskeletal System",
+    "source": "fe-curated"
+  },
+  {
+    "code": "71046",
+    "description": "Radiologic examination, chest; 2 views",
+    "groupName": "Radiology",
+    "source": "fe-curated"
+  },
+  {
+    "code": "95910",
+    "description": "Nerve conduction studies; 7-8 studies",
+    "groupName": "Medicine",
+    "source": "fe-curated"
+  },
+  {
+    "code": "62323",
+    "description": "lnjection(s), of diagnostic or therapeutic substance(s) (eg, anesthetic, antispasmodic, opioid, steroid, other solution), not including neurolytic substances, including needle or catheter placement, interlaminar epidural or subarachnoid, lumbar or sacral (caudal); with imaging guidance (ie, fluoroscopy or CT)",
+    "groupName": "Nervous System",
+    "source": "fe-curated"
+  }
+]

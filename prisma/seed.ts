@@ -1,603 +1,232 @@
 /**
- * FE demo seed — tenant, auth user, patient, coverage, draft claims (CLM-1009/1020/1024).
- * Idempotent: safe to run multiple times.
+ * Minimal local foundation seed — Tenant, Facility, AppUser (clinician), Patient, Encounter.
+ * Idempotent via stable UUIDs + upsert. No CPT/ICD/DRG dictionary rows.
  *
- * Run: npm run seed
- *
- * Note: Supabase `patient` / `coverage` lack plaintext emirates_id / member_id columns
- * that exist in prisma/schema.prisma. Clinical rows are upserted via Prisma $executeRaw
- * against the live columns (encrypted + hash). Auth tables use TypeORM (users/tenants).
+ * Run:
+ *   npm run prisma:seed
+ *   npm run seed
+ *   npx prisma db seed
  */
 import 'dotenv/config';
-import {
-  PrismaClient,
-} from '@prisma/client';
+import { EncounterType, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
-import { DataSource } from 'typeorm';
-import {
-  encryptField,
-  hashValue,
-} from '../src/modules/patients/utils/emirates-id.util';
-import { Tenant as AuthTenant } from '../src/modules/accounts/entities/tenant.entity';
-import { User as AuthUser } from '../src/modules/accounts/entities/user.entity';
-import { Role } from '../src/modules/accounts/entities/role.entity';
-import { Permission } from '../src/modules/accounts/entities/permission.entity';
-import { RolePermission } from '../src/modules/accounts/entities/role-permission.entity';
+import { encryptPhi } from '../src/infrastructure/database/phi-crypto';
+import { hashValue } from '../src/modules/patients/utils/emirates-id.util';
 
-const TENANT_ID = 'ac946e7c-2d90-4443-941a-4c7f45258bc4';
-const TENANT_SLUG = 'fe-demo';
-const TENANT_NAME = 'FE Demo Tenant';
-const USER_SUB = 'test-dev-user';
-const PATIENT_ID = 'a11a1111-1111-4111-8111-111111111111';
-const COVERAGE_ID = 'b22b2222-2222-4222-8222-222222222222';
-const APP_USER_ID = 'c33c3333-3333-4333-8333-333333333333';
-const EMIRATES_ID = '784-1995-6667778-0';
-const PATIENT_NAME = 'Yousef Al Shamsi';
-const PAYER_CODE = 'NEXTCARE';
-const MEMBER_ID = 'MLG-71330';
-
-const CLAIMS = [
-  {
-    caseId: '15463a8d-493f-48df-9879-65c79b86e335',
-    claimId: 'CLM-1009',
-    encounterId: 'd44d4444-4444-4444-8444-444444444009',
-    visitId: 'e55e5555-5555-4555-8555-555555555009',
-    noteId: 'f66f6666-6666-4666-8666-666666666009',
-    submissionId: '17717717-1717-4171-8171-171717171009',
-    clinicianId: 'DHA-P-1234567',
-    netAed: 150,
-  },
-  {
-    caseId: '39ce8ed3-618a-489d-9b8f-5737fa4e0d56',
-    claimId: 'CLM-1020',
-    encounterId: 'd44d4444-4444-4444-8444-444444444020',
-    visitId: 'e55e5555-5555-4555-8555-555555555020',
-    noteId: 'f66f6666-6666-4666-8666-666666666020',
-    submissionId: '17717717-1717-4171-8171-171717171020',
-    clinicianId: 'DHA-P-1234567',
-    netAed: 150,
-  },
-  {
-    caseId: '20fd1674-3d9b-48f9-9ab5-f9e85dc9d080',
-    claimId: 'CLM-1024',
-    encounterId: 'd44d4444-4444-4444-8444-444444444024',
-    visitId: 'e55e5555-5555-4555-8555-555555555024',
-    noteId: 'f66f6666-6666-4666-8666-666666666024',
-    submissionId: '17717717-1717-4171-8171-171717171024',
-    clinicianId: 'DR-BAD',
-    netAed: 150,
-  },
-] as const;
+/** Stable IDs so local API tests can hard-reference them. */
+export const SEED = {
+  tenantId: '11111111-1111-4111-8111-111111111111',
+  facilityId: '22222222-2222-4222-8222-222222222222',
+  clinicianId: '33333333-3333-4333-8333-333333333333',
+  patientId: '44444444-4444-4444-8444-444444444444',
+  encounterId: '55555555-5555-4555-8555-555555555555',
+  tenantSlug: 'local-dev',
+  tenantName: 'Local Dev Clinic Tenant',
+  facilityCode: 'LOCAL-CLINIC-001',
+  facilityName: 'Local Dev Outpatient Clinic',
+  clinicianEmail: 'clinician.fake@medexa.local',
+  clinicianSub: 'local-dev-clinician',
+  clinicianDisplayName: 'Dr Fake Clinician',
+  /** Clearly synthetic Emirates ID — not a real person. */
+  emiratesId: '784-1990-0000001-9',
+  patientMrn: 'MRN-LOCAL-FAKE-001',
+  patientName: 'TEST Patient LocalDev',
+} as const;
 
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgresql://medexa:medexa@localhost:5432/medexa';
 const pool = new Pool({ connectionString: databaseUrl });
 const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
-function phiBytes(value: string): Buffer {
-  return encryptField(value);
-}
+const ACTOR = 'prisma-seed';
 
-function authDataSource(): DataSource {
-  return new DataSource({
-    type: 'postgres',
-    url: process.env.DATABASE_URL,
-    entities: [AuthTenant, AuthUser, Role, Permission, RolePermission],
-    synchronize: true,
-    logging: false,
-  });
-}
-
-async function ensureDictCodes(): Promise<void> {
-  await prisma.$executeRaw`
-    INSERT INTO dict_cpt (code, description, active)
-    VALUES ('99213', 'Office visit, established patient', true)
-    ON CONFLICT (code) DO UPDATE SET description = EXCLUDED.description, active = true
-  `;
-  await prisma.$executeRaw`
-    INSERT INTO dict_icd10cm (code, description, active)
-    VALUES ('J02.9', 'Acute pharyngitis, unspecified', true)
-    ON CONFLICT (code) DO UPDATE SET description = EXCLUDED.description, active = true
-  `;
-}
-
-async function ensurePrismaTenant(): Promise<void> {
-  await prisma.$executeRaw`
-    INSERT INTO tenant (id, name, slug, facility_license, status, region, settings, created_at, updated_at)
-    VALUES (
-      ${TENANT_ID}::uuid,
-      ${TENANT_NAME},
-      ${TENANT_SLUG},
-      'DHA-F-0001009',
-      'ACTIVE',
-      'me-central-1',
-      '{}'::jsonb,
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      name = EXCLUDED.name,
-      slug = EXCLUDED.slug,
-      status = EXCLUDED.status,
-      updated_at = NOW()
-  `;
-  console.log(`tenant ${TENANT_ID}`);
-}
-
-async function ensureAuthUser(): Promise<void> {
-  const ds = authDataSource();
-  await ds.initialize();
-  try {
-    const tenantRepo = ds.getRepository(AuthTenant);
-    let tenant = await tenantRepo.findOne({ where: { id: TENANT_ID } });
-    if (!tenant) {
-      tenant = tenantRepo.create({
-        id: TENANT_ID,
-        name: TENANT_NAME,
-        slug: TENANT_SLUG,
-        status: 'ACTIVE',
-      });
-    } else {
-      Object.assign(tenant, { name: TENANT_NAME, slug: TENANT_SLUG, status: 'ACTIVE' });
-    }
-    await tenantRepo.save(tenant);
-
-    const roleRepo = ds.getRepository(Role);
-    let role = await roleRepo.findOne({ where: { name: 'FE_DEMO_USER' } });
-    if (!role) {
-      role = await roleRepo.save(roleRepo.create({ name: 'FE_DEMO_USER', isActive: true }));
-    } else if (!role.isActive) {
-      role.isActive = true;
-      await roleRepo.save(role);
-    }
-
-    const userRepo = ds.getRepository(AuthUser);
-    let user = await userRepo.findOne({ where: { cognitoSub: USER_SUB } });
-    if (!user) {
-      user = userRepo.create({
-        cognitoSub: USER_SUB,
-        email: 'fe-demo@medexa.local',
-        firstName: 'FE',
-        lastName: 'Demo',
-        tenant,
-        role,
-        isActive: true,
-      });
-    } else {
-      Object.assign(user, {
-        email: 'fe-demo@medexa.local',
-        firstName: 'FE',
-        lastName: 'Demo',
-        tenant,
-        role,
-        isActive: true,
-      });
-    }
-    await userRepo.save(user);
-    console.log(`auth user ${USER_SUB}`);
-  } finally {
-    await ds.destroy();
-  }
-}
-
-async function ensureAppUser(): Promise<void> {
-  await prisma.$executeRaw`
-    INSERT INTO app_user (
-      id, tenant_id, cognito_sub, email, display_name, status,
-      mfa_enabled, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${APP_USER_ID}::uuid,
-      ${TENANT_ID}::uuid,
-      ${USER_SUB},
-      'fe-demo@medexa.local',
-      'FE Demo User',
-      'ACTIVE',
-      false,
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (cognito_sub) DO UPDATE SET
-      tenant_id = EXCLUDED.tenant_id,
-      email = EXCLUDED.email,
-      display_name = EXCLUDED.display_name,
-      status = EXCLUDED.status,
-      updated_at = NOW()
-  `;
-}
-
-async function ensurePayer(): Promise<string> {
-  const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
-    `INSERT INTO payer (id, payer_code, name, license, type, active, created_at, updated_at)
-     VALUES (gen_random_uuid(), $1, $2, $3, 'INSURANCE', true, NOW(), NOW())
-     ON CONFLICT (payer_code) DO UPDATE SET name = EXCLUDED.name, active = true, updated_at = NOW()
-     RETURNING id::text AS id`,
-    PAYER_CODE,
-    'NextCare',
-    'INS-NC-001',
-  );
-  // ON CONFLICT RETURNING returns the row; if some PG versions don't, select fallback
-  if (rows[0]?.id) return rows[0].id;
-  const found = await prisma.$queryRawUnsafe<{ id: string }[]>(
-    `SELECT id::text AS id FROM payer WHERE payer_code = $1 LIMIT 1`,
-    PAYER_CODE,
-  );
-  return found[0].id;
-}
-
-async function ensurePatient(): Promise<void> {
-  const emiratesIdHash = hashValue(EMIRATES_ID);
-  const emiratesEnc = phiBytes(EMIRATES_ID);
-  const nameEnc = phiBytes(PATIENT_NAME);
-
-  await prisma.$executeRaw`
-    INSERT INTO patient (
-      id, tenant_id, mrn, emirates_id_enc, emirates_id_hash, full_name_enc,
-      gender, nationality, source, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${PATIENT_ID}::uuid,
-      ${TENANT_ID}::uuid,
-      'MRN-FE-YOUSEF',
-      ${emiratesEnc},
-      ${emiratesIdHash},
-      ${nameEnc},
-      'Male',
-      'AE',
-      'SCRIBE',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (tenant_id, emirates_id_hash) DO UPDATE SET
-      mrn = EXCLUDED.mrn,
-      emirates_id_enc = EXCLUDED.emirates_id_enc,
-      full_name_enc = EXCLUDED.full_name_enc,
-      gender = EXCLUDED.gender,
-      nationality = EXCLUDED.nationality,
-      updated_at = NOW()
-  `;
-  console.log(`patient ${PATIENT_NAME} (${EMIRATES_ID})`);
-}
-
-async function ensureCoverage(payerId: string): Promise<void> {
-  const memberIdHash = hashValue(MEMBER_ID);
-  const memberEnc = phiBytes(MEMBER_ID);
-
-  await prisma.$executeRaw`
-    INSERT INTO coverage (
-      id, tenant_id, payer_id, patient_id, member_id_enc, member_id_hash,
-      plan_name, network_status, status, effective_from, effective_to,
-      created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${COVERAGE_ID}::uuid,
-      ${TENANT_ID}::uuid,
-      ${payerId}::uuid,
-      ${PATIENT_ID}::uuid,
-      ${memberEnc},
-      ${memberIdHash},
-      'Gold',
-      'IN_NETWORK',
-      'ACTIVE',
-      DATE '2026-01-01',
-      DATE '2026-12-31',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (tenant_id, payer_id, member_id_hash) DO UPDATE SET
-      patient_id = EXCLUDED.patient_id,
-      member_id_enc = EXCLUDED.member_id_enc,
-      plan_name = EXCLUDED.plan_name,
-      network_status = EXCLUDED.network_status,
-      status = EXCLUDED.status,
-      updated_at = NOW()
-  `;
-  console.log(`coverage ${PAYER_CODE} member=${MEMBER_ID}`);
-}
-
-async function ensureClaim(
-  demo: (typeof CLAIMS)[number],
-  payerId: string,
-): Promise<void> {
+async function seedTenant() {
   const now = new Date();
-
-  await prisma.$executeRaw`
-    INSERT INTO encounter (
-      id, tenant_id, patient_id, facility_id, clinician_id, encounter_type,
-      start_at, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${demo.encounterId}::uuid,
-      ${TENANT_ID}::uuid,
-      ${PATIENT_ID}::uuid,
-      'DHA-F-0001009',
-      ${demo.clinicianId},
-      'Outpatient',
-      ${now},
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      patient_id = EXCLUDED.patient_id,
-      clinician_id = EXCLUDED.clinician_id,
-      updated_at = NOW()
-  `;
-
-  await prisma.$executeRaw`
-    INSERT INTO visit (
-      id, tenant_id, patient_id, coverage_id, facility_id, department, department_key,
-      visit_type, registered_on, requested_cpt_code, service_description, benefit_category,
-      service_context_source, checked_in_at, checked_in_by, eligibility_state,
-      created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${demo.visitId}::uuid,
-      ${TENANT_ID}::uuid,
-      ${PATIENT_ID}::uuid,
-      ${COVERAGE_ID}::uuid,
-      'DHA-F-0001009',
-      'General Medicine',
-      'general-medicine',
-      'SCHEDULED',
-      CURRENT_DATE,
-      '99213',
-      'Office visit — FE demo',
-      'Evaluation and Management',
-      'MANUAL',
-      ${now},
-      ${APP_USER_ID}::uuid,
-      'Eligible',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      patient_id = EXCLUDED.patient_id,
-      coverage_id = EXCLUDED.coverage_id,
-      eligibility_state = EXCLUDED.eligibility_state,
-      updated_at = NOW()
-  `;
-
-  await prisma.$executeRaw`
-    INSERT INTO consultation_note (
-      id, tenant_id, visit_id, encounter_id, note_kind, status,
-      created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${demo.noteId}::uuid,
-      ${TENANT_ID}::uuid,
-      ${demo.visitId}::uuid,
-      ${demo.encounterId}::uuid,
-      'CONSULTATION',
-      'DRAFT',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (id) DO UPDATE SET updated_at = NOW()
-  `;
-
-  await prisma.$executeRaw`
-    INSERT INTO "case" (
-      id, tenant_id, case_ref, payer_id, coverage_id, visit_id, patient_id, encounter_id,
-      status, submission_status, consultation_note_id, service_summary, workflow_step,
-      risk_level, readiness_score, agent_decision, agent_explanation, sla_minutes_remaining,
-      near_breach, shadow_mode, review_status, decision_status, billing_status, payment_status,
-      eligibility_reference, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${demo.caseId}::uuid,
-      ${TENANT_ID}::uuid,
-      ${demo.claimId},
-      ${payerId}::uuid,
-      ${COVERAGE_ID}::uuid,
-      ${demo.visitId}::uuid,
-      ${PATIENT_ID}::uuid,
-      ${demo.encounterId}::uuid,
-      'Approved',
-      'NotReady',
-      ${demo.noteId}::uuid,
-      'Office visit — FE demo',
-      'ELIGIBILITY',
-      'LOW',
-      85,
-      'APPROVE',
-      'FE demo seed case',
-      120,
-      false,
-      false,
-      'PENDING',
-      'PENDING',
-      'NOT_STARTED',
-      'NOT_DUE',
-      '',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      case_ref = EXCLUDED.case_ref,
-      patient_id = EXCLUDED.patient_id,
-      coverage_id = EXCLUDED.coverage_id,
-      status = 'Approved',
-      updated_at = NOW()
-  `;
-
-  await prisma.$executeRaw`
-    INSERT INTO diagnosis (
-      id, tenant_id, case_id, encounter_id, code, description, type, is_primary, ordinal,
-      created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      gen_random_uuid(),
-      ${TENANT_ID}::uuid,
-      ${demo.caseId}::uuid,
-      ${demo.encounterId}::uuid,
-      'J02.9',
-      'Acute pharyngitis, unspecified',
-      'Principal',
-      true,
-      1,
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (case_id, ordinal) DO UPDATE SET
-      code = EXCLUDED.code,
-      description = EXCLUDED.description,
-      encounter_id = EXCLUDED.encounter_id,
-      updated_at = NOW()
-  `;
-
-  await prisma.$executeRaw`
-    INSERT INTO service_line (
-      id, tenant_id, case_id, activity_id, code, code_system, description, quantity,
-      net_aed, clinician_id, auth_required, doc_ready, diagnosis_refs, auth_decision,
-      requested_amount_aed, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      gen_random_uuid(),
-      ${TENANT_ID}::uuid,
-      ${demo.caseId}::uuid,
-      ${`ACT-${demo.claimId}`},
-      '99213',
-      'CPT',
-      'Office visit',
-      1,
-      ${demo.netAed},
-      ${demo.clinicianId},
-      false,
-      true,
-      '[]'::jsonb,
-      'PENDING',
-      ${demo.netAed},
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (case_id, activity_id) DO UPDATE SET
-      net_aed = EXCLUDED.net_aed,
-      requested_amount_aed = EXCLUDED.requested_amount_aed,
-      clinician_id = EXCLUDED.clinician_id,
-      doc_ready = true,
-      updated_at = NOW()
-  `;
-
-  // ClaimSubmission.status Scrubbing + scrub_flags=0 → API DRAFT
-  await prisma.$executeRaw`
-    INSERT INTO claim_submission (
-      id, tenant_id, case_id, claim_id, payer_id, gross_aed, patient_share_aed, net_aed,
-      status, scrub_flags, disposition_flag, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${demo.submissionId}::uuid,
-      ${TENANT_ID}::uuid,
-      ${demo.caseId}::uuid,
-      ${demo.claimId},
-      ${payerId}::uuid,
-      ${demo.netAed},
-      0,
-      ${demo.netAed},
-      'Scrubbing',
-      0,
-      'PRODUCTION',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (tenant_id, claim_id) DO UPDATE SET
-      case_id = EXCLUDED.case_id,
-      status = EXCLUDED.status,
-      scrub_flags = 0,
-      gross_aed = EXCLUDED.gross_aed,
-      net_aed = EXCLUDED.net_aed,
-      updated_at = NOW()
-  `;
-
-  console.log(`seeded ${demo.claimId} (case Approved, submission DRAFT/Scrubbing)`);
+  const tenant = await prisma.tenant.upsert({
+    where: { id: SEED.tenantId },
+    create: {
+      id: SEED.tenantId,
+      name: SEED.tenantName,
+      slug: SEED.tenantSlug,
+      status: 'ACTIVE',
+      facilityLicense: 'DHA-F-LOCAL-0001',
+      region: 'me-central-1',
+      settings: { seed: true, env: 'local' },
+      createdAt: now,
+      updatedAt: now,
+    },
+    update: {
+      name: SEED.tenantName,
+      slug: SEED.tenantSlug,
+      status: 'ACTIVE',
+      facilityLicense: 'DHA-F-LOCAL-0001',
+      region: 'me-central-1',
+      settings: { seed: true, env: 'local' },
+    },
+  });
+  console.log(`tenant  ${tenant.id}  slug=${tenant.slug}`);
+  return tenant;
 }
 
-async function verify(): Promise<void> {
-  const patients = await prisma.$queryRawUnsafe<{ id: string; mrn: string }[]>(
-    `SELECT id::text AS id, mrn FROM patient
-     WHERE tenant_id = $1::uuid AND emirates_id_hash = $2`,
-    TENANT_ID,
-    hashValue(EMIRATES_ID),
-  );
-  const cases = await prisma.$queryRawUnsafe<
-    { case_ref: string; status: string; patient_id: string }[]
-  >(
-    `SELECT case_ref, status::text AS status, patient_id::text AS patient_id
-     FROM "case"
-     WHERE tenant_id = $1::uuid AND case_ref = ANY($2::text[])`,
-    TENANT_ID,
-    CLAIMS.map((c) => c.claimId),
-  );
-  const submissions = await prisma.$queryRawUnsafe<
-    { claim_id: string; status: string; scrub_flags: number; gross_aed: string }[]
-  >(
-    `SELECT claim_id, status::text AS status, scrub_flags, gross_aed::text AS gross_aed
-     FROM claim_submission
-     WHERE tenant_id = $1::uuid AND claim_id = ANY($2::text[])
-     ORDER BY claim_id`,
-    TENANT_ID,
-    CLAIMS.map((c) => c.claimId),
-  );
+async function seedFacility(tenantId: string) {
+  const now = new Date();
+  const facility = await prisma.facility.upsert({
+    where: {
+      uniq_facility_tenant_code: { tenantId, code: SEED.facilityCode },
+    },
+    create: {
+      id: SEED.facilityId,
+      tenantId,
+      code: SEED.facilityCode,
+      name: SEED.facilityName,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+    update: {
+      name: SEED.facilityName,
+      active: true,
+    },
+  });
+  console.log(`facility ${facility.id}  code=${facility.code}`);
+  return facility;
+}
 
-  console.log('verify patient:', patients[0] ? `${PATIENT_NAME} (${patients[0].mrn})` : 'missing');
-  console.log('verify cases:', cases);
-  console.log('verify claim_submissions:', submissions);
-  console.log(
-    'apiStatus map: Scrubbing+scrub_flags=0 → DRAFT',
-  );
+async function seedClinician(tenantId: string) {
+  const now = new Date();
+  const user = await prisma.appUser.upsert({
+    where: { cognitoSub: SEED.clinicianSub },
+    create: {
+      id: SEED.clinicianId,
+      tenantId,
+      cognitoSub: SEED.clinicianSub,
+      email: SEED.clinicianEmail,
+      displayName: SEED.clinicianDisplayName,
+      status: 'ACTIVE',
+      mfaEnabled: false,
+      createdBy: ACTOR,
+      updatedBy: ACTOR,
+      createdAt: now,
+      updatedAt: now,
+    },
+    update: {
+      tenantId,
+      email: SEED.clinicianEmail,
+      displayName: SEED.clinicianDisplayName,
+        status: 'ACTIVE',
+      updatedBy: ACTOR,
+    },
+  });
+  console.log(`appUser ${user.id}  email=${user.email}`);
+  return user;
+}
+
+async function seedPatient(tenantId: string) {
+  const now = new Date();
+  const emiratesIdHash = hashValue(SEED.emiratesId);
+  const emiratesIdEnc = encryptPhi(SEED.emiratesId);
+  const fullNameEnc = encryptPhi(SEED.patientName);
+
+  if (!emiratesIdEnc || !fullNameEnc) {
+    throw new Error('Failed to encrypt synthetic patient PHI for seed');
+  }
+
+  const existing = await prisma.patient.findUnique({
+    where: {
+      uniq_patient_tenant_emirates_id_hash: { tenantId, emiratesIdHash },
+    },
+  });
+
+  const patient = existing
+    ? await prisma.patient.update({
+        where: { id: existing.id },
+        data: {
+          mrn: SEED.patientMrn,
+          emiratesIdEnc,
+          fullNameEnc,
+          emiratesId: SEED.emiratesId,
+          fullName: SEED.patientName,
+          gender: 'Unknown',
+          nationality: 'AE',
+          source: 'SEED',
+          dateOfBirth: new Date('1990-01-15'),
+          contactEmail: 'patient.fake@medexa.local',
+          updatedBy: ACTOR,
+        },
+      })
+    : await prisma.patient.create({
+        data: {
+          id: SEED.patientId,
+          tenantId,
+          mrn: SEED.patientMrn,
+          emiratesIdEnc,
+          emiratesIdHash,
+          fullNameEnc,
+          emiratesId: SEED.emiratesId,
+          fullName: SEED.patientName,
+          gender: 'Unknown',
+          nationality: 'AE',
+          source: 'SEED',
+          dateOfBirth: new Date('1990-01-15'),
+          contactEmail: 'patient.fake@medexa.local',
+          createdBy: ACTOR,
+          updatedBy: ACTOR,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+  console.log(`patient ${patient.id}  mrn=${patient.mrn}`);
+  return patient;
+}
+
+async function seedEncounter(tenantId: string) {
+  const now = new Date();
+  const encounter = await prisma.encounter.upsert({
+    where: { id: SEED.encounterId },
+    create: {
+      id: SEED.encounterId,
+      tenantId,
+      facilityId: SEED.facilityId,
+      patientId: SEED.patientId,
+      clinicianId: SEED.clinicianId,
+      encounterType: EncounterType.Outpatient,
+      startAt: now,
+      createdBy: ACTOR,
+      updatedBy: ACTOR,
+      createdAt: now,
+      updatedAt: now,
+    },
+    update: {
+      tenantId,
+      facilityId: SEED.facilityId,
+      patientId: SEED.patientId,
+      clinicianId: SEED.clinicianId,
+      encounterType: EncounterType.Outpatient,
+      updatedBy: ACTOR,
+    },
+  });
+  console.log(`encounter ${encounter.id}  type=${encounter.encounterType}`);
+  return encounter;
 }
 
 async function main(): Promise<void> {
-  await prisma.$connect();
-  await ensureDictCodes();
-  await ensurePrismaTenant();
-  await ensureAuthUser();
-  await ensureAppUser();
-  const payerId = await ensurePayer();
-  await ensurePatient();
-  await ensureCoverage(payerId);
-  for (const demo of CLAIMS) {
-    await ensureClaim(demo, payerId);
-  }
-  await verify();
-  console.log('Seed complete, all test data seeded');
-
-  if (process.env.RCM_PRODUCTION_MOCK_SEED === 'true') {
-    const { seedRcmEligibilityProductionMock } = await import(
-      '../src/modules/eligibility/qa/rcm-eligibility-production-mock.seed'
-    );
-    const rcm = await seedRcmEligibilityProductionMock(prisma);
-    console.log(
-      'RCM Eligibility production-mock subset loaded:',
-      rcm.scenarios.map((s) => `${s.rcmReference}=${s.outcome}`).join(', '),
-    );
-  } else {
-    console.log(
-      'RCM Eligibility production-mock skipped (set RCM_PRODUCTION_MOCK_SEED=true to load 001/002/025/026)',
-    );
-  }
+  console.log(`Seeding foundation data → ${databaseUrl.replace(/:[^:@/]+@/, ':***@')}`);
+  const tenant = await seedTenant();
+  await seedFacility(tenant.id);
+  await seedClinician(tenant.id);
+  await seedPatient(tenant.id);
+  await seedEncounter(tenant.id);
+  console.log('Foundation seed complete (tenant, facility, clinician, patient, encounter).');
 }
 
+const isDirectRun =
+  typeof require !== 'undefined' &&
+  typeof module !== 'undefined' &&
+  require.main === module;
+
+if (isDirectRun) {
 main()
   .catch((err) => {
     console.error(err);
@@ -607,3 +236,4 @@ main()
     await prisma.$disconnect();
     await pool.end();
   });
+}

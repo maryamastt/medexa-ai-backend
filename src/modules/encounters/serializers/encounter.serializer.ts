@@ -47,6 +47,8 @@ export const API_CODE_SYSTEM_TO_DB: Record<string, ActivityCodeSystem> = {
 export const DB_CODE_SYSTEM_TO_API: Record<ActivityCodeSystem, string> = {
   [ActivityCodeSystem.CPT]: 'CPT',
   [ActivityCodeSystem.DHA]: 'DHA-SERVICE',
+  [ActivityCodeSystem.DHA_SERVICE]: 'DHA-SERVICE',
+  [ActivityCodeSystem.HCPCS]: 'HCPCS',
   [ActivityCodeSystem.DDC]: 'DDC',
 };
 
@@ -83,7 +85,7 @@ function serializeServiceLine(line: ServiceLine & { observations: ActivityObserv
     id: line.id,
     activityId: line.activityId || line.id,
     code: line.code,
-    codeSystem: DB_CODE_SYSTEM_TO_API[line.codeSystem],
+    codeSystem: DB_CODE_SYSTEM_TO_API[line.codeSystem as ActivityCodeSystem] ?? line.codeSystem,
     description: line.description,
     quantity: Number(line.quantity.toString()),
     net: Number(line.netAed.toString()),

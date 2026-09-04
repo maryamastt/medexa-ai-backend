@@ -48,7 +48,9 @@ async function main(): Promise<void> {
 
   try {
     await prisma.$connect();
-    const result = await seedEligibilityQaCanonicalIdentity(prisma);
+    const result = await seedEligibilityQaCanonicalIdentity(
+      prisma as unknown as import('./eligibility-qa-canonical-identity.seeder').EligibilityQaCanonicalPrisma,
+    );
     process.stdout.write(
       `Eligibility QA canonical identity seed ready: ${JSON.stringify(result)}\n`,
     );

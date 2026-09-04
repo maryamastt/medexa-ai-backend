@@ -1,12 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   MaxLength,
   Min,
 } from 'class-validator';
+import { ScribeLocale } from '../ambient-listening.enums';
 
 /** Optional body when finalizing WP-28 transcription. */
 export class CompleteTranscriptionDto {
@@ -36,4 +38,9 @@ export class CompleteTranscriptionDto {
   @IsString()
   @MaxLength(128)
   audioContentType?: string;
+
+  @ApiPropertyOptional({ enum: ScribeLocale })
+  @IsOptional()
+  @IsIn(Object.values(ScribeLocale))
+  locale?: ScribeLocale;
 }

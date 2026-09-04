@@ -85,9 +85,51 @@ function isNullOperator(value: unknown): boolean {
 
 function memoryRepo<T extends object>(target: new () => T, initial: T[] = []) {
   const rows = [...initial];
+  const findOne = async (options: { where?: Record<string, unknown> }) => {
+    const where = options.where ?? {};
+    return rows.find((row) => Object.entries(where).every(([key, expected]) => {
+      const actual = (row as Record<string, unknown>)[key];
+      if (isNullOperator(expected)) return actual == null;
+      return actual === expected;
+    })) ?? null;
+  };
   return {
     rows,
     create: (value: Partial<T>) => Object.assign(new target(), value),
+    query: async (_sql: string, params: unknown[] = []) => {
+      const row = Object.assign(new target(), {
+        id: params[0],
+        tenantId: params[1],
+        patientId: params[2],
+        coverageId: params[3],
+        facilityId: params[4],
+        department: params[5],
+        departmentKey: params[6],
+        visitType: params[7],
+        requestedCptCode: params[8],
+        serviceDescription: params[9],
+        benefitCategory: params[10],
+        serviceContextSource: params[11],
+        registeredOn: params[12],
+        checkedInAt: new Date(String(params[13])),
+        checkedInBy: params[14],
+        eligibilityState: params[15],
+        eligibilityReference: params[16],
+        bypassReason: params[17],
+        bypassReconciledAt: params[18],
+        closedAt: params[19],
+        createdBy: params[20],
+        updatedBy: params[21],
+        createdAt: new Date(String(params[22])),
+        updatedAt: new Date(String(params[23])),
+      }) as T;
+      rows.push(row);
+    },
+    findOneOrFail: async (options: { where?: Record<string, unknown> }) => {
+      const found = await findOne(options);
+      if (!found) throw new Error('Entity not found');
+      return found;
+    },
     save: async (value: T) => {
       const row = value as T & { id?: string };
       if (!row.id) row.id = `visit-${rows.length + 1}`;
@@ -95,14 +137,7 @@ function memoryRepo<T extends object>(target: new () => T, initial: T[] = []) {
       if (index >= 0) rows[index] = value; else rows.push(value);
       return value;
     },
-    findOne: async (options: { where?: Record<string, unknown> }) => {
-      const where = options.where ?? {};
-      return rows.find((row) => Object.entries(where).every(([key, expected]) => {
-        const actual = (row as Record<string, unknown>)[key];
-        if (isNullOperator(expected)) return actual == null;
-        return actual === expected;
-      })) ?? null;
-    },
+    findOne,
     find: async () => rows,
   };
 }

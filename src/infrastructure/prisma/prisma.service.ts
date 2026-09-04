@@ -76,7 +76,11 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   }
 
   get enabled(): boolean {
-    return isDatabaseConfigured(this.databaseSettings) && !process.env.JEST_WORKER_ID;
+    const allowInJest = process.env.PRISMA_ENABLE_IN_JEST === 'true';
+    return (
+      isDatabaseConfigured(this.databaseSettings) &&
+      (!process.env.JEST_WORKER_ID || allowInJest)
+    );
   }
 
   /** True when Prisma is connected and tenantId is a UUID (safe for @db.Uuid columns). */
@@ -91,6 +95,13 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     }
     // Do not block Nest boot / ALB health checks on RDS IAM connect latency.
     void this.connect();
+  }
+
+  /** Await a live Prisma client (idempotent). Used by postgres acceptance suites. */
+  async ensureConnected(): Promise<boolean> {
+    if (!this.enabled) return false;
+    if (!this.client) await this.connect();
+    return this.client != null;
   }
 
   private async connect(): Promise<void> {

@@ -10,11 +10,21 @@ import { TranscribeService } from '../../../infrastructure/transcribe/transcribe
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { S3ClientService } from '../../../infrastructure/storage/s3.client';
 import {
+  ScribeLocale,
   ScribeSessionStatus,
   ScribeSessionType,
 } from '../ambient-listening.enums';
 import { CompleteTranscriptionDto } from '../dto/complete-transcription.dto';
 import { ScribeAudioService } from './scribe-audio.service';
+import { SoapGenerationService } from './soap-generation.service';
+import { CodingSuggestionService } from './coding-suggestion.service';
+import {
+  assertConsentReference,
+  assertEncounterOpenForScribe,
+  assertNoActiveScribeSession,
+  assertVisitEligibleForScribe,
+} from './scribe-session-guards';
+import { packTranscriptRaw, TranscriptSegment, unpackTranscriptRaw } from './transcript-storage';
 
 const STREAM_TTL_SECONDS = 3600;
 
@@ -25,6 +35,8 @@ const STREAM_TTL_SECONDS = 3600;
 @Injectable()
 export class TranscriptionService {
   private readonly logger = new Logger(TranscriptionService.name);
+  /** Session locale until DB column is approved (WP-28). */
+  private readonly sessionLocales = new Map<string, ScribeLocale>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -32,6 +44,8 @@ export class TranscriptionService {
     private readonly s3: S3ClientService,
     private readonly scribeAudio: ScribeAudioService,
     private readonly transcribe: TranscribeService,
+    private readonly soap: SoapGenerationService,
+    private readonly coding: CodingSuggestionService,
   ) {}
 
   async initializeStreamingSession(params: {
@@ -40,12 +54,24 @@ export class TranscriptionService {
     patientId: string;
     clinicianId: string;
     sessionType: ScribeSessionType;
+    consentReference: string;
+    locale: ScribeLocale;
   }) {
-    const { tenantId, encounterId, patientId, clinicianId, sessionType } =
-      params;
+    const {
+      tenantId,
+      encounterId,
+      patientId,
+      clinicianId,
+      sessionType,
+      consentReference,
+      locale,
+    } = params;
+
+    assertConsentReference(consentReference);
 
     const encounter = await this.prisma.encounter.findFirst({
       where: { id: encounterId, deletedAt: null },
+      include: { visit: true },
     });
     if (!encounter) {
       throw new NotFoundException(`Encounter ${encounterId} not found`);
@@ -58,6 +84,18 @@ export class TranscriptionService {
         'patientId does not match encounter.patientId',
       );
     }
+
+    assertEncounterOpenForScribe(encounter.attestedAt);
+    assertVisitEligibleForScribe(encounter.visit);
+
+    const activeSession = await this.prisma.scribeSession.findFirst({
+      where: {
+        encounterId,
+        status: ScribeSessionStatus.ACTIVE,
+        deletedAt: null,
+      },
+    });
+    assertNoActiveScribeSession(activeSession);
 
     const streamToken = randomUUID();
     const streamExpiresAt = new Date(Date.now() + STREAM_TTL_SECONDS * 1000);
@@ -76,18 +114,18 @@ export class TranscriptionService {
       },
     });
 
+    this.sessionLocales.set(session.id, locale);
+
     this.logger.log(
-      `[WP-28] Scribe session ${session.id} started for encounter=${encounterId}`,
+      `[WP-28] Scribe session ${session.id} started encounter=${encounterId} locale=${locale} consent=${consentReference.trim()}`,
     );
 
     return {
-      status: ScribeSessionStatus.ACTIVE,
-      data: {
-        sessionId: session.id,
-        streamToken,
-        transcriptionEndpoint: this.getTranscriptionEndpoint(session.id),
-        expiresIn: STREAM_TTL_SECONDS,
-      },
+      sessionId: session.id,
+      streamUrl: this.buildStreamUrl(session.id),
+      streamToken,
+      expiresAt: streamExpiresAt.toISOString(),
+      locale,
     };
   }
 
@@ -136,7 +174,7 @@ export class TranscriptionService {
       contentType: body?.audioContentType,
     });
 
-    const stt = await this.finalizeSTT(sessionId, body, assembled);
+    const stt = await this.finalizeSTT(sessionId, body, assembled, session.id);
     const cleaned = this.cleanTranscript(stt.transcript);
     const audioBucketKey =
       assembled?.s3Uri ??
@@ -144,10 +182,19 @@ export class TranscriptionService {
         ? await this.s3.getObjectKeyHint(assembled.s3Key)
         : null);
 
+    const transcriptRaw = stt.segments?.length
+      ? packTranscriptRaw({
+          v: 1,
+          text: stt.transcript,
+          segments: stt.segments,
+          locale: stt.locale,
+        })
+      : stt.transcript;
+
     const updated = await this.prisma.scribeSession.update({
       where: { id: session.id },
       data: {
-        transcriptRaw: stt.transcript,
+        transcriptRaw,
         transcriptCleaned: cleaned,
         audioBucketKey,
         audioDurationSeconds: stt.duration,
@@ -159,6 +206,7 @@ export class TranscriptionService {
     });
 
     this.scribeAudio.clearSession(session.id);
+    this.sessionLocales.delete(session.id);
 
     this.logger.log(
       `[WP-28] Transcription complete session=${sessionId} chars=${cleaned.length}`,
@@ -196,6 +244,17 @@ export class TranscriptionService {
     }
 
     const note = session.consultationNotes[0] ?? null;
+    const soapNote = note
+      ? await this.soap.getSoapNotePresentation(sessionId)
+      : null;
+    const aiProvenance = await this.soap.getAiProvenance(sessionId);
+    const codingSuggestions = await this.coding.getCodingSuggestions(sessionId);
+    const unpacked = unpackTranscriptRaw(session.transcriptRaw);
+    const locale =
+      unpacked.locale ??
+      this.sessionLocales.get(session.id) ??
+      ScribeLocale.EN;
+
     return {
       data: {
         sessionId: session.id,
@@ -203,24 +262,16 @@ export class TranscriptionService {
         patientId: session.patientId,
         sessionType: session.sessionType,
         status: session.status,
-        transcript: session.transcriptCleaned,
+        locale,
+        transcript: session.transcriptCleaned ?? unpacked.text,
+        transcriptSegments: unpacked.segments,
         audioBucketKey: session.audioBucketKey,
         audioDurationSeconds: session.audioDurationSeconds,
         startedAt: session.startedAt,
         completedAt: session.completedAt,
-        soapNote: note
-          ? {
-              id: note.id,
-              status: note.status,
-              sections: note.sections.map((s) => ({
-                section: s.section,
-                structured: s.structured,
-              })),
-              isAttested: note.status === 'SIGNED',
-              signedAt: note.signedAt,
-            }
-          : null,
-        codingSuggestions: null,
+        soapNote,
+        aiProvenance,
+        codingSuggestions,
       },
     };
   }
@@ -257,6 +308,20 @@ export class TranscriptionService {
     return session;
   }
 
+  private buildStreamUrl(sessionId: string): string {
+    const explicit = this.config.get<string>('STT_STREAM_URL');
+    if (explicit) {
+      return explicit.replace('{sessionId}', sessionId);
+    }
+    const path = this.getTranscriptionEndpoint(sessionId);
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      return path;
+    }
+    const base =
+      this.config.get<string>('API_PUBLIC_BASE_URL')?.replace(/\/$/, '') || '';
+    return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+  }
+
   private getTranscriptionEndpoint(sessionId: string): string {
     const template =
       this.config.get<string>('STT_STREAM_ENDPOINT') ||
@@ -271,18 +336,27 @@ export class TranscriptionService {
     assembled: Awaited<
       ReturnType<ScribeAudioService['assembleRecording']>
     > | null,
+    dbSessionId: string,
   ): Promise<{
     transcript: string;
     duration: number;
     confidence: number;
     transcribed: boolean;
+    segments?: TranscriptSegment[];
+    locale: ScribeLocale;
   }> {
+    const locale =
+      body?.locale ??
+      this.sessionLocales.get(dbSessionId) ??
+      ScribeLocale.EN;
+
     if (body?.transcriptOverride?.trim()) {
       return {
         transcript: body.transcriptOverride.trim(),
         duration: body?.durationSeconds ?? 0,
         confidence: 1,
         transcribed: false,
+        locale,
       };
     }
 
@@ -291,6 +365,7 @@ export class TranscriptionService {
         sessionId,
         mediaUri: assembled.s3Uri,
         mediaFormat: assembled.mediaFormat,
+        locale,
       });
       if (result?.transcript?.trim()) {
         return {
@@ -298,6 +373,8 @@ export class TranscriptionService {
           duration: body?.durationSeconds ?? 0,
           confidence: result.confidence,
           transcribed: !result.stub,
+          segments: result.segments,
+          locale,
         };
       }
     }
@@ -319,6 +396,7 @@ export class TranscriptionService {
       duration: body?.durationSeconds ?? 120,
       confidence: 0.85,
       transcribed: false,
+      locale,
     };
   }
 

@@ -485,18 +485,23 @@ export class PreauthService {
 
       const items = orders
         .filter((order) => {
-          if (!opts.includeNeedsAssess && !order.authorizationRequest) return false;
+          const auth = Array.isArray(order.authorizationRequest)
+            ? order.authorizationRequest[0]
+            : order.authorizationRequest;
+          if (!opts.includeNeedsAssess && !auth) return false;
           if (
             opts.reviewStatus &&
-            order.authorizationRequest &&
-            order.authorizationRequest.reviewStatus !== opts.reviewStatus
+            auth &&
+            auth.reviewStatus !== opts.reviewStatus
           ) {
             return false;
           }
           return true;
         })
         .map((order) => {
-          const auth = order.authorizationRequest;
+          const auth = Array.isArray(order.authorizationRequest)
+            ? order.authorizationRequest[0]
+            : order.authorizationRequest;
           const payerCode =
             order.visit?.coverage?.payer?.payerCode ??
             order.visit?.coverage?.payer?.name ??
@@ -645,12 +650,17 @@ export class PreauthService {
           description: o.description,
           authRequirement: o.authRequirement,
           releaseState: o.releaseState,
-          authorization: o.authorizationRequest
-            ? serializeAuthorizationRequest({
-                ...o.authorizationRequest,
-                serviceOrder: o,
-              })
-            : null,
+          authorization: (() => {
+            const auth = Array.isArray(o.authorizationRequest)
+              ? o.authorizationRequest[0]
+              : o.authorizationRequest;
+            return auth
+              ? serializeAuthorizationRequest({
+                  ...auth,
+                  serviceOrder: o,
+                })
+              : null;
+          })(),
         })),
       };
     });
