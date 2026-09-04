@@ -246,7 +246,7 @@ describe('Group D FHIR (WP-32/33/35/37/39/40/41)', () => {
         action: 'CLAIM_ASSEMBLED',
         actor: 'system',
         detail: 'ok',
-        sequence: BigInt(2),
+        sequence: 2,
         contentHash: 'abc',
         prevHash: 'def',
         createdAt: new Date('2026-01-01'),

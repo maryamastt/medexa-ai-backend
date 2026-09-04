@@ -182,6 +182,12 @@ describe('assembly-gates (WP-71)', () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     };
-    expect(openDocumentationQueryBlockers(baseCase({ documentationQueries: [q] }))).toHaveLength(1);
+    expect(
+      openDocumentationQueryBlockers(
+        baseCase({
+          documentationQueries: [q as CaseAssemblyContext['documentationQueries'][number]],
+        }),
+      ),
+    ).toHaveLength(1);
   });
 });

@@ -24,7 +24,7 @@ export class AuditEventWriter {
       where: { tenantId },
       orderBy: [{ sequence: 'desc' }, { createdAt: 'desc' }],
     });
-    const sequence = (prev?.sequence ?? 0n) + 1n;
+    const sequence = (prev?.sequence ?? 0) + 1;
     const prevHash = prev?.contentHash ?? null;
     const payload = `${tenantId}|${sequence}|${input.action}|${input.actor}|${input.detail ?? ''}|${prevHash ?? ''}`;
     const contentHash = createHash('sha256').update(payload).digest('hex');

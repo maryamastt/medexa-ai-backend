@@ -1074,8 +1074,8 @@ export class ReconciliationRepository {
       const caseRef = row.case
         ? this.mapCase(row.case, row.payer.payerCode)
         : null;
-      const variance = row.variances
-        ? this.mapVariance(row.variances)
+      const variance = row.variances?.[0]
+        ? this.mapVariance(row.variances[0])
         : null;
       const exceptions = row.exceptions.map((e) => this.mapException(e));
       return { recon, remittance, caseRef, variance, exceptions };
@@ -1110,9 +1110,9 @@ export class ReconciliationRepository {
       const cases = reconRows
         .filter((r) => r.case)
         .map((r) => this.mapCase(r.case!, r.payer.payerCode));
-      const variances = reconRows
-        .filter((r) => r.variances)
-        .map((r) => this.mapVariance(r.variances!));
+      const variances = reconRows.flatMap((r) =>
+        r.variances.map((v) => this.mapVariance(v)),
+      );
       const exceptions = reconRows.flatMap((r) =>
         r.exceptions.map((e) => this.mapException(e)),
       );

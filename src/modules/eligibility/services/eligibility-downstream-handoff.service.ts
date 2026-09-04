@@ -363,7 +363,7 @@ export class EligibilityDownstreamHandoffService {
           tenantId: input.tenantId,
           visitId: input.visitId,
           deletedAt: null,
-          authorizationRequest: { some: {} },
+          authorizationRequest: { isNot: null },
         },
         include: {
           authorizationRequest: true,
@@ -382,23 +382,20 @@ export class EligibilityDownstreamHandoffService {
       }
 
       for (const order of orders) {
-        const auths = Array.isArray(order.authorizationRequest)
-          ? order.authorizationRequest
-          : order.authorizationRequest
-            ? [order.authorizationRequest]
-            : [];
-        for (const auth of auths) {
-          if (this.authorizationProvesEligibilityCheck(auth.topFactors, input)) {
-            return {
-              ...base,
-              route: 'PREAUTH',
-              status: 'READY',
-              authorizationRequestId: auth.id,
-              reused: true,
-              reason:
-                'Existing AuthorizationRequest provenance matches current EligibilityCheck.',
-            };
-          }
+        const auth = order.authorizationRequest;
+        if (
+          auth &&
+          this.authorizationProvesEligibilityCheck(auth.topFactors, input)
+        ) {
+          return {
+            ...base,
+            route: 'PREAUTH',
+            status: 'READY',
+            authorizationRequestId: auth.id,
+            reused: true,
+            reason:
+              'Existing AuthorizationRequest provenance matches current EligibilityCheck.',
+          };
         }
       }
 

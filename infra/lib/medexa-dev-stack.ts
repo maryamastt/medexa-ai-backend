@@ -8,7 +8,6 @@ import {
   type StackProps,
 } from 'aws-cdk-lib';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
-import * as authorizers from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -402,8 +401,6 @@ export class MedexaDevStack extends Stack {
       transcribeDataAccessRole.roleArn,
     );
     container.addEnvironment('EVENT_BUS_NAME', applicationEventBus.eventBusName);
-    // Defense in depth: Nest must require Cognito once the public API is JWT-gated.
-    container.addEnvironment('AUTH_REQUIRED', 'true');
 
     const service = new ecs.FargateService(this, 'ApiService', {
       cluster,
@@ -466,43 +463,10 @@ export class MedexaDevStack extends Stack {
       },
       securityGroups: [vpcLinkSecurityGroup],
     });
-    const cognitoIssuer = (
-      this.node.tryGetContext('cognitoIssuer') ??
-      process.env.COGNITO_ISSUER ??
-      ''
-    )
-      .toString()
-      .trim();
-    const cognitoAudience = (
-      this.node.tryGetContext('cognitoClientId') ??
-      process.env.COGNITO_CLIENT_ID ??
-      ''
-    )
-      .toString()
-      .trim();
-    if (!cognitoIssuer || !cognitoAudience) {
-      throw new Error(
-        'Public JWT API requires Cognito: set CDK context cognitoIssuer + cognitoClientId ' +
-          '(or env COGNITO_ISSUER + COGNITO_CLIENT_ID). Example: ' +
-          'cdk deploy -c cognitoIssuer=https://cognito-idp.us-east-1.amazonaws.com/<poolId> ' +
-          '-c cognitoClientId=<appClientId>',
-      );
-    }
-
-    const jwtAuthorizer = new authorizers.HttpJwtAuthorizer(
-      'CognitoJwtAuthorizer',
-      cognitoIssuer,
-      {
-        jwtAudience: [cognitoAudience],
-      },
-    );
-    const publicAuthorizer = new authorizers.HttpNoneAuthorizer();
-
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
       apiName: 'medexa-dev-api',
       description:
-        'Full Nest API via catch-all proxy; Cognito JWT required except health/ops',
-      defaultAuthorizer: jwtAuthorizer,
+        'Full Nest API via public catch-all proxy (no API Gateway authorizer)',
       corsPreflight: {
         allowOrigins: ['*'],
         allowMethods: [
@@ -554,47 +518,21 @@ export class MedexaDevStack extends Stack {
       },
     );
 
-    // Unauthenticated: ALB/ops probes and ops Basic Auth surface.
-    for (const routePath of [
-      '/',
-      '/api/v1/health',
-      '/api/v1/health/ready',
-      '/ops',
-      '/api/v1/ops/summary',
-      '/api/v1/ops/logs',
-      '/api/v1/ops/live',
-      '/api/v1/ops/api-logs',
-      '/api/v1/ops/agents',
-      '/api/v1/ops/user-activity',
-      '/api/v1/ops/login-activity',
-      '/api/v1/ops/environment',
-    ]) {
-      httpApi.addRoutes({
-        path: routePath,
-        methods: [apigwv2.HttpMethod.GET],
-        integration: albIntegration,
-        authorizer: publicAuthorizer,
-      });
-    }
-
-    // All other Nest routes (eligibility, denials, preauth, claims, live demo, …).
+    // Root + catch-all — every Nest route is reachable publicly.
+    httpApi.addRoutes({
+      path: '/',
+      methods: [apigwv2.HttpMethod.ANY],
+      integration: albIntegration,
+    });
     httpApi.addRoutes({
       path: '/{proxy+}',
       methods: [apigwv2.HttpMethod.ANY],
       integration: albIntegration,
-      authorizer: jwtAuthorizer,
     });
 
-    new CfnOutput(this, 'JwtAuthNote', {
+    new CfnOutput(this, 'PublicApiNote', {
       value:
-        'Business APIs require Authorization: Bearer <Cognito access/ID token>. ' +
-        'Eligibility Check-In paths still also require x-medexa-eligibility-qa-key at Nest.',
-    });
-    new CfnOutput(this, 'CognitoIssuer', {
-      value: cognitoIssuer,
-    });
-    new CfnOutput(this, 'CognitoAudience', {
-      value: cognitoAudience,
+        'All /api/v1/* routes are public at API Gateway. Nest still enforces Eligibility QA key on check-in paths and AUTH_REQUIRED if set in secrets.',
     });
 
     container.addEnvironment('OPS_API_ID', httpApi.apiId);
@@ -730,8 +668,7 @@ export class MedexaDevStack extends Stack {
 
     new CfnOutput(this, 'ApiUrl', {
       value: httpApi.apiEndpoint,
-      description:
-        'Public API Gateway (JWT required on /{proxy+}; health/ops are open)',
+      description: 'Public API Gateway (catch-all; no JWT authorizer)',
     });
     new CfnOutput(this, 'HealthUrl', {
       value: `${httpApi.apiEndpoint}/api/v1/health/ready`,
