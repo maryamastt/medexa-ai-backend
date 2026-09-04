@@ -8,6 +8,7 @@ import {
   type StackProps,
 } from 'aws-cdk-lib';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import * as authorizers from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -401,6 +402,8 @@ export class MedexaDevStack extends Stack {
       transcribeDataAccessRole.roleArn,
     );
     container.addEnvironment('EVENT_BUS_NAME', applicationEventBus.eventBusName);
+    // Defense in depth: Nest must require Cognito once the public API is JWT-gated.
+    container.addEnvironment('AUTH_REQUIRED', 'true');
 
     const service = new ecs.FargateService(this, 'ApiService', {
       cluster,
@@ -463,15 +466,51 @@ export class MedexaDevStack extends Stack {
       },
       securityGroups: [vpcLinkSecurityGroup],
     });
+    const cognitoIssuer = (
+      this.node.tryGetContext('cognitoIssuer') ??
+      process.env.COGNITO_ISSUER ??
+      ''
+    )
+      .toString()
+      .trim();
+    const cognitoAudience = (
+      this.node.tryGetContext('cognitoClientId') ??
+      process.env.COGNITO_CLIENT_ID ??
+      ''
+    )
+      .toString()
+      .trim();
+    if (!cognitoIssuer || !cognitoAudience) {
+      throw new Error(
+        'Public JWT API requires Cognito: set CDK context cognitoIssuer + cognitoClientId ' +
+          '(or env COGNITO_ISSUER + COGNITO_CLIENT_ID). Example: ' +
+          'cdk deploy -c cognitoIssuer=https://cognito-idp.us-east-1.amazonaws.com/<poolId> ' +
+          '-c cognitoClientId=<appClientId>',
+      );
+    }
+
+    const jwtAuthorizer = new authorizers.HttpJwtAuthorizer(
+      'CognitoJwtAuthorizer',
+      cognitoIssuer,
+      {
+        jwtAudience: [cognitoAudience],
+      },
+    );
+    const publicAuthorizer = new authorizers.HttpNoneAuthorizer();
+
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
-      apiName: 'medexa-dev-health',
+      apiName: 'medexa-dev-api',
       description:
-        'Health/ops plus narrow Eligibility QA Check-In routes; other business APIs stay unpublished',
+        'Full Nest API via catch-all proxy; Cognito JWT required except health/ops',
+      defaultAuthorizer: jwtAuthorizer,
       corsPreflight: {
         allowOrigins: ['*'],
         allowMethods: [
           apigwv2.CorsHttpMethod.GET,
           apigwv2.CorsHttpMethod.POST,
+          apigwv2.CorsHttpMethod.PUT,
+          apigwv2.CorsHttpMethod.PATCH,
+          apigwv2.CorsHttpMethod.DELETE,
           apigwv2.CorsHttpMethod.OPTIONS,
         ],
         allowHeaders: [
@@ -481,6 +520,8 @@ export class MedexaDevStack extends Stack {
           'idempotency-key',
           'x-eligibility-scenario',
           'x-medexa-eligibility-qa-key',
+          'x-tenant-id',
+          'x-user-sub',
         ],
       },
     });
@@ -513,6 +554,7 @@ export class MedexaDevStack extends Stack {
       },
     );
 
+    // Unauthenticated: ALB/ops probes and ops Basic Auth surface.
     for (const routePath of [
       '/',
       '/api/v1/health',
@@ -531,75 +573,28 @@ export class MedexaDevStack extends Stack {
         path: routePath,
         methods: [apigwv2.HttpMethod.GET],
         integration: albIntegration,
+        authorizer: publicAuthorizer,
       });
     }
 
-    // Narrow Eligibility QA surface only. Nest EligibilityQaIngressMiddleware
-    // requires x-medexa-eligibility-qa-key and forces the QA user sub using
-    // temporary backend constants (Secrets Manager migration later).
-    const eligibilityQaRoutes: Array<{
-      path: string;
-      methods: apigwv2.HttpMethod[];
-    }> = [
-      {
-        path: '/api/v1/patients/lookup',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      { path: '/api/v1/facilities', methods: [apigwv2.HttpMethod.GET] },
-      { path: '/api/v1/coverages', methods: [apigwv2.HttpMethod.GET] },
-      {
-        path: '/api/v1/visits',
-        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
-      },
-      { path: '/api/v1/visits/{visitId}', methods: [apigwv2.HttpMethod.GET] },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility',
-        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/history',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/benefits',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/resolve',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/bypass',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/reconcile',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/reviewer-inbox/eligibility',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-      {
-        path: '/api/v1/reviewer-inbox/eligibility/{reviewId}/resolve',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/eligibility/status',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-    ];
-    for (const route of eligibilityQaRoutes) {
-      httpApi.addRoutes({
-        path: route.path,
-        methods: route.methods,
-        integration: albIntegration,
-      });
-    }
+    // All other Nest routes (eligibility, denials, preauth, claims, live demo, …).
+    httpApi.addRoutes({
+      path: '/{proxy+}',
+      methods: [apigwv2.HttpMethod.ANY],
+      integration: albIntegration,
+      authorizer: jwtAuthorizer,
+    });
 
-    new CfnOutput(this, 'EligibilityQaApiNote', {
+    new CfnOutput(this, 'JwtAuthNote', {
       value:
-        'Eligibility QA routes require the Nest temporary QA ingress header; FE aws-qa proxy injects it server-side from local env.',
+        'Business APIs require Authorization: Bearer <Cognito access/ID token>. ' +
+        'Eligibility Check-In paths still also require x-medexa-eligibility-qa-key at Nest.',
+    });
+    new CfnOutput(this, 'CognitoIssuer', {
+      value: cognitoIssuer,
+    });
+    new CfnOutput(this, 'CognitoAudience', {
+      value: cognitoAudience,
     });
 
     container.addEnvironment('OPS_API_ID', httpApi.apiId);
@@ -735,7 +730,8 @@ export class MedexaDevStack extends Stack {
 
     new CfnOutput(this, 'ApiUrl', {
       value: httpApi.apiEndpoint,
-      description: 'Public health-only API Gateway endpoint',
+      description:
+        'Public API Gateway (JWT required on /{proxy+}; health/ops are open)',
     });
     new CfnOutput(this, 'HealthUrl', {
       value: `${httpApi.apiEndpoint}/api/v1/health/ready`,

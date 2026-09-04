@@ -12,7 +12,11 @@ import { ClaimSubmissionService } from '../claim-submission/claim-submission.ser
 import { SubmissionAgent } from '../claim-submission/services/submission-agent';
 import { ReconciliationService } from '../reconciliation/reconciliation.service';
 import { AppealsAgent } from '../denials/services/appeals-agent';
+import { DenialsService } from '../denials/denials.service';
+import { AppealAuthor } from '../denials/denials.enums';
+import { categoryForCode } from '../denials/denials.helpers';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { isUuid } from '../../common/tenancy/tenant-context';
 import type { LivePipelineLabActor } from './live-pipeline-lab-actor';
 import { actorAsEligibilityUser } from './live-pipeline-lab-actor';
 import {
@@ -29,6 +33,7 @@ import { upsertAgentDecision } from '../demo_run/services/agent-decision-recorde
 import {
   findDemoProfileByKey,
   type DemoPatientProfile,
+  type DemoRemittanceKnobs,
 } from '../demo_run/profiles/demo-patient-profiles';
 import { resolveProfileKey } from './live-pipeline.constants';
 import { LivePipelineRunStore } from './live-pipeline-run.store';
@@ -47,7 +52,10 @@ import type {
   LivePipelineRun,
   LivePipelineStep,
 } from './live-pipeline.types';
-import type { ReconAgentOutput } from '../reconciliation/contracts/recon-agent.contracts';
+import type {
+  ReconAgentDenialHandoff,
+  ReconAgentOutput,
+} from '../reconciliation/contracts/recon-agent.contracts';
 
 function verbatim(value: unknown): Record<string, unknown> {
   return JSON.parse(JSON.stringify(value ?? {})) as Record<string, unknown>;
@@ -73,6 +81,7 @@ export class LivePipelineOrchestratorService {
     private readonly submissionAgent: SubmissionAgent,
     private readonly reconciliation: ReconciliationService,
     private readonly appealsAgent: AppealsAgent,
+    private readonly denialsService: DenialsService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -320,7 +329,12 @@ export class LivePipelineOrchestratorService {
     const reconStarted = Date.now();
     let ingestResult: Record<string, unknown> = {};
     try {
-      ingestResult = verbatim(await this.reconciliation.ingestRemittance(eraDto, tenantId));
+      ingestResult = verbatim(
+        await this.reconciliation.ingestRemittance(
+          { ...eraDto, forceApplySideEffects: true },
+          tenantId,
+        ),
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const failStep = buildPipelineStep({
@@ -365,41 +379,133 @@ export class LivePipelineOrchestratorService {
     run.steps.push(reconStep);
     run.attempts = appendAttempt(run.attempts, reconStep);
 
-    if (routing.takenRoute === 'investigate') {
-      run.status = 'AWAITING_INVESTIGATION';
-      run.awaitingAction = undefined;
-      run.finalStatus = 'investigate';
-      return this.store.save(run);
-    }
+    const handoff =
+      agentOutput.actions?.denialHandoff ??
+      ((ingestResult.actions as { denialHandoff?: ReconAgentDenialHandoff } | undefined)
+        ?.denialHandoff ??
+        null);
+    // Live lab: underpay ERA (payRatio < 1) must exercise AppealsAgent even when
+    // recon investigation gate cleared denialHandoff (WP-86).
+    const payRatio = knobs?.payRatio ?? 1;
+    const demoUnderpay = payRatio < 1;
+    const shouldRouteDenials =
+      routing.takenRoute === 'denials' || demoUnderpay;
 
-    if (routing.takenRoute === 'denials') {
-      const denialCaseId = await this.resolveDenialCaseId(caseId, tenantId);
-      if (denialCaseId) {
-        await this.runAppeals(run, denialCaseId);
-      }
+    if (shouldRouteDenials) {
+      this.logger.log(
+        `Live lab denials for case ${caseId} route=${routing.takenRoute} underpay=${demoUnderpay}`,
+      );
+      await this.runDenialAppealStage(run, {
+        caseId,
+        tenantId,
+        ingestResult,
+        handoff,
+        knobs,
+        routingFlags: routing.flags,
+      });
       run.status = 'COMPLETE';
       run.awaitingAction = undefined;
       run.finalStatus = 'denials';
       return this.store.save(run);
     }
 
-    if (routing.takenRoute === 'posted') {
-      const clearStep = buildPipelineStep({
+    if (routing.takenRoute === 'investigate') {
+      const blocked = buildPipelineStep({
         agent: 'DENIAL_APPEAL',
-        input: { routing: 'posted' },
-        output: { status: 'CLEARED' },
-        decision: 'NOT_REQUIRED',
-        narrative: 'Remittance paid and posted in full (100%). No denial occurred — appeal not required.',
+        input: { routing: routing.takenRoute },
+        output: { status: 'BLOCKED' },
+        decision: 'BLOCKED',
+        narrative:
+          'Reconciliation left investigation open — denial/appeal deferred until variance is cleared.',
         durationMs: 0,
       });
-      run.steps.push(clearStep);
-      run.attempts = appendAttempt(run.attempts, clearStep);
+      run.steps.push(blocked);
+      run.attempts = appendAttempt(run.attempts, blocked);
+      run.status = 'AWAITING_INVESTIGATION';
+      run.awaitingAction = undefined;
+      run.finalStatus = 'investigate';
+      return this.store.save(run);
     }
+
+    // Non-denial branch: 100% paid — emit DENIAL_APPEAL as NOT_REQUIRED (agent 5 always present)
+    const clearStep = buildPipelineStep({
+      agent: 'DENIAL_APPEAL',
+      input: { routing: routing.takenRoute },
+      output: { status: 'CLEARED' },
+      decision: 'NOT_REQUIRED',
+      narrative: 'Remittance paid or reconciled without actionable denial. No appeal required.',
+      durationMs: 0,
+    });
+    run.steps.push(clearStep);
+    run.attempts = appendAttempt(run.attempts, clearStep);
 
     run.status = 'COMPLETE';
     run.awaitingAction = undefined;
     run.finalStatus = routing.takenRoute === 'posted' ? 'posted' : 'complete';
     return this.store.save(run);
+  }
+
+  /**
+   * Always appends a DENIAL_APPEAL step (draft / failed / skipped).
+   * Each DB attempt uses its own runWithTenant — never catch-and-continue in one tx.
+   */
+  private async runDenialAppealStage(
+    run: LivePipelineRun,
+    ctx: {
+      caseId: string;
+      tenantId: string;
+      ingestResult: Record<string, unknown>;
+      handoff: ReconAgentDenialHandoff | null;
+      knobs?: DemoRemittanceKnobs;
+      routingFlags: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    const { caseId, tenantId, ingestResult, handoff, knobs, routingFlags } = ctx;
+    let denialCaseId: string | null = null;
+    let materializeError: string | null = null;
+
+    const attempts: Array<() => Promise<string>> = [
+      // Direct create first — fewest FK/variance failure modes
+      () =>
+        this.prisma.runWithTenant({ tenantId }, async () =>
+          this.materializeDenialDirect(caseId, tenantId, handoff, knobs, ingestResult),
+        ),
+      () =>
+        this.prisma.runWithTenant({ tenantId }, async () =>
+          this.resolveDenialCaseId(caseId, tenantId, ingestResult, handoff, knobs),
+        ),
+    ];
+
+    for (const attempt of attempts) {
+      try {
+        denialCaseId = await attempt();
+        if (denialCaseId) break;
+      } catch (err) {
+        materializeError = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`denial materialize attempt failed: ${materializeError}`);
+      }
+    }
+
+    if (denialCaseId) {
+      await this.runAppeals(run, denialCaseId);
+      return;
+    }
+
+    const msg =
+      materializeError ??
+      `Recon routed to denials but no DenialCase for case ${caseId}`;
+    this.logger.warn(msg);
+    const skipStep = buildPipelineStep({
+      agent: 'DENIAL_APPEAL',
+      input: { caseId, routing: routingFlags, handoff },
+      output: {},
+      decision: 'SKIPPED',
+      narrative: msg,
+      error: msg,
+      durationMs: 0,
+    });
+    run.steps.push(skipStep);
+    run.attempts = appendAttempt(run.attempts, skipStep);
   }
 
   getRun(operationId: string): LivePipelineRun {
@@ -437,7 +543,9 @@ export class LivePipelineOrchestratorService {
     const started = Date.now();
     let preauthOutput: Record<string, unknown> = {};
     try {
-      preauthOutput = verbatim(await this.preauthAgent.run(preauthInput));
+      await this.prisma.runWithTenant({ tenantId: run.tenantId }, async () => {
+        preauthOutput = verbatim(await this.preauthAgent.run(preauthInput));
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const failStep = buildPipelineStep({
@@ -574,11 +682,18 @@ export class LivePipelineOrchestratorService {
   private async runAppeals(run: LivePipelineRun, denialCaseId: string): Promise<void> {
     const started = Date.now();
     const input = { denialCaseId };
+    this.logger.log(`[DENIAL_APPEAL] Invoking AppealsAgent for denialCase=${denialCaseId}`);
     let output: Record<string, unknown> = {};
     try {
-      output = verbatim(await this.appealsAgent.run(input));
+      await this.prisma.runWithTenant({ tenantId: run.tenantId }, async () => {
+        output = verbatim(await this.appealsAgent.run(input));
+      });
+      this.logger.log(
+        `[DENIAL_APPEAL] AppealsAgent completed: status=${String(output.status ?? '')} appealId=${String(output.appealId ?? '')}`,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.logger.error(`[DENIAL_APPEAL] AppealsAgent failed: ${msg}`);
       const failStep = buildPipelineStep({
         agent: 'DENIAL_APPEAL',
         input: verbatim(input),
@@ -735,56 +850,183 @@ export class LivePipelineOrchestratorService {
     };
   }
 
-  private async resolveDenialCaseId(caseId: string, tenantId: string): Promise<string> {
-    const denial = await this.prisma.denialCase.findFirst({
-      where: {
-        tenantId,
-        deletedAt: null,
-        OR: [
-          { caseId },
-          { case: { id: caseId } },
-        ],
-      },
+  private async resolveDenialCaseId(
+    caseId: string,
+    tenantId: string,
+    ingestResult?: Record<string, unknown>,
+    handoff?: ReconAgentDenialHandoff | null,
+    knobs?: DemoRemittanceKnobs,
+  ): Promise<string> {
+    // 1) Honor ingest id only if it actually exists in DB (skip ephemeral echo ids)
+    const fromIngest =
+      typeof ingestResult?.denialCaseId === 'string'
+        ? ingestResult.denialCaseId
+        : typeof ingestResult?.denial_id === 'string'
+          ? ingestResult.denial_id
+          : null;
+    if (fromIngest && isUuid(fromIngest)) {
+      const persisted = await this.prisma.db.denialCase.findFirst({
+        where: { id: fromIngest, tenantId, deletedAt: null },
+      });
+      if (persisted) return persisted.id;
+    }
+
+    // 2) Existing denial for this case / claim
+    const existing = await this.prisma.db.denialCase.findFirst({
+      where: { tenantId, caseId, deletedAt: null },
       orderBy: { createdAt: 'desc' },
     });
-    if (denial) return denial.id;
+    if (existing) return existing.id;
 
-    const submission = await this.prisma.claimSubmission.findFirst({
+    const submission = await this.prisma.db.claimSubmission.findFirst({
       where: { caseId, tenantId },
       orderBy: { createdAt: 'desc' },
     });
     if (submission) {
-      const byClaim = await this.prisma.denialCase.findFirst({
+      const byClaim = await this.prisma.db.denialCase.findFirst({
         where: { claimId: submission.claimId, tenantId, deletedAt: null },
         orderBy: { createdAt: 'desc' },
       });
       if (byClaim) return byClaim.id;
     }
 
-    const kase = await this.prisma.case.findFirst({
-      where: { id: caseId, tenantId },
-    });
-    let payerId = kase?.payerId;
-    if (!payerId) {
-      const payer = await this.prisma.payer.findFirst();
-      payerId = payer?.id;
+    // 3) Single write path — no catch-and-continue (aborts the interactive tx).
+    // Skip varianceId so ensureDenialFromHandoff does not risk a mid-tx FK failure.
+    const effectiveHandoff =
+      handoff ??
+      (await this.synthesizeDemoHandoff(caseId, tenantId, submission?.claimId, knobs, ingestResult));
+    if (!effectiveHandoff) {
+      throw new BadRequestException(
+        `No denial handoff for case ${caseId} (payRatio=${knobs?.payRatio ?? 'n/a'})`,
+      );
     }
+    return this.denialsService.ensureDenialFromHandoff({
+      tenantId,
+      handoff: effectiveHandoff,
+      varianceId: null,
+    });
+  }
+
+  /** Last-resort DenialCase + Appeal create in a fresh tenant transaction. */
+  private async materializeDenialDirect(
+    caseId: string,
+    tenantId: string,
+    handoff: ReconAgentDenialHandoff | null | undefined,
+    knobs: DemoRemittanceKnobs | undefined,
+    ingestResult?: Record<string, unknown>,
+  ): Promise<string> {
+    const submission = await this.prisma.db.claimSubmission.findFirst({
+      where: { caseId, tenantId },
+      orderBy: { createdAt: 'desc' },
+    });
+    const effectiveHandoff =
+      handoff ??
+      (await this.synthesizeDemoHandoff(caseId, tenantId, submission?.claimId, knobs, ingestResult));
+
+    const kase = await this.prisma.db.case.findFirst({
+      where: { id: caseId, tenantId },
+      include: { payer: true, serviceLines: true },
+    });
+    let payerDbId = kase?.payerId;
+    if (!payerDbId) {
+      const payer = await this.prisma.db.payer.findFirst();
+      payerDbId = payer?.id;
+    }
+    if (!payerDbId) {
+      throw new BadRequestException(`No payer for case ${caseId} — cannot create DenialCase`);
+    }
+
     const claimId =
-      submission?.claimId || (kase ? `CLM-${kase.id.slice(0, 8)}` : 'CLM-DEMO-3');
-    const created = await this.prisma.denialCase.create({
+      effectiveHandoff?.claimId ||
+      submission?.claimId ||
+      kase?.caseRef ||
+      `CLM-${caseId.slice(0, 8)}`;
+    const denialCode = knobs?.denialCode || effectiveHandoff?.denialCode || 'PRCE-002';
+    const billed = (kase?.serviceLines ?? []).reduce(
+      (sum, line) => sum + Number(line.netAed.toString()),
+      0,
+    );
+    const amountAed =
+      effectiveHandoff?.amountAed ??
+      (knobs && knobs.payRatio < 1
+        ? Math.round(billed * (1 - knobs.payRatio) * 100) / 100 || 350
+        : 350);
+
+    await this.prisma.db.denialCode.upsert({
+      where: { code: denialCode },
+      create: {
+        code: denialCode,
+        description: denialCode,
+        family: categoryForCode(denialCode),
+      },
+      update: {},
+    });
+
+    const created = await this.prisma.db.denialCase.create({
       data: {
         tenantId,
         caseId,
         claimId,
-        payerId: payerId!,
-        denialCodeId: 'PRCE-002',
-        amountAed: 350.0,
+        payerId: payerDbId,
+        denialCodeId: denialCode,
+        rootCause: categoryForCode(denialCode),
+        amountAed,
+        deadlineAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
         status: 'DRAFT',
         fwaFlag: false,
         rootCause: 'CODE',
       },
     });
+    await this.prisma.db.appeal.create({
+      data: {
+        tenantId,
+        denialCaseId: created.id,
+        status: 'DRAFT',
+        draftedBy: AppealAuthor.AGENT,
+        evidence: [],
+      },
+    });
     return created.id;
+  }
+
+  private async synthesizeDemoHandoff(
+    caseId: string,
+    tenantId: string,
+    claimId: string | undefined,
+    knobs: DemoRemittanceKnobs | undefined,
+    ingestResult?: Record<string, unknown>,
+  ): Promise<ReconAgentDenialHandoff | null> {
+    if (!knobs || knobs.payRatio >= 1) return null;
+
+    const kase = await this.prisma.db.case.findFirst({
+      where: { id: caseId, tenantId },
+      include: { payer: true, serviceLines: true },
+    });
+    if (!kase) return null;
+
+    const billed = (kase.serviceLines ?? []).reduce(
+      (sum, line) => sum + Number(line.netAed.toString()),
+      0,
+    );
+    const paid = Math.round(billed * knobs.payRatio * 100) / 100;
+    const amountAed = Math.max(0, billed - paid);
+    const remittanceId =
+      typeof ingestResult?.remittanceId === 'string'
+        ? ingestResult.remittanceId
+        : `demo-rem-${caseId.slice(0, 8)}`;
+
+    return {
+      claimId: claimId ?? kase.caseRef,
+      caseId,
+      payerId: kase.payerId,
+      amountAed: amountAed || billed || 350,
+      denialCode: knobs.denialCode ?? 'PRCE-002',
+      denialReason: knobs.denialCode
+        ? `Underpayment with denial code ${knobs.denialCode}`
+        : 'Genuine underpayment shortfall (live lab)',
+      reasonCode: knobs.denialCode ? 'GENUINE_UNDERPAYMENT' : 'PAYER_ERROR',
+      remittanceId,
+    };
   }
 
   private async resolveServiceOrderId(tenantId: string, visitId: string): Promise<string> {

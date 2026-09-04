@@ -1,4 +1,5 @@
 import { isUuid } from '../../common/tenancy/tenant-context';
+import { ROLE_SCOPES } from '../../common/auth/scopes';
 
 export const DEMO_RUN_TENANT_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -14,6 +15,10 @@ export const DEMO_RUN_CHECKIN_USER_SUB = 'eligibility-qa-reviewer';
 export const DEMO_RUN_CHECKIN_USER_ID = '00000000-0000-4000-8000-000000000011';
 
 export const DEMO_RUN_ELIGIBILITY_ROLE_ID = '00000000-0000-4000-8000-000000000012';
+
+/** Coordinator desk scopes — required by PreauthAgent authority checks. */
+export const DEMO_AGENT_SCOPES: readonly string[] =
+  ROLE_SCOPES.coordinator ?? ['preauth:read', 'preauth:write', 'agent:run'];
 
 export function isDemoRunEnabled(): boolean {
   return (

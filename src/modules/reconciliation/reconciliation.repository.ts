@@ -916,6 +916,15 @@ export class ReconciliationRepository {
     if (variance.denialCodeId) {
       await this.ensureDenialCode(db, variance.denialCodeId);
     }
+    // Ephemeral echo ids from ingestReconHandoff must not hit appeal_id FK.
+    let appealId: string | null = null;
+    if (isUuid(variance.appealId)) {
+      const appeal = await db.appeal.findFirst({
+        where: { id: variance.appealId },
+        select: { id: true },
+      });
+      appealId = appeal?.id ?? null;
+    }
     await db.variance.upsert({
         where: { id: variance.id },
         create: {
@@ -936,7 +945,7 @@ export class ReconciliationRepository {
           resolvedAed: variance.resolvedAed ?? null,
           resolvedAt: variance.resolvedAt ?? null,
           routedToAppeal: variance.routedToAppeal,
-          appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          appealId,
           createdBy: (variance.ownerDisplayName ?? '').slice(0, 128),
           updatedBy: (variance.ownerDisplayName ?? '').slice(0, 128),
         },
@@ -949,7 +958,7 @@ export class ReconciliationRepository {
           reasonCode: variance.reasonCode,
           amountAed: variance.amountAed,
           denialCodeId: variance.denialCodeId ?? null,
-          appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          appealId,
           ...(variance.ownerDisplayName
             ? { createdBy: variance.ownerDisplayName.slice(0, 128), updatedBy: variance.ownerDisplayName.slice(0, 128) }
             : {}),

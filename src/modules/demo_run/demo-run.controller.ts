@@ -133,7 +133,7 @@ export class DemoRunController {
   }
 
   @Post('cases/:caseId/satisfy-clinical-docs')
-  @ApiOperation({ summary: 'Mark missing clinical document facts as SATISFIED (demo fact update)' })
+  @ApiOperation({ summary: 'Mark missing clinical docs as Provided (demo fact update)' })
   async satisfyDocs(
     @Param('caseId', ParseUUIDPipe) caseId: string,
     @Req() req: Request,

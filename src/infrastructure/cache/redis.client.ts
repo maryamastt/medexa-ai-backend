@@ -22,12 +22,16 @@ export class RedisClient implements OnModuleDestroy {
   private async ensure(): Promise<Redis | null> {
     if (!this.configured) return null;
     if (this.redis) return this.redis;
-    const url = this.config.get<string>('redis.url')!;
     try {
+      const url = this.config.get<string>('redis.url')!;
       this.redis = new Redis(url, {
         lazyConnect: true,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
+        retryStrategy: () => null,
+      });
+      this.redis.on('error', (err) => {
+        this.logger.debug(`Redis offline: ${err.message}`);
       });
       await this.redis.connect();
       return this.redis;

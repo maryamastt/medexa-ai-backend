@@ -183,6 +183,19 @@ export class RemittanceIngestDto {
   allow_synthetic_claim?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      'Live pipeline lab: persist variance/denial side effects even when recon agent mode is SHADOW/ASSIST.',
+    example: false,
+  })
+  @IsBoolean()
+  @IsOptional()
+  forceApplySideEffects?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  force_apply_side_effects?: boolean;
+
+  @ApiPropertyOptional({
     description: 'Submitted claim activities (WP-71) to correlate against. If omitted, ERA lines are used as the billed set.',
   })
   @IsOptional()
@@ -251,12 +264,11 @@ export class RemittanceIngestResponseDto {
   @ApiPropertyOptional({ example: true })
   denialRouted?: boolean;
 
-  @ApiPropertyOptional({ example: '3fa85f64-5717-4562-b3fc-2c963f66afa6' })
+  @ApiPropertyOptional({ format: 'uuid' })
   denialCaseId?: string;
 
   @ApiPropertyOptional()
   denialRecord?: Record<string, unknown>;
-
   @ApiPropertyOptional()
   confidence?: number;
 
