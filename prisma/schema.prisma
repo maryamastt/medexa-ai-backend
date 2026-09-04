@@ -2101,16 +2101,16 @@ model DenialCase {
   amountAed             Decimal             @map("amount_aed") @db.Decimal(12, 2)
   deadlineAt            DateTime?           @map("deadline_at") @db.Timestamptz(6)
   winnability           Decimal?            @db.Decimal(5, 2)
-  status                String              @db.VarChar(32)
+  status                String              @default("DRAFT") @db.VarChar(32)
   caseId                String?             @map("case_id") @db.Uuid
   payerId               String              @map("payer_id") @db.Uuid
   tenantId              String              @map("tenant_id") @db.Uuid
   appealStatusUpdatedAt DateTime?           @map("appeal_status_updated_at") @db.Timestamptz(6)
   evidenceTemplateId    String?             @map("evidence_template_id") @db.VarChar(100)
-  fwaFlag               Boolean             @map("fwa_flag")
+  fwaFlag               Boolean             @default(false) @map("fwa_flag")
   hicalFiledAt          DateTime?           @map("hical_filed_at") @db.Timestamptz(6)
   hicalReference        String?             @map("hical_reference")
-  rootCause             String              @map("root_cause") @db.VarChar(64)
+  rootCause             String              @default("CODE") @map("root_cause") @db.VarChar(64)
   appealDraft           String?             @map("appeal_draft")
   decidedAt             DateTime?           @map("decided_at") @db.Timestamptz(6)
   eclaimPayloadId       String?             @map("eclaim_payload_id") @db.Uuid

@@ -780,6 +780,8 @@ export class LivePipelineOrchestratorService {
         denialCodeId: 'PRCE-002',
         amountAed: 350.0,
         status: 'DRAFT',
+        fwaFlag: false,
+        rootCause: 'CODE',
       },
     });
     return created.id;
