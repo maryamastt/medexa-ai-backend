@@ -396,22 +396,35 @@ function normalizeRequestId(value: string | undefined): string | null {
   return value.toLowerCase();
 }
 
+function isProxyCatchAllPath(path: string | undefined): boolean {
+  if (!path) return false;
+  const bare = path.split(/[?#]/, 1)[0];
+  return bare === '/{proxy+}' || bare === '/{proxy}' || bare === '$default';
+}
+
 function normalizeRoute(
   routeKey: string | undefined,
   possibleTemplate: string | undefined,
   rawPath: string | undefined,
 ): string | null {
   const parsedRouteKey = parseRouteKey(routeKey);
-  if (parsedRouteKey) return sanitizeRouteTemplate(parsedRouteKey.path);
-  if (routeKey !== undefined) {
-    return possibleTemplate?.includes('{')
-      ? sanitizeRouteTemplate(possibleTemplate)
-      : genericPathShape(rawPath ?? possibleTemplate);
+  // HTTP API catch-all logs as ANY /{proxy+} — prefer the real request path.
+  if (
+    rawPath &&
+    (isProxyCatchAllPath(parsedRouteKey?.path) ||
+      isProxyCatchAllPath(possibleTemplate) ||
+      !parsedRouteKey)
+  ) {
+    const fromPath = sanitizeRequestPath(rawPath);
+    if (fromPath) return fromPath;
   }
-  if (possibleTemplate?.includes('{')) {
+  if (parsedRouteKey && !isProxyCatchAllPath(parsedRouteKey.path)) {
+    return sanitizeRouteTemplate(parsedRouteKey.path);
+  }
+  if (possibleTemplate?.includes('{') && !isProxyCatchAllPath(possibleTemplate)) {
     return sanitizeRouteTemplate(possibleTemplate);
   }
-  return genericPathShape(possibleTemplate ?? rawPath);
+  return sanitizeRequestPath(rawPath ?? possibleTemplate) ?? genericPathShape(rawPath);
 }
 
 function sanitizeRouteTemplate(value: string): string | null {
@@ -432,6 +445,27 @@ function sanitizeRouteTemplate(value: string): string | null {
       !isIdentifierLikeSegment(sanitized)
       ? sanitized
       : '{segment}';
+  });
+  return `/${normalized.join('/')}`.slice(0, 256);
+}
+
+/** Keep real API path literals; redact only id-like / PHI-looking segments. */
+function sanitizeRequestPath(value: string | undefined): string | null {
+  if (!value) return null;
+  const withoutQuery = value.split(/[?#]/, 1)[0];
+  if (!withoutQuery.startsWith('/')) return null;
+  if (withoutQuery === '/') return '/';
+  const segments = withoutQuery.split('/').slice(1).filter(Boolean);
+  if (segments.length === 0 || segments.length > 20) return null;
+  const normalized = segments.map((segment) => {
+    if (/^\{[A-Za-z][A-Za-z0-9_]*\+?\}$/.test(segment)) return '{param}';
+    if (isIdentifierLikeSegment(segment)) return '{id}';
+    const sanitized = sanitizeText(segment, 64);
+    if (!sanitized || sanitized !== segment) return '{segment}';
+    // Stable Nest path tokens: api, v1, kebab-case resource names.
+    if (/^v\d{1,2}$/.test(sanitized)) return sanitized;
+    if (/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(sanitized)) return sanitized;
+    return '{segment}';
   });
   return `/${normalized.join('/')}`.slice(0, 256);
 }

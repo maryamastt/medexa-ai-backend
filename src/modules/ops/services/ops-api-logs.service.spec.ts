@@ -450,7 +450,7 @@ describe('OpsApiLogsService', () => {
       'FETCH /patients/{patientId}',
       '/patients/PAT-123456',
       null,
-      '/{segment}/{segment}',
+      '/patients/{id}',
     ],
     [
       'POST /patients/{patientId}/claims/{proxy+}',
@@ -495,7 +495,33 @@ describe('OpsApiLogsService', () => {
     },
   );
 
-  it('returns a generic path shape when no route template is available', async () => {
+  it('shows the real API path for HTTP API catch-all /{proxy+} routes', async () => {
+    const client = {
+      send: async () => ({
+        events: [
+          {
+            timestamp: Date.now(),
+            message: JSON.stringify({
+              routeKey: 'ANY /{proxy+}',
+              method: 'POST',
+              path: '/api/v1/demo/run-live-pipeline/',
+              status: 200,
+            }),
+          },
+        ],
+      }),
+    };
+
+    const { events } = await new OpsApiLogsService(client as never).list({
+      windowMinutes: 15,
+      limit: 10,
+    });
+
+    expect(events[0].route).toBe('/api/v1/demo/run-live-pipeline');
+    expect(events[0].method).toBe('POST');
+  });
+
+  it('keeps static API path when no route template is available; redacts ids only', async () => {
     const rawPath =
       '/patients/Jane-Doe/claims/CLM-123456?api_key=path-secret';
     const client = {
@@ -514,11 +540,9 @@ describe('OpsApiLogsService', () => {
       limit: 10,
     });
 
-    expect(events[0].route).toBe(
-      '/{segment}/{segment}/{segment}/{segment}',
-    );
+    expect(events[0].route).toBe('/patients/{segment}/claims/{id}');
     expect(JSON.stringify(events[0])).not.toMatch(
-      /patients|Jane-Doe|claims|CLM-123456|path-secret/i,
+      /Jane-Doe|CLM-123456|path-secret/i,
     );
   });
 

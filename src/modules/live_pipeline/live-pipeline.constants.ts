@@ -1,10 +1,6 @@
-import { isDemoRunEnabled } from '../demo_run/demo-run.constants';
-
 export function isLivePipelineEnabled(): boolean {
-  return (
-    (process.env.LIVE_PIPELINE_ENABLED ?? 'false').toLowerCase() === 'true' &&
-    (process.env.NODE_ENV ?? 'development') !== 'production'
-  );
+  // Lab/demo: always on (ignore LIVE_PIPELINE_ENABLED / NODE_ENV).
+  return true;
 }
 
 /** Frontend scenario ids → demo profile keys. */
