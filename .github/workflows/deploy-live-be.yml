@@ -10,6 +10,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_prisma_migrate_status:
+        description: Temporarily inspect production Prisma migration status
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ env:
   # Jest OOM-safe parallelism (full --runInBand is much slower on CI).
   NODE_OPTIONS: --max-old-space-size=4096
   RUN_DEMO_RULE_BOOTSTRAP: ${{ inputs.run_demo_rule_bootstrap && 'true' || 'false' }}
+  RUN_PRISMA_MIGRATE_STATUS: ${{ inputs.run_prisma_migrate_status && 'true' || 'false' }}
 
 jobs:
   test-build-deploy:
@@ -89,6 +95,72 @@ jobs:
           -c imageTag=${{ github.sha }}
           -c enableCustomDomain=true
           --outputs-file cdk-outputs.json
+
+      # TEMPORARY: read-only production migration diagnostic; remove after use.
+      - name: Inspect Prisma migration status in deployed ECS environment
+        if: ${{ github.event_name == 'workflow_dispatch' && env.RUN_PRISMA_MIGRATE_STATUS == 'true' }}
+        run: |
+          set -euo pipefail
+
+          CLUSTER_NAME=$(jq -r '.MedexaDevStack.EcsClusterName' infra/cdk-outputs.json)
+          SERVICE_NAME=$(jq -r '.MedexaDevStack.EcsServiceName' infra/cdk-outputs.json)
+          SERVICE_JSON=$(aws ecs describe-services --cluster "$CLUSTER_NAME" --services "$SERVICE_NAME")
+          TASK_DEFINITION=$(jq -r '.services[0].taskDefinition // empty' <<< "$SERVICE_JSON")
+          NETWORK_CONFIGURATION=$(jq -c '.services[0].networkConfiguration // empty' <<< "$SERVICE_JSON")
+
+          if [[ -z "$TASK_DEFINITION" || -z "$NETWORK_CONFIGURATION" ]]; then
+            echo "Unable to resolve deployed ECS task definition/network configuration" >&2
+            exit 1
+          fi
+
+          RUN_RESULT=$(aws ecs run-task \
+            --cluster "$CLUSTER_NAME" \
+            --task-definition "$TASK_DEFINITION" \
+            --launch-type FARGATE \
+            --count 1 \
+            --network-configuration "$NETWORK_CONFIGURATION" \
+            --started-by "prisma-status-${GITHUB_RUN_ID}" \
+            --overrides '{"containerOverrides":[{"name":"ApiContainer","command":["npx","prisma","migrate","status","--schema=prisma/schema.prisma"]}]}')
+          TASK_ARN=$(jq -r '.tasks[0].taskArn // empty' <<< "$RUN_RESULT")
+
+          if [[ -z "$TASK_ARN" ]]; then
+            jq '.failures' <<< "$RUN_RESULT" >&2
+            exit 1
+          fi
+
+          echo "Prisma status task ARN: $TASK_ARN"
+          aws ecs wait tasks-stopped --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN"
+          TASK_RESULT=$(aws ecs describe-tasks --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN")
+          EXIT_CODE=$(jq -r '.tasks[0].containers[] | select(.name == "ApiContainer") | .exitCode // empty' <<< "$TASK_RESULT")
+          STOPPED_REASON=$(jq -r '.tasks[0].stoppedReason // "not reported"' <<< "$TASK_RESULT")
+
+          echo "Prisma status container exit code: ${EXIT_CODE:-not reported}"
+          echo "Prisma status stopped reason: $STOPPED_REASON"
+          echo "----- Prisma migrate status output (CloudWatch) -----"
+          TASK_ID=${TASK_ARN##*/}
+          LOG_STREAM_NAME="api/ApiContainer/$TASK_ID"
+          LOG_RESULT=$(aws logs get-log-events \
+            --log-group-name /medexa/dev/api \
+            --log-stream-name "$LOG_STREAM_NAME" \
+            --start-from-head)
+          jq -r '.events[].message' <<< "$LOG_RESULT"
+          echo "----- End Prisma migrate status output -----"
+
+          {
+            echo "## Prisma migration status diagnostic"
+            echo "- Task ARN: \`$TASK_ARN\`"
+            echo "- Container exit code: \`${EXIT_CODE:-not reported}\`"
+            echo "- Stopped reason: $STOPPED_REASON"
+            echo "- CloudWatch stream: \`/medexa/dev/api:$LOG_STREAM_NAME\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ -z "$EXIT_CODE" ]]; then
+            echo "ECS did not report a container exit code" >&2
+            exit 1
+          fi
+          if [[ "$EXIT_CODE" != "0" ]]; then
+            echo "::warning::Prisma migrate status exited $EXIT_CODE; inspect the status output above for pending or failed migrations."
+          fi
 
       # TEMPORARY: remove after the approved one-time demo-rule bootstrap succeeds.
       - name: Bootstrap demo rules once in deployed ECS environment
