@@ -4,6 +4,12 @@ on:
   push:
     branches: [live-be]
   workflow_dispatch:
+    inputs:
+      run_demo_rule_bootstrap:
+        description: Temporarily bootstrap only the two demo executable rules
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -20,6 +26,7 @@ env:
   DEPLOY_ROLE_ARN: arn:aws:iam::732681370746:role/medexa-live-be-github-deploy
   # Jest OOM-safe parallelism (full --runInBand is much slower on CI).
   NODE_OPTIONS: --max-old-space-size=4096
+  RUN_DEMO_RULE_BOOTSTRAP: ${{ inputs.run_demo_rule_bootstrap && 'true' || 'false' }}
 
 jobs:
   test-build-deploy:
@@ -82,6 +89,49 @@ jobs:
           -c imageTag=${{ github.sha }}
           -c enableCustomDomain=true
           --outputs-file cdk-outputs.json
+
+      # TEMPORARY: remove after the approved one-time demo-rule bootstrap succeeds.
+      - name: Bootstrap demo rules once in deployed ECS environment
+        if: ${{ github.event_name == 'workflow_dispatch' && env.RUN_DEMO_RULE_BOOTSTRAP == 'true' }}
+        run: |
+          set -euo pipefail
+
+          CLUSTER_NAME=$(jq -r '.MedexaDevStack.EcsClusterName' infra/cdk-outputs.json)
+          SERVICE_NAME=$(jq -r '.MedexaDevStack.EcsServiceName' infra/cdk-outputs.json)
+          SERVICE_JSON=$(aws ecs describe-services --cluster "$CLUSTER_NAME" --services "$SERVICE_NAME")
+          TASK_DEFINITION=$(jq -r '.services[0].taskDefinition // empty' <<< "$SERVICE_JSON")
+          NETWORK_CONFIGURATION=$(jq -c '.services[0].networkConfiguration // empty' <<< "$SERVICE_JSON")
+
+          if [[ -z "$TASK_DEFINITION" || -z "$NETWORK_CONFIGURATION" ]]; then
+            echo "Unable to resolve deployed ECS task definition/network configuration" >&2
+            exit 1
+          fi
+
+          RUN_RESULT=$(aws ecs run-task \
+            --cluster "$CLUSTER_NAME" \
+            --task-definition "$TASK_DEFINITION" \
+            --launch-type FARGATE \
+            --count 1 \
+            --network-configuration "$NETWORK_CONFIGURATION" \
+            --started-by "demo-rules-${GITHUB_RUN_ID}" \
+            --overrides '{"containerOverrides":[{"name":"ApiContainer","command":["npm","run","bootstrap:demo-rules","--","--apply"]}]}')
+          TASK_ARN=$(jq -r '.tasks[0].taskArn // empty' <<< "$RUN_RESULT")
+
+          if [[ -z "$TASK_ARN" ]]; then
+            jq '.failures' <<< "$RUN_RESULT" >&2
+            exit 1
+          fi
+
+          aws ecs wait tasks-stopped --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN"
+          TASK_RESULT=$(aws ecs describe-tasks --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN")
+          EXIT_CODE=$(jq -r '.tasks[0].containers[] | select(.name == "ApiContainer") | .exitCode // empty' <<< "$TASK_RESULT")
+
+          if [[ "$EXIT_CODE" != "0" ]]; then
+            jq '{stoppedReason: .tasks[0].stoppedReason, containers: .tasks[0].containers}' <<< "$TASK_RESULT" >&2
+            exit 1
+          fi
+
+          echo "Demo rules bootstrap completed successfully in task $TASK_ARN"
 
       - name: Publish deployment summary
         if: success()

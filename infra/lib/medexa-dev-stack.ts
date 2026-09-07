@@ -240,6 +240,30 @@ export class MedexaDevStack extends Stack {
         memoryLimitMiB: 1024,
       },
     );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['ecs:RunTask'],
+        resources: [taskDefinition.taskDefinitionArn],
+      }),
+    );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['ecs:DescribeServices', 'ecs:DescribeTasks'],
+        resources: ['*'],
+      }),
+    );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['iam:PassRole'],
+        resources: [
+          taskDefinition.taskRole.roleArn,
+          taskDefinition.obtainExecutionRole().roleArn,
+        ],
+        conditions: {
+          StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' },
+        },
+      }),
+    );
 
     const transcribeDataAccessRole = new iam.Role(
       this,
