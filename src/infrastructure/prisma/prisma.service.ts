@@ -35,6 +35,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
   private pool: Pool | null = null;
   private client: PrismaClient | null = null;
+  private connectionAttempt: Promise<boolean> | null = null;
 
   constructor(private readonly config: ConfigService) {
     // Forward PrismaClient delegates ($transaction, denialCase, …) onto this instance.
@@ -94,31 +95,40 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     // Do not block Nest boot / ALB health checks on RDS IAM connect latency.
-    void this.connect();
+    void this.ensureConnected();
   }
 
-  /** Await a live Prisma client (idempotent). Used by postgres acceptance suites. */
+  /** Await a live Prisma client (idempotent, including while startup connect is in flight). */
   async ensureConnected(): Promise<boolean> {
     if (!this.enabled) return false;
-    if (!this.client) await this.connect();
-    return this.client != null;
+    if (this.client) return true;
+    if (!this.connectionAttempt) {
+      this.connectionAttempt = this.connect().finally(() => {
+        this.connectionAttempt = null;
+      });
+    }
+    return this.connectionAttempt;
   }
 
-  private async connect(): Promise<void> {
+  private async connect(): Promise<boolean> {
+    let pool: Pool | null = null;
+    let client: PrismaClient | null = null;
     try {
-      this.pool = new Pool(createDatabasePoolConfig(this.databaseSettings));
-      const adapter = new PrismaPg(this.pool);
-      this.client = new PrismaClient({ adapter });
-      await this.client.$connect();
+      pool = new Pool(createDatabasePoolConfig(this.databaseSettings));
+      const adapter = new PrismaPg(pool);
+      client = new PrismaClient({ adapter });
+      await client.$connect();
+      this.pool = pool;
+      this.client = client;
       this.logger.log('Prisma connected');
+      return true;
     } catch (err) {
       this.logger.warn(
         `Prisma not connected: ${err instanceof Error ? err.message : String(err)}`,
       );
-      await this.client?.$disconnect().catch(() => undefined);
-      await this.pool?.end().catch(() => undefined);
-      this.client = null;
-      this.pool = null;
+      await client?.$disconnect().catch(() => undefined);
+      await pool?.end().catch(() => undefined);
+      return false;
     }
   }
 

@@ -90,7 +90,7 @@ export class MedicalNecessityService {
       asOf,
     };
 
-    const evalResult: RuleEvaluationResult = this.rules.evaluate(context);
+    const evalResult: RuleEvaluationResult = await this.rules.evaluate(context);
     const groupK: GroupKEvaluation = evalResult.evaluation;
 
     /*
