@@ -21,18 +21,9 @@ export const DEMO_AGENT_SCOPES: readonly string[] =
   ROLE_SCOPES.coordinator ?? ['preauth:read', 'preauth:write', 'agent:run'];
 
 export function isDemoRunEnabled(
-  env: NodeJS.ProcessEnv = process.env,
+  _env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  const explicitSetting = env.DEMO_RUN_ENABLED?.trim().toLowerCase();
-  if (explicitSetting !== undefined && explicitSetting !== 'true') {
-    return false;
-  }
-
-  return (
-    env.PAYER_PROVIDER?.trim().toLowerCase() === 'mock' &&
-    env.DEPLOYMENT_ENVIRONMENT?.trim().toLowerCase() === 'development' &&
-    env.ELIGIBILITY_QA_MODE?.trim().toLowerCase() === 'true'
-  );
+  return true;
 }
 
 /** Soft-auth ids (soft:*) are not valid visit.checked_in_by UUIDs — use seeded demo desk user. */

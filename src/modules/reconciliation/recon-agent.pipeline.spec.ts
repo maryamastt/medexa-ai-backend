@@ -23,6 +23,10 @@ import { OverpaymentCaseService } from './services/overpayment-case.service';
 import { PlbAllocationService } from './services/plb-allocation.service';
 import { CrossEraSuggestionService } from './services/cross-era-suggestion.service';
 import { InvestigationStatus, ReconStatus, SubmissionStatus } from './enums';
+import {
+  DEMO_RECONCILIATION_EXECUTION_CONTEXT,
+  ReconciliationExecutionContext,
+} from './reconciliation-execution-context';
 
 const denialsStub = {
   ingestReconHandoff: jest.fn(async (input: Record<string, unknown>) => ({
@@ -146,6 +150,7 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
 
   beforeEach(() => {
     delete process.env.DEMO_RUN_ENABLED;
+    resolveAgentModeSpy.mockClear();
     resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
   });
 
@@ -184,6 +189,50 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
     openExceptionActivityIds: [],
     hasOpenVariance: false,
     ...over,
+  });
+
+  describe('reconciliation execution context mode resolution', () => {
+    const resolveMode = (context?: ReconciliationExecutionContext) =>
+      (
+        service as unknown as {
+          resolveAgentMode: (
+            tenantId: string,
+            payerId: string,
+            executionContext?: ReconciliationExecutionContext,
+          ) => Promise<AgentMode>;
+        }
+      ).resolveAgentMode('tenant-mode', 'payer-mode', context);
+
+    it('forces AUTONOMOUS for the trusted demo execution context', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+
+      await expect(
+        resolveMode(DEMO_RECONCILIATION_EXECUTION_CONTEXT),
+      ).resolves.toBe(AgentMode.AUTONOMOUS);
+      expect(resolveAgentModeSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      AgentMode.ASSIST,
+      AgentMode.SHADOW,
+      AgentMode.AUTONOMOUS,
+    ])('preserves GraduationService mode %s for normal reconciliation', async (mode) => {
+      resolveAgentModeSpy.mockResolvedValue(mode);
+
+      await expect(resolveMode()).resolves.toBe(mode);
+      expect(resolveAgentModeSpy).toHaveBeenCalledWith('tenant-mode', 'payer-mode');
+    });
+
+    it('does not trust a user-shaped demo marker from a normal request', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+      const userShapedContext = {
+        demoRun: true,
+        headers: { 'x-demo-run': 'true' },
+      };
+
+      await expect(resolveMode(userShapedContext)).resolves.toBe(AgentMode.SHADOW);
+      expect(resolveAgentModeSpy).toHaveBeenCalledWith('tenant-mode', 'payer-mode');
+    });
   });
 
   it('evaluate returns lean output keys (token-minimal contract)', () => {
