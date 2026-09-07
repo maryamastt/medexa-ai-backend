@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import {
+  ArnFormat,
   CfnOutput,
   Duration,
   RemovalPolicy,
@@ -256,7 +257,12 @@ export class MedexaDevStack extends Stack {
       new iam.PolicyStatement({
         actions: ['logs:GetLogEvents'],
         resources: [
-          `${logGroup.logGroupArn}:log-stream:api/ApiContainer/*`,
+          this.formatArn({
+            service: 'logs',
+            resource: 'log-group',
+            resourceName: `${logGroup.logGroupName}:log-stream:api/ApiContainer/*`,
+            arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+          }),
         ],
       }),
     );
