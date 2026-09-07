@@ -254,6 +254,14 @@ export class MedexaDevStack extends Stack {
     );
     githubDeployRole.addToPolicy(
       new iam.PolicyStatement({
+        actions: ['logs:GetLogEvents'],
+        resources: [
+          `${logGroup.logGroupArn}:log-stream:api/ApiContainer/*`,
+        ],
+      }),
+    );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
         actions: ['iam:PassRole'],
         resources: [
           taskDefinition.taskRole.roleArn,
