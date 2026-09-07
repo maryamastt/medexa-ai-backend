@@ -33,6 +33,9 @@ import { FhirModule } from './fhir/fhir.module';
 import { OpsModule } from './modules/ops/ops.module';
 import { DemoRunModule } from './modules/demo_run/demo-run.module';
 import { LivePipelineModule } from './modules/live_pipeline/live-pipeline.module';
+import { ClinicalDocumentationModule } from './modules/clinical-documentation/clinical-documentation.module';
+import { ServiceOrdersModule } from './modules/service-orders/service-orders.module';
+import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
 
 @Module({
   imports: [
@@ -58,6 +61,9 @@ import { LivePipelineModule } from './modules/live_pipeline/live-pipeline.module
     AuditModule,
     AnalyticsModule,
     AmbientListeningModule,
+    ClinicalDocumentationModule,
+    ServiceOrdersModule,
+    RcmPipelineModule,
     IntegrationsModule,
     OpsModule,
     DemoRunModule,
