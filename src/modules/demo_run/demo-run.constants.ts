@@ -20,10 +20,18 @@ export const DEMO_RUN_ELIGIBILITY_ROLE_ID = '00000000-0000-4000-8000-00000000001
 export const DEMO_AGENT_SCOPES: readonly string[] =
   ROLE_SCOPES.coordinator ?? ['preauth:read', 'preauth:write', 'agent:run'];
 
-export function isDemoRunEnabled(): boolean {
+export function isDemoRunEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const explicitSetting = env.DEMO_RUN_ENABLED?.trim().toLowerCase();
+  if (explicitSetting !== undefined && explicitSetting !== 'true') {
+    return false;
+  }
+
   return (
-    (process.env.DEMO_RUN_ENABLED ?? 'false').toLowerCase() === 'true' &&
-    (process.env.NODE_ENV ?? 'development') !== 'production'
+    env.PAYER_PROVIDER?.trim().toLowerCase() === 'mock' &&
+    env.DEPLOYMENT_ENVIRONMENT?.trim().toLowerCase() === 'development' &&
+    env.ELIGIBILITY_QA_MODE?.trim().toLowerCase() === 'true'
   );
 }
 
