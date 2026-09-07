@@ -212,10 +212,11 @@ describe('OpsApiLogsService', () => {
       'AKIAIOSFODNN7EXAMPLE',
       'request-123',
     ];
+    const newestTimestamp = Date.now();
     const client = {
       send: async () => ({
-        events: [validRequestId, ...rejectedRequestIds].map((requestId) => ({
-          timestamp: Date.now(),
+        events: [validRequestId, ...rejectedRequestIds].map((requestId, index) => ({
+          timestamp: newestTimestamp - index,
           message: JSON.stringify({ routeKey: 'GET /patients', requestId }),
         })),
       }),
