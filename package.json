@@ -32,6 +32,7 @@
     "seed:fe-demo": "ts-node --transpile-only scripts/seed-fe-demo.ts",
     "seed:rcm-mock": "ts-node --transpile-only scripts/seed-rcm-production-mock.ts",
     "seed:demo-run": "ts-node --transpile-only src/modules/demo_run/seed/demo-patient.seed.ts",
+    "bootstrap:demo-rules": "node dist/commands/bootstrap-demo-rules.js",
     "seed:preauth-demo": "ts-node --transpile-only scripts/seed-preauth-demo.ts",
     "preauth:e2e": "ts-node --transpile-only scripts/preauth-workflow-e2e.ts",
     "demo-run:e2e": "ts-node --transpile-only scripts/demo-run-e2e.ts",
