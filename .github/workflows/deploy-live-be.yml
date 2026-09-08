@@ -10,8 +10,8 @@ on:
         required: false
         default: false
         type: boolean
-      run_prisma_migrate_status:
-        description: Temporarily inspect production Prisma migration status
+      run_migration_audit:
+        description: Inspect production migration history (read-only)
         required: false
         default: false
         type: boolean
@@ -32,7 +32,7 @@ env:
   # Jest OOM-safe parallelism (full --runInBand is much slower on CI).
   NODE_OPTIONS: --max-old-space-size=4096
   RUN_DEMO_RULE_BOOTSTRAP: ${{ inputs.run_demo_rule_bootstrap && 'true' || 'false' }}
-  RUN_PRISMA_MIGRATE_STATUS: ${{ inputs.run_prisma_migrate_status && 'true' || 'false' }}
+  RUN_MIGRATION_AUDIT: ${{ inputs.run_migration_audit && 'true' || 'false' }}
 
 jobs:
   test-build-deploy:
@@ -96,9 +96,8 @@ jobs:
           -c enableCustomDomain=true
           --outputs-file cdk-outputs.json
 
-      # TEMPORARY: read-only production migration diagnostic; remove after use.
-      - name: Inspect Prisma migration status in deployed ECS environment
-        if: ${{ github.event_name == 'workflow_dispatch' && env.RUN_PRISMA_MIGRATE_STATUS == 'true' }}
+      - name: Audit migration status in deployed ECS environment
+        if: ${{ github.event_name == 'workflow_dispatch' && env.RUN_MIGRATION_AUDIT == 'true' }}
         run: |
           set -euo pipefail
 
@@ -119,8 +118,8 @@ jobs:
             --launch-type FARGATE \
             --count 1 \
             --network-configuration "$NETWORK_CONFIGURATION" \
-            --started-by "prisma-status-${GITHUB_RUN_ID}" \
-            --overrides '{"containerOverrides":[{"name":"ApiContainer","command":["npx","prisma","migrate","status","--schema=prisma/schema.prisma"]}]}')
+            --started-by "migration-audit-${GITHUB_RUN_ID}" \
+            --overrides '{"containerOverrides":[{"name":"ApiContainer","command":["npm","run","inspect:migration-status"]}]}')
           TASK_ARN=$(jq -r '.tasks[0].taskArn // empty' <<< "$RUN_RESULT")
 
           if [[ -z "$TASK_ARN" ]]; then
@@ -128,15 +127,15 @@ jobs:
             exit 1
           fi
 
-          echo "Prisma status task ARN: $TASK_ARN"
+          echo "Migration audit task ARN: $TASK_ARN"
           aws ecs wait tasks-stopped --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN"
           TASK_RESULT=$(aws ecs describe-tasks --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN")
           EXIT_CODE=$(jq -r '.tasks[0].containers[] | select(.name == "ApiContainer") | .exitCode // empty' <<< "$TASK_RESULT")
           STOPPED_REASON=$(jq -r '.tasks[0].stoppedReason // "not reported"' <<< "$TASK_RESULT")
 
-          echo "Prisma status container exit code: ${EXIT_CODE:-not reported}"
-          echo "Prisma status stopped reason: $STOPPED_REASON"
-          echo "----- Prisma migrate status output (CloudWatch) -----"
+          echo "Migration audit container exit code: ${EXIT_CODE:-not reported}"
+          echo "Migration audit stopped reason: $STOPPED_REASON"
+          echo "----- Application migration audit output (CloudWatch) -----"
           TASK_ID=${TASK_ARN##*/}
           LOG_STREAM_NAME="api/ApiContainer/$TASK_ID"
           LOG_RESULT=$(aws logs get-log-events \
@@ -144,10 +143,10 @@ jobs:
             --log-stream-name "$LOG_STREAM_NAME" \
             --start-from-head)
           jq -r '.events[].message' <<< "$LOG_RESULT"
-          echo "----- End Prisma migrate status output -----"
+          echo "----- End application migration audit output -----"
 
           {
-            echo "## Prisma migration status diagnostic"
+            echo "## Read-only migration audit"
             echo "- Task ARN: \`$TASK_ARN\`"
             echo "- Container exit code: \`${EXIT_CODE:-not reported}\`"
             echo "- Stopped reason: $STOPPED_REASON"
@@ -159,7 +158,8 @@ jobs:
             exit 1
           fi
           if [[ "$EXIT_CODE" != "0" ]]; then
-            echo "::warning::Prisma migrate status exited $EXIT_CODE; inspect the status output above for pending or failed migrations."
+            echo "Migration audit failed operationally; inspect the output above." >&2
+            exit "$EXIT_CODE"
           fi
 
       # TEMPORARY: remove after the approved one-time demo-rule bootstrap succeeds.
