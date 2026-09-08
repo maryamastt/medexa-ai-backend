@@ -62,3 +62,4 @@ _extracted/
 # creates here would default to committable, and the failure mode is silent.
 # ---------------------------------------------------------------------------
 .claude/
+Medexa-FE-AST-Team/
