@@ -8,120 +8,24 @@ import { RulesPrismaSync } from '../infrastructure/rules-engine/prisma-sync';
 import { DEMO_EXECUTABLE_RULE_DEFINITIONS } from '../modules/demo_run/demo-rule-definitions';
 import { DemoRulesBootstrap } from '../modules/demo_run/demo-rules.bootstrap';
 import { DEMO_RUN_TENANT_ID } from '../modules/demo_run/demo-run.constants';
-
-export const PROCEDURE_CODES_MIGRATION = '20260825_group_k_preauth_p0';
-export const PROCEDURE_CODES_STATEMENT =
-  "ALTER TABLE rule ADD COLUMN IF NOT EXISTS procedure_codes TEXT[] NOT NULL DEFAULT '{}'";
-
-/**
- * Prisma reads all scalar fields unless a select is supplied. These are the
- * models touched by the exact readiness + DEMO-1/2/3 live path, including the
- * rule catalogue segments that readiness hydrates before declaring itself OK.
- */
-export const REQUIRED_LIVE_DEMO_MODELS = [
-  'Tenant',
-  'Payer',
-  'Coverage',
-  'Patient',
-  'Facility',
-  'AppUser',
-  'Visit',
-  'EligibilityCheck',
-  'EligibilityCheckItem',
-  'EligibilityBenefit',
-  'Encounter',
-  'ConsultationNote',
-  'ServiceOrder',
-  'DictCpt',
-  'DictIcd10cm',
-  'AuthorizationRequest',
-  'DocumentRequirement',
-  'PriorAuthPolicy',
-  'PreauthOperation',
-  'AuthorizationRequestHistory',
-  'Case',
-  'Diagnosis',
-  'ServiceLine',
-  'Rule',
-  'RuleVersion',
-  'AdmissionRule',
-  'Divergence',
-  'DivergenceResolution',
-  'RegulatoryRule',
-  'BrvrRule',
-  'ResolutionCategory',
-  'RuleLayerResult',
-  'AgentRun',
-  'ModelInvocationLog',
-  'AgentDecision',
-  'OutboxEvent',
-  'ClaimSubmission',
-  'EclaimPayload',
-  'ScrubFinding',
-  'Resubmission',
-  'Remittance',
-  'RemitLine',
-  'Reconciliation',
-  'Variance',
-  'ReconException',
-  'DenialCode',
-  'DenialCase',
-  'Appeal',
-  'EvidenceItem',
-  'AppealAssignment',
-  'RecoveryCase',
-  'HicalReport',
-] as const;
-
-export const REQUIRED_LIVE_DEMO_INDEXES = [
-  { table: 'rule', name: 'rule_tenant_id_code_key' },
-  { table: 'rule_version', name: 'rule_version_rule_id_version_key' },
-] as const;
-
-type DmmfField = { name: string; dbName?: string | null; kind: string; type: string };
-type DmmfModel = { name: string; dbName?: string | null; fields: DmmfField[] };
-
-export type SchemaColumnRow = {
-  table_name: string;
-  column_name: string;
-  data_type: string;
-  udt_name: string;
-  is_nullable: string;
-  column_default: string | null;
-};
-
-export type SchemaIndexRow = { tablename: string; indexname: string };
-export type SchemaEnumRow = { type_name: string };
-export type SchemaConstraintRow = { table_name: string; constraint_type: string };
-
-export type ExpectedSchema = {
-  tables: string[];
-  columns: Array<{ table: string; column: string; sourceMigration: string }>;
-  indexes: Array<{ table: string; name: string; sourceMigration: string }>;
-  constraints: Array<{ table: string; type: 'PRIMARY KEY'; sourceMigration: string }>;
-  enums: Array<{ name: string; sourceMigration: string }>;
-};
-
-export type SchemaAudit = {
-  requiredTableCount: number;
-  requiredColumnCount: number;
-  requiredIndexCount: number;
-  requiredConstraintCount: number;
-  requiredEnumCount: number;
-  missingTables: string[];
-  missingColumns: string[];
-  missingIndexes: string[];
-  missingConstraints: string[];
-  missingEnums: string[];
-  mismatchedObjects: string[];
-  repairableObjects: string[];
-  complete: boolean;
-};
+import {
+  buildLiveDemoSchemaContract,
+  classifyLiveDemoSchema,
+  ddlHash,
+  repairDefinitionFor,
+  type PhysicalSchemaContract,
+  type RepairPlanItem,
+  type SchemaAudit,
+  type SchemaColumnRow,
+  type SchemaConstraintRow,
+  type SchemaEnumRow,
+  type SchemaIndexRow,
+} from './live-demo-schema';
 
 export type RemediationFailureCode =
   | 'DATABASE_CONNECTION'
   | 'SCHEMA_AUDIT_FAILED'
-  | 'SCHEMA_OBJECT_AMBIGUOUS'
+  | 'SCHEMA_OBJECT_UNSAFE_TO_REPAIR'
   | 'SCHEMA_REPAIR_FAILED'
   | 'SCHEMA_POSTCHECK_FAILED'
   | 'DEMO_RULE_BOOTSTRAP_FAILED'
@@ -163,164 +67,30 @@ export type RemediationReport = {
 };
 
 export interface RemediationDependencies {
+  schemaContract: () => PhysicalSchemaContract;
   ensureConnected: () => Promise<boolean>;
   readColumns: (tableNames: string[]) => Promise<SchemaColumnRow[]>;
   readIndexes: (indexNames: string[]) => Promise<SchemaIndexRow[]>;
   readConstraints: (tableNames: string[]) => Promise<SchemaConstraintRow[]>;
   readEnums: (enumNames: string[]) => Promise<SchemaEnumRow[]>;
-  repairProcedureCodes: () => Promise<void>;
+  applyRepairs: (repairs: RepairPlanItem[]) => Promise<void>;
   bootstrapRules: (apply: boolean) => Promise<Awaited<ReturnType<DemoRulesBootstrap['run']>>>;
   verifyRules: () => Promise<DemoRuleVerification>;
   hydrateRules: () => Promise<HydrationVerification>;
   runE2e?: () => Promise<void>;
 }
 
-function migrationFor(model: string, field?: string): string {
-  if (model === 'PreauthOperation' || model === 'AuthorizationRequestHistory') {
-    return '20260902120000_preauth_operation_and_history';
-  }
-  if (model === 'Rule' && field === 'procedureCodes') return PROCEDURE_CODES_MIGRATION;
-  if (
-    (model === 'Rule' && (field === 'encounterClass' || field === 'facilityId')) ||
-    (model === 'AuthorizationRequest' && field === 'necessityNarrative') ||
-    (model === 'DocumentRequirement' && (field === 'kind' || field === 'requiredBy'))
-  ) {
-    return PROCEDURE_CODES_MIGRATION;
-  }
-  return '0_squashed_baseline';
-}
-
-export function buildExpectedSchema(): ExpectedSchema {
-  const datamodel = Prisma.dmmf.datamodel as unknown as {
-    models: DmmfModel[];
-  };
-  const selected = REQUIRED_LIVE_DEMO_MODELS.map((name) => {
-    const model = datamodel.models.find((candidate) => candidate.name === name);
-    if (!model) throw new Error(`Required Prisma model is unavailable: ${name}`);
-    return model;
-  });
-  const usedEnumNames = new Set(
-    selected.flatMap((model) =>
-      model.fields.filter((field) => field.kind === 'enum').map((field) => field.type),
-    ),
-  );
-
-  return {
-    tables: selected.map((model) => model.dbName ?? model.name),
-    columns: selected.flatMap((model) => {
-      const table = model.dbName ?? model.name;
-      return model.fields
-        .filter((field) => field.kind !== 'object')
-        .map((field) => ({
-          table,
-          column: field.dbName ?? field.name,
-          sourceMigration: migrationFor(model.name, field.name),
-        }));
-    }),
-    indexes: REQUIRED_LIVE_DEMO_INDEXES.map((index) => ({
-      ...index,
-      sourceMigration: '0_squashed_baseline',
-    })),
-    constraints: selected.map((model) => ({
-      table: model.dbName ?? model.name,
-      type: 'PRIMARY KEY' as const,
-      sourceMigration: migrationFor(model.name),
-    })),
-    enums: [...usedEnumNames]
-      .sort()
-      .map((name) => ({
-        name,
-        sourceMigration: '0_squashed_baseline',
-      })),
-  };
-}
-
-function isExpectedProcedureCodesShape(row: SchemaColumnRow): boolean {
-  const normalizedDefault = (row.column_default ?? '').replace(/\s+/g, '').toLowerCase();
-  const emptyTextArrayDefault =
-    normalizedDefault.includes("'{}'::text[]") ||
-    normalizedDefault.includes('array[]::text[]');
-  return (
-    row.data_type === 'ARRAY' &&
-    row.udt_name === '_text' &&
-    row.is_nullable === 'NO' &&
-    emptyTextArrayDefault
-  );
-}
-
-export function classifySchemaAudit(
-  expected: ExpectedSchema,
-  columns: SchemaColumnRow[],
-  indexes: SchemaIndexRow[],
-  constraints: SchemaConstraintRow[],
-  enums: SchemaEnumRow[],
-): SchemaAudit {
-  const actualTables = new Set(columns.map((row) => row.table_name));
-  const actualColumns = new Map(
-    columns.map((row) => [`${row.table_name}.${row.column_name}`, row]),
-  );
-  const actualIndexes = new Set(indexes.map((row) => `${row.tablename}.${row.indexname}`));
-  const actualConstraints = new Set(
-    constraints.map((row) => `${row.table_name}.${row.constraint_type}`),
-  );
-  const actualEnums = new Set(enums.map((row) => row.type_name));
-  const missingTables = expected.tables.filter((table) => !actualTables.has(table));
-  const missingColumns = expected.columns
-    .filter((entry) => !actualColumns.has(`${entry.table}.${entry.column}`))
-    .map((entry) => `${entry.table}.${entry.column}`);
-  const missingIndexes = expected.indexes
-    .filter((entry) => !actualIndexes.has(`${entry.table}.${entry.name}`))
-    .map((entry) => `${entry.table}.${entry.name}`);
-  const missingConstraints = expected.constraints
-    .filter((entry) => !actualConstraints.has(`${entry.table}.${entry.type}`))
-    .map((entry) => `${entry.table}.${entry.type}`);
-  const missingEnums = expected.enums
-    .filter((entry) => !actualEnums.has(entry.name))
-    .map((entry) => entry.name);
-  const mismatchedObjects: string[] = [];
-  const procedureCodes = actualColumns.get('rule.procedure_codes');
-  if (procedureCodes && !isExpectedProcedureCodesShape(procedureCodes)) {
-    mismatchedObjects.push('rule.procedure_codes');
-  }
-  const repairableObjects =
-    missingColumns.includes('rule.procedure_codes') && !missingTables.includes('rule')
-      ? ['rule.procedure_codes']
-      : [];
-  const complete =
-    missingTables.length === 0 &&
-    missingColumns.length === 0 &&
-    missingIndexes.length === 0 &&
-    missingConstraints.length === 0 &&
-    missingEnums.length === 0 &&
-    mismatchedObjects.length === 0;
-  return {
-    requiredTableCount: expected.tables.length,
-    requiredColumnCount: expected.columns.length,
-    requiredIndexCount: expected.indexes.length,
-    requiredConstraintCount: expected.constraints.length,
-    requiredEnumCount: expected.enums.length,
-    missingTables,
-    missingColumns,
-    missingIndexes,
-    missingConstraints,
-    missingEnums,
-    mismatchedObjects,
-    repairableObjects,
-    complete,
-  };
-}
-
 async function auditSchema(
   dependencies: RemediationDependencies,
-  expected: ExpectedSchema,
+  expected: PhysicalSchemaContract,
 ): Promise<SchemaAudit> {
   const [columns, indexes, constraints, enums] = await Promise.all([
     dependencies.readColumns(expected.tables),
     dependencies.readIndexes(expected.indexes.map((entry) => entry.name)),
     dependencies.readConstraints(expected.tables),
-    dependencies.readEnums(expected.enums.map((entry) => entry.name)),
+    dependencies.readEnums(expected.enums),
   ]);
-  return classifySchemaAudit(expected, columns, indexes, constraints, enums);
+  return classifyLiveDemoSchema(expected, columns, indexes, constraints, enums);
 }
 
 function safeErrorMetadata(error: unknown): Pick<RemediationReport, 'safeErrorClass' | 'safeErrorCode'> {
@@ -357,20 +127,6 @@ function emptyReport(apply: boolean, runE2e: boolean): RemediationReport {
   };
 }
 
-function hasUnrepairableDrift(audit: SchemaAudit): boolean {
-  const nonRepairableColumns = audit.missingColumns.filter(
-    (column) => column !== 'rule.procedure_codes',
-  );
-  return (
-    audit.missingTables.length > 0 ||
-    nonRepairableColumns.length > 0 ||
-    audit.missingIndexes.length > 0 ||
-    audit.missingConstraints.length > 0 ||
-    audit.missingEnums.length > 0 ||
-    audit.mismatchedObjects.length > 0
-  );
-}
-
 export async function runLiveDemoRemediation(
   dependencies: RemediationDependencies,
   options: { apply?: boolean; runE2e?: boolean } = {},
@@ -391,21 +147,27 @@ export async function runLiveDemoRemediation(
   }
   if (!report.connected) return fail('DATABASE_CONNECTION');
 
-  let expected: ExpectedSchema;
+  let expected: PhysicalSchemaContract;
   try {
-    expected = buildExpectedSchema();
+    expected = dependencies.schemaContract();
     report.schemaBefore = await auditSchema(dependencies, expected);
   } catch (error: unknown) {
     return fail('SCHEMA_AUDIT_FAILED', error);
   }
-  if (hasUnrepairableDrift(report.schemaBefore)) return fail('SCHEMA_OBJECT_AMBIGUOUS');
+
+  // Complete preflight happens before the first write. One unsafe required
+  // object prevents every otherwise-safe repair from being attempted.
+  if (report.schemaBefore.unsafeRepairs.length > 0) {
+    return fail('SCHEMA_OBJECT_UNSAFE_TO_REPAIR');
+  }
 
   if (!report.schemaBefore.complete) {
     if (!apply) return report;
+    const repairPlan = report.schemaBefore.safeRepairs;
     try {
-      await dependencies.repairProcedureCodes();
-      report.schemaRepairApplied = true;
-      report.repairedObjects.push('rule.procedure_codes');
+      await dependencies.applyRepairs(repairPlan);
+      report.schemaRepairApplied = repairPlan.length > 0;
+      report.repairedObjects = repairPlan.map((entry) => entry.object);
     } catch (error: unknown) {
       return fail('SCHEMA_REPAIR_FAILED', error);
     }
@@ -431,12 +193,13 @@ export async function runLiveDemoRemediation(
   } catch (error: unknown) {
     return fail('DEMO_RULE_VERIFY_FAILED', error);
   }
+  const expectedRules = DEMO_EXECUTABLE_RULE_DEFINITIONS.length;
   if (
-    report.ruleVerification.canonicalRuleCount !== DEMO_EXECUTABLE_RULE_DEFINITIONS.length ||
-    report.ruleVerification.canonicalVersionCount !== DEMO_EXECUTABLE_RULE_DEFINITIONS.length ||
-    report.ruleVerification.executableRuleCount !== DEMO_EXECUTABLE_RULE_DEFINITIONS.length ||
-    report.ruleVerification.tenantRuleCount !== DEMO_EXECUTABLE_RULE_DEFINITIONS.length ||
-    report.ruleVerification.tenantVersionCount !== DEMO_EXECUTABLE_RULE_DEFINITIONS.length
+    report.ruleVerification.canonicalRuleCount !== expectedRules ||
+    report.ruleVerification.canonicalVersionCount !== expectedRules ||
+    report.ruleVerification.executableRuleCount !== expectedRules ||
+    report.ruleVerification.tenantRuleCount !== expectedRules ||
+    report.ruleVerification.tenantVersionCount !== expectedRules
   ) {
     return fail('DEMO_RULE_VERIFY_FAILED');
   }
@@ -448,8 +211,8 @@ export async function runLiveDemoRemediation(
   }
   if (
     !report.hydration.hydrated ||
-    report.hydration.executableRuleCount < DEMO_EXECUTABLE_RULE_DEFINITIONS.length ||
-    report.hydration.versionCount < DEMO_EXECUTABLE_RULE_DEFINITIONS.length ||
+    report.hydration.executableRuleCount < expectedRules ||
+    report.hydration.versionCount < expectedRules ||
     report.hydration.brvrCount < 3
   ) {
     return fail('RULES_HYDRATION_FAILED');
@@ -472,41 +235,46 @@ export async function runLiveDemoRemediation(
   return report;
 }
 
+function auditSummary(value: SchemaAudit | null): string {
+  if (!value) return 'NOT_RUN';
+  return JSON.stringify({
+    requiredTables: value.requiredTableCount,
+    requiredColumns: value.requiredColumnCount,
+    requiredIndexes: value.requiredIndexCount,
+    requiredConstraints: value.requiredConstraintCount,
+    requiredEnums: value.requiredEnumCount,
+    complete: value.complete,
+  });
+}
+
 export function formatRemediationReport(report: RemediationReport): string {
-  const audit = (value: SchemaAudit | null) =>
-    value
-      ? JSON.stringify({
-          requiredTables: value.requiredTableCount,
-          requiredColumns: value.requiredColumnCount,
-          requiredIndexes: value.requiredIndexCount,
-          requiredConstraints: value.requiredConstraintCount,
-          requiredEnums: value.requiredEnumCount,
-          missingTables: value.missingTables,
-          missingColumns: value.missingColumns,
-          missingIndexes: value.missingIndexes,
-          missingConstraints: value.missingConstraints,
-          missingEnums: value.missingEnums,
-          mismatchedObjects: value.mismatchedObjects,
-          repairableObjects: value.repairableObjects,
-          complete: value.complete,
-        })
-      : 'NOT_RUN';
+  const classification = report.schemaBefore;
   const lines = [
     `MODE=${report.mode}`,
     `PRISMA_CONNECTION_ESTABLISHED=${report.connected}`,
-    `SCHEMA_AUDIT_BEFORE=${audit(report.schemaBefore)}`,
+    `SCHEMA_AUDIT_BEFORE=${auditSummary(report.schemaBefore)}`,
+    `MISSING_REQUIRED_OBJECTS=${JSON.stringify(classification?.missingRequiredObjects ?? [])}`,
+    `MISMATCHED_REQUIRED_OBJECTS=${JSON.stringify(classification?.mismatchedRequiredObjects ?? [])}`,
+    `SAFE_REPAIRS=${JSON.stringify(classification?.safeRepairs.map((item) => item.object) ?? [])}`,
+    `UNSAFE_REPAIRS=${JSON.stringify(classification?.unsafeRepairs ?? [])}`,
+    `NOT_RUNTIME_REQUIRED=${JSON.stringify(classification?.notRuntimeRequired ?? [])}`,
+  ];
+  for (const repair of report.schemaBefore?.safeRepairs ?? []) {
+    lines.push(`OBJECT=${repair.object}`);
+    lines.push(`SOURCE_MIGRATION=prisma/migrations/${repair.sourceMigration}/migration.sql`);
+    lines.push(`DDL_HASH=${repair.ddlHash}`);
+  }
+  lines.push(
     `SCHEMA_REPAIR_APPLIED=${report.schemaRepairApplied}`,
-    `SCHEMA_REPAIR_SOURCE=prisma/migrations/${PROCEDURE_CODES_MIGRATION}/migration.sql`,
-    `SCHEMA_REPAIR_STATEMENT=${PROCEDURE_CODES_STATEMENT};`,
     `REPAIRED_OBJECTS=${JSON.stringify(report.repairedObjects)}`,
-    `SCHEMA_AUDIT_AFTER=${audit(report.schemaAfter)}`,
+    `SCHEMA_AUDIT_AFTER=${auditSummary(report.schemaAfter)}`,
     `DEMO_RULE_BOOTSTRAP=${report.bootstrap ? JSON.stringify(report.bootstrap) : 'NOT_RUN'}`,
     `DEMO_RULE_VERIFICATION=${report.ruleVerification ? JSON.stringify(report.ruleVerification) : 'NOT_RUN'}`,
     `RULES_HYDRATION=${report.hydration ? JSON.stringify(report.hydration) : 'NOT_RUN'}`,
     `E2E_REQUESTED=${report.e2eRequested}`,
     `E2E_SUCCEEDED=${report.e2eSucceeded === null ? 'NOT_RUN' : report.e2eSucceeded}`,
     `FAIL_STAGE=${report.failureCode ?? 'NONE'}`,
-  ];
+  );
   if (report.safeErrorClass) lines.push(`SAFE_ERROR_CLASS=${report.safeErrorClass}`);
   if (report.safeErrorCode) lines.push(`SAFE_ERROR_CODE=${report.safeErrorCode}`);
   return lines.join('\n');
@@ -514,11 +282,63 @@ export function formatRemediationReport(report: RemediationReport): string {
 
 async function readColumns(prisma: PrismaService, tableNames: string[]): Promise<SchemaColumnRow[]> {
   return prisma.raw.$queryRaw<SchemaColumnRow[]>(Prisma.sql`
-    SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default
+    SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default,
+           is_generated, generation_expression
     FROM information_schema.columns
     WHERE table_schema = 'public'
       AND table_name IN (${Prisma.join(tableNames)})
   `);
+}
+
+async function applySchemaRepairs(
+  prisma: PrismaService,
+  repairs: RepairPlanItem[],
+): Promise<void> {
+  await prisma.raw.$transaction(async (transaction) => {
+    for (const repair of repairs) {
+      const definition = repairDefinitionFor(repair.object);
+      if (
+        !definition ||
+        !definition.safeWhenMissing ||
+        definition.sourceMigration !== repair.sourceMigration ||
+        ddlHash(definition.ddl) !== repair.ddlHash
+      ) {
+        throw new Error('Repair plan failed allowlist validation');
+      }
+      for (const statement of definition.statements) {
+        await transaction.$executeRaw(Prisma.raw(statement));
+      }
+      if (definition.kind === 'table') {
+        const table = repair.object.slice('table:'.length);
+        const rows = await transaction.$queryRaw<Array<{ exists: boolean }>>(Prisma.sql`
+          SELECT EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = 'public'
+              AND table_name = ${table}
+          ) AS exists
+        `);
+        if (rows.length !== 1 || rows[0].exists !== true) {
+          throw new Error('Repair postcheck failed');
+        }
+        continue;
+      }
+      const separator = repair.object.indexOf('.');
+      const table = repair.object.slice(0, separator);
+      const column = repair.object.slice(separator + 1);
+      const rows = await transaction.$queryRaw<SchemaColumnRow[]>(Prisma.sql`
+        SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default,
+               is_generated, generation_expression
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = ${table}
+          AND column_name = ${column}
+      `);
+      if (rows.length !== 1 || !definition.postcheck(rows[0])) {
+        throw new Error('Repair postcheck failed');
+      }
+    }
+  }, { maxWait: 10_000, timeout: 60_000 });
 }
 
 async function readIndexes(prisma: PrismaService, indexNames: string[]): Promise<SchemaIndexRow[]> {
@@ -622,17 +442,13 @@ async function main(): Promise<void> {
   try {
     const report = await runLiveDemoRemediation(
       {
+        schemaContract: buildLiveDemoSchemaContract,
         ensureConnected: () => prisma.ensureConnected(),
         readColumns: (tables) => readColumns(prisma, tables),
         readIndexes: (indexes) => readIndexes(prisma, indexes),
         readConstraints: (tables) => readConstraints(prisma, tables),
         readEnums: (enums) => readEnums(prisma, enums),
-        repairProcedureCodes: async () => {
-          await prisma.raw.$executeRaw(Prisma.sql`
-            ALTER TABLE rule
-            ADD COLUMN IF NOT EXISTS procedure_codes TEXT[] NOT NULL DEFAULT '{}'
-          `);
-        },
+        applyRepairs: (repairs) => applySchemaRepairs(prisma, repairs),
         bootstrapRules: (apply) => bootstrap.run({ apply }),
         verifyRules: () => verifyDemoRules(prisma),
         hydrateRules: () => hydrateDemoRules(prisma),

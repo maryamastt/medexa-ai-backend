@@ -1,11 +1,14 @@
 import {
-  buildExpectedSchema,
-  classifySchemaAudit,
   formatRemediationReport,
   runLiveDemoRemediation,
   type RemediationDependencies,
-  type SchemaColumnRow,
 } from './remediate-live-demo';
+import {
+  classifyLiveDemoSchema,
+  type PhysicalSchemaContract,
+  type RepairPlanItem,
+  type SchemaColumnRow,
+} from './live-demo-schema';
 
 function column(table: string, name: string): SchemaColumnRow {
   if (table === 'rule' && name === 'procedure_codes') {
@@ -16,6 +19,16 @@ function column(table: string, name: string): SchemaColumnRow {
       udt_name: '_text',
       is_nullable: 'NO',
       column_default: "'{}'::text[]",
+    };
+  }
+  if (table === 'authorization_request' && name === 'necessity_narrative') {
+    return {
+      table_name: table,
+      column_name: name,
+      data_type: 'text',
+      udt_name: 'text',
+      is_nullable: 'NO',
+      column_default: "''::text",
     };
   }
   return {
@@ -29,7 +42,24 @@ function column(table: string, name: string): SchemaColumnRow {
 }
 
 function fixture() {
-  const expected = buildExpectedSchema();
+  const expected: PhysicalSchemaContract = {
+    tables: ['rule', 'authorization_request', 'case'],
+    columns: [
+      { table: 'rule', column: 'id' },
+      { table: 'rule', column: 'procedure_codes' },
+      { table: 'authorization_request', column: 'id' },
+      { table: 'authorization_request', column: 'necessity_narrative' },
+      { table: 'case', column: 'id' },
+    ],
+    indexes: [],
+    constraints: [
+      { table: 'rule', type: 'PRIMARY KEY' },
+      { table: 'authorization_request', type: 'PRIMARY KEY' },
+      { table: 'case', type: 'PRIMARY KEY' },
+    ],
+    enums: [],
+    notRuntimeRequired: ['DictCpt', 'PreauthOperation'],
+  };
   const state = {
     columns: expected.columns.map((entry) => column(entry.table, entry.column)),
     indexes: expected.indexes.map((entry) => ({
@@ -40,20 +70,24 @@ function fixture() {
       table_name: entry.table,
       constraint_type: entry.type,
     })),
-    enums: expected.enums.map((entry) => ({ type_name: entry.name })),
-    repairs: 0,
+    enums: expected.enums.map((name) => ({ type_name: name })),
+    repairs: [] as string[],
     applyCalls: [] as boolean[],
   };
   const dependencies: RemediationDependencies = {
+    schemaContract: () => expected,
     ensureConnected: jest.fn(async () => true),
     readColumns: jest.fn(async () => state.columns),
     readIndexes: jest.fn(async () => state.indexes),
     readConstraints: jest.fn(async () => state.constraints),
     readEnums: jest.fn(async () => state.enums),
-    repairProcedureCodes: jest.fn(async () => {
-      state.repairs += 1;
-      if (!state.columns.some((row) => row.table_name === 'rule' && row.column_name === 'procedure_codes')) {
-        state.columns.push(column('rule', 'procedure_codes'));
+    applyRepairs: jest.fn(async (repairs: RepairPlanItem[]) => {
+      for (const repair of repairs) {
+        state.repairs.push(repair.object);
+        const [table, name] = repair.object.split('.');
+        if (!state.columns.some((row) => row.table_name === table && row.column_name === name)) {
+          state.columns.push(column(table, name));
+        }
       }
     }),
     bootstrapRules: jest.fn(async (apply: boolean) => {
@@ -91,7 +125,7 @@ describe('live demo schema audit', () => {
     const columns = state.columns.filter(
       (row) => !(row.table_name === 'rule' && row.column_name === 'procedure_codes'),
     );
-    const audit = classifySchemaAudit(
+    const audit = classifyLiveDemoSchema(
       expected,
       columns,
       state.indexes,
@@ -101,13 +135,12 @@ describe('live demo schema audit', () => {
 
     expect(expected.tables).toContain('rule');
     expect(expected.tables).toContain('authorization_request');
-    expect(expected.tables).toContain('denial_case');
+    expect(expected.notRuntimeRequired).toContain('DictCpt');
     expect(audit).toMatchObject({
-      missingTables: [],
-      missingColumns: ['rule.procedure_codes'],
-      missingConstraints: [],
-      repairableObjects: ['rule.procedure_codes'],
-      mismatchedObjects: [],
+      missingRequiredObjects: ['rule.procedure_codes'],
+      safeRepairs: [expect.objectContaining({ object: 'rule.procedure_codes' })],
+      unsafeRepairs: [],
+      mismatchedRequiredObjects: [],
       complete: false,
     });
   });
@@ -119,15 +152,15 @@ describe('live demo schema audit', () => {
     )!;
     row.is_nullable = 'YES';
 
-    const audit = classifySchemaAudit(
+    const audit = classifyLiveDemoSchema(
       expected,
       state.columns,
       state.indexes,
       state.constraints,
       state.enums,
     );
-    expect(audit.mismatchedObjects).toEqual(['rule.procedure_codes']);
-    expect(audit.repairableObjects).toEqual([]);
+    expect(audit.mismatchedRequiredObjects).toEqual(['rule.procedure_codes']);
+    expect(audit.safeRepairs).toEqual([]);
   });
 });
 
@@ -137,7 +170,7 @@ describe('runLiveDemoRemediation', () => {
     const report = await runLiveDemoRemediation(dependencies);
 
     expect(report).toMatchObject({ mode: 'dry-run', schemaRepairApplied: false, failureCode: null });
-    expect(state.repairs).toBe(0);
+    expect(state.repairs).toEqual([]);
     expect(state.applyCalls).toEqual([false]);
     expect(dependencies.verifyRules).not.toHaveBeenCalled();
     expect(dependencies.runE2e).not.toHaveBeenCalled();
@@ -159,8 +192,31 @@ describe('runLiveDemoRemediation', () => {
       ruleVerification: { canonicalRuleCount: 2, canonicalVersionCount: 2 },
       hydration: { hydrated: true, executableRuleCount: 2, versionCount: 2, brvrCount: 3 },
     });
-    expect(state.repairs).toBe(1);
+    expect(state.repairs).toEqual(['rule.procedure_codes']);
     expect(state.applyCalls).toEqual([true]);
+  });
+
+  it('applies multiple preflighted additive repairs together', async () => {
+    const { dependencies, state } = fixture();
+    state.columns = state.columns.filter(
+      (row) => !(
+        (row.table_name === 'rule' && row.column_name === 'procedure_codes') ||
+        (row.table_name === 'authorization_request' && row.column_name === 'necessity_narrative')
+      ),
+    );
+
+    const report = await runLiveDemoRemediation(dependencies, { apply: true });
+
+    expect(dependencies.applyRepairs).toHaveBeenCalledTimes(1);
+    expect(state.repairs).toEqual([
+      'authorization_request.necessity_narrative',
+      'rule.procedure_codes',
+    ]);
+    expect(report).toMatchObject({
+      schemaRepairApplied: true,
+      schemaAfter: { complete: true },
+      failureCode: null,
+    });
   });
 
   it('is safe to rerun after the repair already exists', async () => {
@@ -170,20 +226,43 @@ describe('runLiveDemoRemediation', () => {
 
     expect(first.failureCode).toBeNull();
     expect(second).toMatchObject({ schemaRepairApplied: false, failureCode: null });
-    expect(state.repairs).toBe(0);
+    expect(state.repairs).toEqual([]);
     expect(state.applyCalls).toEqual([true, true]);
   });
 
-  it('refuses apply when any other required schema object is missing', async () => {
+  it('prints concise classifications and canonical repair provenance', async () => {
     const { dependencies, state } = fixture();
     state.columns = state.columns.filter(
-      (row) => !(row.table_name === 'case' && row.column_name === 'id'),
+      (row) => !(row.table_name === 'rule' && row.column_name === 'procedure_codes'),
+    );
+
+    const output = formatRemediationReport(await runLiveDemoRemediation(dependencies));
+
+    expect(output).toContain('MISSING_REQUIRED_OBJECTS=["rule.procedure_codes"]');
+    expect(output).toContain('SAFE_REPAIRS=["rule.procedure_codes"]');
+    expect(output).toContain('UNSAFE_REPAIRS=[]');
+    expect(output).toContain('OBJECT=rule.procedure_codes');
+    expect(output).toContain(
+      'SOURCE_MIGRATION=prisma/migrations/20260825_group_k_preauth_p0/migration.sql',
+    );
+    expect(output).toMatch(/DDL_HASH=[a-f0-9]{64}/);
+    expect(output).not.toContain('ALTER TABLE');
+  });
+
+  it('prevents all writes when a safe repair and an unsafe object coexist', async () => {
+    const { dependencies, state } = fixture();
+    state.columns = state.columns.filter(
+      (row) => !(
+        (row.table_name === 'case' && row.column_name === 'id') ||
+        (row.table_name === 'rule' && row.column_name === 'procedure_codes')
+      ),
     );
 
     const report = await runLiveDemoRemediation(dependencies, { apply: true });
 
-    expect(report.failureCode).toBe('SCHEMA_OBJECT_AMBIGUOUS');
-    expect(state.repairs).toBe(0);
+    expect(report.failureCode).toBe('SCHEMA_OBJECT_UNSAFE_TO_REPAIR');
+    expect(state.repairs).toEqual([]);
+    expect(dependencies.applyRepairs).not.toHaveBeenCalled();
     expect(dependencies.bootstrapRules).not.toHaveBeenCalled();
   });
 
@@ -193,6 +272,12 @@ describe('runLiveDemoRemediation', () => {
 
     expect(report).toMatchObject({ e2eRequested: true, e2eSucceeded: true, failureCode: null });
     expect(dependencies.runE2e).toHaveBeenCalledTimes(1);
+    expect((dependencies.bootstrapRules as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (dependencies.hydrateRules as jest.Mock).mock.invocationCallOrder[0],
+    );
+    expect((dependencies.hydrateRules as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (dependencies.runE2e as jest.Mock).mock.invocationCallOrder[0],
+    );
   });
 
   it('preserves the sanitized readiness failure stage', async () => {
@@ -216,7 +301,9 @@ describe('runLiveDemoRemediation', () => {
   it('does not print raw database errors or secret-looking values', async () => {
     const { dependencies } = fixture();
     dependencies.ensureConnected = async () => {
-      const error = new Error('postgresql://user:password@secret.internal/prod DATABASE_URL=secret');
+      const error = new Error(
+        'postgresql://user:password@secret.internal/prod DATABASE_URL=secret patient=Jane Doe',
+      );
       Object.assign(error, { code: 'P1001' });
       throw error;
     };
@@ -228,5 +315,6 @@ describe('runLiveDemoRemediation', () => {
     expect(output).not.toContain('password');
     expect(output).not.toContain('secret.internal');
     expect(output).not.toContain('DATABASE_URL=secret');
+    expect(output).not.toContain('Jane Doe');
   });
 });
