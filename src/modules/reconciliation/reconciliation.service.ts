@@ -1626,6 +1626,12 @@ export class ReconciliationService {
       );
     }
 
+    if (variance.status !== VarianceStatus.INVESTIGATING) {
+      throw new ReconInvalidStateTransitionError(
+        `Variance ${varianceId} is already resolved (${variance.status}).`,
+      );
+    }
+
     const action = String(dto.action ?? '').toUpperCase();
     let resolution = dto.resolution;
     if (!resolution && action === 'WRITE_OFF') {
