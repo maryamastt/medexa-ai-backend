@@ -1517,7 +1517,7 @@ model EligibilityCheck {
   operationId                       String?   @map("operation_id") @db.Uuid
   idempotencyKey                    String?   @map("idempotency_key") @db.VarChar(255)
   isCurrent                         Boolean   @default(true) @map("is_current")
-  resolvedById                      String?   @map("resolved_by_id") @db.Uuid
+  resolvedById                      String?   @map("resolved_by") @db.Uuid
   resolutionNote                    String    @default("") @map("resolution_note")
   fhirCoverageeligibilityresponseId String?   @map("fhir_coverageeligibilityresponse_id")
   requestedAt                       DateTime? @map("requested_at")

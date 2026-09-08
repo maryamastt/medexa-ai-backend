@@ -1,0 +1,441 @@
+{
+  "info": {
+    "name": "Medexa AI Backend - Complete API Suite",
+    "_postman_id": "medexa-ai-backend-collection-v1",
+    "description": "Comprehensive Postman collection for Medexa RCM AI Platform: Pre-Auth Agent (Group G), Rules Engine (Group K), Service Orders, Eligibility, and Operations.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "tenantId",
+      "value": "00000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "userSub",
+      "value": "local:reviewer",
+      "type": "string"
+    },
+    {
+      "key": "serviceOrderId",
+      "value": "00000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "noteId",
+      "value": "00000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "checkId",
+      "value": "00000000-0000-4000-8000-000000000001",
+      "type": "string"
+    }
+  ],
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [],
+  "item": [
+    {
+      "name": "1. Health & Operations",
+      "item": [
+        {
+          "name": "Ops Readiness & Version",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:3000/ops",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "3000",
+              "path": ["ops"]
+            },
+            "description": "Returns backend build, git commit hash, uptime, and database connection status."
+          }
+        },
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Group K - Rules Engine",
+      "item": [
+        {
+          "name": "Rules Engine Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/rules/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["rules", "status"]
+            },
+            "description": "Verifies that the rules engine is initialized and ready for decision evaluation."
+          }
+        },
+        {
+          "name": "List Active Rules",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/rules?workflowStep=PRE_AUTH",
+              "host": ["{{baseUrl}}"],
+              "path": ["rules"],
+              "query": [
+                {
+                  "key": "workflowStep",
+                  "value": "PRE_AUTH",
+                  "description": "Filter rules by workflow step (PRE_AUTH, ELIGIBILITY, CLAIM_SUBMISSION)"
+                }
+              ]
+            },
+            "description": "Retrieves all business, policy, and medical necessity rules for the current tenant."
+          }
+        },
+        {
+          "name": "Get Rule Categories",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/rules/categories",
+              "host": ["{{baseUrl}}"],
+              "path": ["rules", "categories"]
+            }
+          }
+        },
+        {
+          "name": "Check Rule Conflicts",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/rules/conflicts",
+              "host": ["{{baseUrl}}"],
+              "path": ["rules", "conflicts"]
+            },
+            "description": "Scans tenant rule catalog for contradictory policy directives or shadow rules."
+          }
+        },
+        {
+          "name": "Evaluate Rules (Simulation / Decision Test)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflowStep\": \"PRE_AUTH\",\n  \"context\": {\n    \"payerId\": \"DHA-PAYER-001\",\n    \"payerCode\": \"DHA\",\n    \"encounterClass\": \"AMB\",\n    \"procedureCodes\": [\"99213\", \"71020\"],\n    \"diagnosisCodes\": [\"I10\", \"R07.9\"],\n    \"department\": \"Cardiology\",\n    \"amount\": 650.00\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/rules/evaluate",
+              "host": ["{{baseUrl}}"],
+              "path": ["rules", "evaluate"]
+            },
+            "description": "Executes rule evaluation against clinical context. Returns whether pre-authorization is required, auto-approval status, and required documents."
+          }
+        },
+        {
+          "name": "Publish / Create Rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ruleCode\": \"RULE-CARDIO-001\",\n  \"name\": \"Cardiology MRI Pre-Auth Requirement\",\n  \"category\": \"MEDICAL_NECESSITY\",\n  \"workflowStep\": \"PRE_AUTH\",\n  \"priority\": 100,\n  \"payerCode\": \"DHA\",\n  \"procedureCodes\": [\"71020\"],\n  \"requiredDocs\": [\"consultation_note\", \"previous_xray_report\"],\n  \"slaHours\": 24,\n  \"conditions\": {\n    \"field\": \"amount\",\n    \"operator\": \"GREATER_THAN\",\n    \"value\": 500\n  },\n  \"actions\": {\n    \"requiresAuthorization\": true,\n    \"autoApprove\": false\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/rules/publish",
+              "host": ["{{baseUrl}}"],
+              "path": ["rules", "publish"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Group G - Pre-Auth Agent",
+      "item": [
+        {
+          "name": "Pre-Auth Module Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/preauth/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["preauth", "status"]
+            }
+          }
+        },
+        {
+          "name": "Pre-Auth Work Queue",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/preauth/queue?reviewStatus=PENDING&includeNeedsAssess=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["preauth", "queue"],
+              "query": [
+                { "key": "reviewStatus", "value": "PENDING" },
+                { "key": "includeNeedsAssess", "value": "1" }
+              ]
+            },
+            "description": "Lists all pending pre-authorization items in the coordinator/reviewer queue."
+          }
+        },
+        {
+          "name": "Check Policy Requirement (Preview)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/preauth/orders/{{serviceOrderId}}/requirement",
+              "host": ["{{baseUrl}}"],
+              "path": ["preauth", "orders", "{{serviceOrderId}}", "requirement"]
+            },
+            "description": "Evaluates policy requirements for the specified service order (WP-62)."
+          }
+        },
+        {
+          "name": "Get Authorization Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{serviceOrderId}}/authorization",
+              "host": ["{{baseUrl}}"],
+              "path": ["orders", "{{serviceOrderId}}", "authorization"]
+            }
+          }
+        },
+        {
+          "name": "Run AI Pre-Auth Assessment (Trigger Agent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"model\": \"anthropic.claude-3-5-sonnet-20241022-v2:0\",\n  \"forceReassessment\": true\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{serviceOrderId}}/authorization/assess",
+              "host": ["{{baseUrl}}"],
+              "path": ["orders", "{{serviceOrderId}}", "authorization", "assess"]
+            },
+            "description": "Triggers the Bedrock AI Pre-Auth agent to summarize clinical evidence, calculate approval likelihood, check missing documents, and draft the authorization packet."
+          }
+        },
+        {
+          "name": "Human Reviewer Approval (HITL)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decisionNotes\": \"All clinical documents attached and validated against payer criteria.\",\n  \"overrideAiRecommendation\": false\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{serviceOrderId}}/authorization/approve",
+              "host": ["{{baseUrl}}"],
+              "path": ["orders", "{{serviceOrderId}}", "authorization", "approve"]
+            }
+          }
+        },
+        {
+          "name": "Human Reviewer Rejection",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rejectionReason\": \"Insufficient medical necessity evidence provided in clinical notes.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{serviceOrderId}}/authorization/reject",
+              "host": ["{{baseUrl}}"],
+              "path": ["orders", "{{serviceOrderId}}", "authorization", "reject"]
+            }
+          }
+        },
+        {
+          "name": "Submit Authorization to Payer Portal",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerPortal\": \"DHPO\",\n  \"submissionNotes\": \"Direct e-claim preauth packet transmission\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{serviceOrderId}}/authorization/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["orders", "{{serviceOrderId}}", "authorization", "submit"]
+            }
+          }
+        },
+        {
+          "name": "Ingest Payer Decision (Webhook/Callback)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerStatus\": \"APPROVED\",\n  \"payerReference\": \"DHA-AUTH-9928371\",\n  \"approvedAmount\": 650.00,\n  \"effectiveDate\": \"2026-09-08T00:00:00Z\",\n  \"expiryDate\": \"2026-10-08T23:59:59Z\",\n  \"notes\": \"Pre-authorization granted in full for outpatient procedure.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/orders/{{serviceOrderId}}/authorization/decision",
+              "host": ["{{baseUrl}}"],
+              "path": ["orders", "{{serviceOrderId}}", "authorization", "decision"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Service Orders & Clinical Notes",
+      "item": [
+        {
+          "name": "List Service Orders",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/service-orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["service-orders"]
+            }
+          }
+        },
+        {
+          "name": "Get Specific Service Order",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/service-orders/{{serviceOrderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["service-orders", "{{serviceOrderId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Eligibility Agent",
+      "item": [
+        {
+          "name": "Check Patient Eligibility",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"emiratesId\": \"784-1985-1234567-1\",\n  \"payerCode\": \"DHA\",\n  \"policyNumber\": \"POL-99201-DXB\",\n  \"department\": \"Cardiology\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/eligibility/check",
+              "host": ["{{baseUrl}}"],
+              "path": ["eligibility", "check"]
+            }
+          }
+        },
+        {
+          "name": "Get Eligibility Check by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-tenant-id", "value": "{{tenantId}}" },
+              { "key": "x-user-sub", "value": "{{userSub}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/eligibility/{{checkId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["eligibility", "{{checkId}}"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
