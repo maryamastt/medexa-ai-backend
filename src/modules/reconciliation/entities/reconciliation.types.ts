@@ -17,6 +17,47 @@ import {
   VarianceStatus,
 } from '../enums';
 
+// ---------------------------------------------------------------------------
+// Canonical API wire types (recon-arch.txt §4.3 / §4.4 / §4.10)
+// Used only in the serialization layer — internal domain entities keep numbers.
+// ---------------------------------------------------------------------------
+
+/** Money amount as per recon-arch.txt §4.3 — string-encoded decimal + ISO currency. */
+export interface Money {
+  amount: string;
+  currency: 'AED';
+}
+
+/** Codeable concept — system + code + optional human display (recon-arch.txt §4.4). */
+export interface CodeableValue {
+  system: string;
+  code: string;
+  display?: string;
+}
+
+/** Provenance stamp on reconciliation records (recon-arch.txt Reconciliation.audit). */
+export interface AuditStamp {
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Format a raw AED number as the canonical Money wire type. */
+export function toMoney(aed: number | null | undefined): Money {
+  return { amount: (aed ?? 0).toFixed(2), currency: 'AED' };
+}
+
+/**
+ * Build a CodeableValue from components.
+ * system defaults to 'DHA-SERVICE'; display is optional.
+ */
+export function toCodeableValue(
+  code: string | null | undefined,
+  display?: string | null,
+  system = 'DHA-SERVICE',
+): CodeableValue {
+  return { system, code: code ?? '', display: display ?? undefined };
+}
+
 export class DuplicateRemittanceError extends Error {
   constructor(
     public readonly transactionReference: string,

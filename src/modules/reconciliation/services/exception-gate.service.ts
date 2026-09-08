@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../../../common/tenancy/tenant-context';
+import { ReconInvalidStateTransitionError } from '../errors/recon.errors';
 import {
   ReconciliationEntity,
   ReconExceptionEntity,
@@ -197,7 +198,7 @@ export class ExceptionGateService {
    */
   assertGateCleared(reconciliation: ReconciliationEntity, openExceptionCount = 0): void {
     if (reconciliation.dataIssueFlag) {
-      throw new BadRequestException(
+      throw new ReconInvalidStateTransitionError(
         `Action blocked: Reconciliation ${reconciliation.id} has an ERA/remittance data issue hold.`,
       );
     }
@@ -205,7 +206,7 @@ export class ExceptionGateService {
       reconciliation.investigationStatus === InvestigationStatus.OPEN ||
       openExceptionCount > 0
     ) {
-      throw new BadRequestException(
+      throw new ReconInvalidStateTransitionError(
         `Action blocked by WP-86 Investigation Gate: Reconciliation ${reconciliation.id} has open unmatched exceptions.`,
       );
     }

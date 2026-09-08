@@ -39,6 +39,13 @@ async function bootstrap() {
     ],
   });
 
+  app.use((req: { url?: string }, _res: unknown, next: () => void) => {
+    if (typeof req.url === 'string' && req.url.startsWith('/v1/')) {
+      req.url = '/api' + req.url;
+    }
+    next();
+  });
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

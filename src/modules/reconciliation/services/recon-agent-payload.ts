@@ -257,7 +257,7 @@ export function parseAgentOutput(args: {
     const prior = existingByKey.get(key);
     if (prior) continue;
     newFromAgent.push({
-      id: `ex-${reconciliation.id}-${ex.kind}-${ex.activityId ?? 'x'}`,
+      id: randomUUID(),
       tenantId,
       reconciliationId: reconciliation.id,
       kind: ex.kind as ReconExceptionKind,

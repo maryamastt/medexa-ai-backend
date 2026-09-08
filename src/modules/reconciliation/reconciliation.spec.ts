@@ -8,6 +8,7 @@ import {
   ReconExceptionResolutionKind,
   ReconExceptionStatus,
   ReconStatus,
+  ReconciliationPaymentStatus,
   RemitLineStatus,
   SubmissionStatus,
   VarianceReasonCode,
@@ -451,21 +452,21 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
 
       expect(ingested.lineCount).toBe(2);
       const detail = await reconService.getCaseReconciliation('CLM-WP79', 'tenant-1');
-      expect(detail.billedAed).toBe(510);
-      expect(detail.paidAed).toBe(300);
-      expect(detail.varianceAed).toBe(210);
-      expect(detail.status).toBe(ReconStatus.UNDERPAID);
+      expect(Number(detail.totalBilled.amount)).toBe(510);
+      expect(Number(detail.totalPaid.amount)).toBe(300);
+      expect(Number(detail.totalVariance.amount)).toBe(210);
+      expect(detail.status).toBe(ReconciliationPaymentStatus.UNDERPAID);
       const lines = detail.lines as Array<{
         activity_id: string;
-        variance: number;
+        variance: { amount: string; currency: string };
         denial_code: string;
         line_status: string;
       }>;
       const a1 = lines.find((l) => l.activity_id === 'A1');
       const a2 = lines.find((l) => l.activity_id === 'A2');
-      expect(a1?.variance).toBe(0);
+      expect(Number(a1?.variance.amount)).toBe(0);
       expect(a1?.line_status).toBe(RemitLineStatus.MATCHED);
-      expect(a2?.variance).toBe(210);
+      expect(Number(a2?.variance.amount)).toBe(210);
       expect(a2?.denial_code).toBe('CO-151');
       expect(a2?.line_status).toBe(RemitLineStatus.UNDERPAID);
       expect(detail.variance_case).toBeTruthy();
@@ -818,7 +819,7 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
       const exAfter = await reconService.getExceptions('CLM-EX-CORR', 'tenant-corr');
       expect(exAfter.every((e: { status: string }) => e.status !== 'Open' && e.status !== 'OPEN')).toBe(true);
       expect(after.investigationStatus).toBe(InvestigationStatus.RESOLVED);
-      expect(after.varianceAed).toBe(0);
+      expect(Number(after.totalVariance.amount)).toBe(0);
     });
 
     it('requires correlatedActivityId for MissingRemitLine Correlated resolution', async () => {

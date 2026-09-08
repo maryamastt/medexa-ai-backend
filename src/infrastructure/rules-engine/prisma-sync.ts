@@ -53,6 +53,16 @@ export class RulesPrismaSync implements OnModuleInit {
     }
   }
 
+  async ensureTenantHydrated(tenantId?: string | null): Promise<boolean> {
+    if (!this.live) return false;
+    try {
+      await this.hydrate();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async hydrate(): Promise<void> {
     const db = this.prisma!;
     const [rules, admission, versions, regulatory, brvr, categories, divergences, resolutions] =

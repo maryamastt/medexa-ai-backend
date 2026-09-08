@@ -35,6 +35,8 @@ import {
   RemitLineEntity,
   RemittanceEntity,
   VarianceEntity,
+  toMoney,
+  toCodeableValue,
 } from './entities/reconciliation.types';
 import {
   AgentMode,
@@ -45,11 +47,16 @@ import {
   ReconExceptionResolutionKind,
   ReconExceptionStatus,
   ReconStatus,
+  ReconciliationPaymentStatus,
   RemitLineStatus,
   SubmissionStatus,
   VarianceReasonCode,
   VarianceStatus,
 } from './enums';
+import {
+  ReconInvalidStateTransitionError,
+  ReconValidationFailedError,
+} from './errors/recon.errors';
 import { coerceResolutionKind, coerceVarianceReasonCode } from './compat';
 import { ExceptionGateService } from './services/exception-gate.service';
 import { DenialsService } from '../denials/denials.service';
@@ -1004,31 +1011,72 @@ export class ReconciliationService {
     const varianceCase = this.findVarianceForClaim(recon);
     const exceptions = this.formatExceptionsForCase(recon);
 
-    const formattedLines = remitLines.map((l) => ({
-      id: l.id,
-      activity_id: l.activityId,
-      code: l.code,
-      cpt_code: l.code,
-      billed_amount: l.netAed,
-      paid_amount: l.paymentAmountAed,
-      variance: l.varianceAed ?? Math.round((l.netAed - l.paymentAmountAed) * 100) / 100,
-      denial_code: l.denialCodeId ?? '',
-      adjustment_reason: l.adjustmentReason ?? '',
-      inferred_reason:
-        l.adjustmentReason ?? (l.denialCodeId ? `Denial ${l.denialCodeId}` : 'Service payment'),
-      line_status: l.status,
-      status: l.status,
-    }));
+    // --- Canonical ReconciliationPaymentStatus (recon-arch.txt §4.10) ---
+    const paymentStatus = ((): ReconciliationPaymentStatus => {
+      if (recon.status === ReconStatus.MATCHED) return ReconciliationPaymentStatus.RECONCILED;
+      if (
+        recon.status === ReconStatus.UNDERPAID ||
+        recon.status === ReconStatus.SHORT_PAID
+      ) return ReconciliationPaymentStatus.UNDERPAID;
+      if (recon.status === ReconStatus.UNMATCHED) return ReconciliationPaymentStatus.RECONCILIATION_FAILED;
+      if (!recon.postedAt) return ReconciliationPaymentStatus.AWAITING;
+      return ReconciliationPaymentStatus.AWAITING;
+    })();
 
-    const agentRecommendation = this.buildAgentRecommendationForRecon(
-      recon,
-      remitLines,
-      mode,
-    );
+    // --- Canonical ReconciliationLine[] (recon-arch.txt ReconciliationLine) ---
+    const lines = remitLines.map((l) => {
+      const varianceAed = l.varianceAed ?? Math.round((l.netAed - l.paymentAmountAed) * 100) / 100;
+      return {
+        id: l.id,
+        serviceLineId: l.serviceLineId ?? null,
+        remitLineId: l.id,
+        activityCode: toCodeableValue(l.code, l.type ?? null, 'DHA-SERVICE'),
+        billed: toMoney(l.netAed),
+        paid: toMoney(l.paymentAmountAed),
+        variance: toMoney(varianceAed),
+        status: l.status,
+        denialCode: l.denialCodeId
+          ? toCodeableValue(l.denialCodeId, l.adjustmentReason ?? null, 'DHA-DENIAL')
+          : null,
+        denialReason: l.adjustmentReason ?? (l.denialCodeId ? `Denial ${l.denialCodeId}` : null),
+        routedToAppeal: varianceCase?.routedToAppeal ?? false,
+        // Legacy flat fields retained for FE backward-compat (non-spec, additive)
+        activity_id: l.activityId,
+        code: l.code,
+        cpt_code: l.code,
+        billed_amount: l.netAed,
+        paid_amount: l.paymentAmountAed,
+        denial_code: l.denialCodeId ?? '',
+        adjustment_reason: l.adjustmentReason ?? '',
+        line_status: l.status,
+      };
+    });
 
+    const agentRecommendation = this.buildAgentRecommendationForRecon(recon, remitLines, mode);
+
+    // --- Canonical Reconciliation wire object (recon-arch.txt) ---
     return {
-      ...recon,
+      // Spec-required fields
       id: recon.id,
+      caseId: recon.caseId,
+      status: paymentStatus,
+      remittanceId: recon.remittanceId ?? null,
+      totalBilled: toMoney(recon.billedAed),
+      totalPaid: toMoney(recon.paidAed),
+      totalVariance: toMoney(recon.varianceAed),
+      lines,
+      paymentReference: remittance?.paymentReference ?? null,
+      settlementDate: remittance?.dateSettlement
+        ? remittance.dateSettlement instanceof Date
+          ? remittance.dateSettlement.toISOString().slice(0, 10)
+          : String(remittance.dateSettlement).slice(0, 10)
+        : null,
+      postedAt: recon.postedAt?.toISOString() ?? null,
+      audit: {
+        createdAt: recon.createdAt instanceof Date ? recon.createdAt.toISOString() : new Date().toISOString(),
+        updatedAt: recon.updatedAt instanceof Date ? recon.updatedAt.toISOString() : new Date().toISOString(),
+      },
+      // Additional context fields (non-spec, backward-compat)
       remittance_number: remittance?.paymentReference ?? `REC-${recon.id}`,
       /** FE claimPk / route key — must be case UUID (worklist claim_id), not claim number. */
       claim_id: recon.caseId,
@@ -1040,7 +1088,6 @@ export class ReconciliationService {
       billed_amount: recon.billedAed,
       paid_amount: recon.paidAed,
       variance_amount: recon.varianceAed,
-      lines: formattedLines,
       remittance,
       exceptions,
       decision: recon.decision ?? null,
@@ -1072,6 +1119,7 @@ export class ReconciliationService {
             created_at: varianceCase.createdAt?.toISOString() ?? new Date().toISOString(),
           }
         : null,
+      investigationStatus: recon.investigationStatus,
       data_issue_flag: Boolean(recon.dataIssueFlag),
       dataIssueFlag: Boolean(recon.dataIssueFlag),
       data_issue_notes: recon.dataIssueNotes ?? null,
@@ -1573,16 +1621,35 @@ export class ReconciliationService {
       variance.routedToAppeal &&
       variance.status === VarianceStatus.INVESTIGATING
     ) {
-      throw new BadRequestException(
+      throw new ReconInvalidStateTransitionError(
         'Variance is in the denials appeal workflow. Record Won/Lost on the Denials worklist (WP-93).',
       );
     }
 
+    const action = String(dto.action ?? '').toUpperCase();
+    let resolution = dto.resolution;
+    if (!resolution && action === 'WRITE_OFF') {
+      resolution = VarianceStatus.WRITTEN_OFF;
+    } else if (!resolution && action === 'RECOVERED') {
+      resolution = VarianceStatus.RECOVERED;
+    }
+
+    if (resolution === VarianceStatus.WRITTEN_OFF || action === 'WRITE_OFF') {
+      const reason = dto.reason ?? dto.notes;
+      if (!reason || !reason.trim()) {
+        throw new ReconValidationFailedError('reason absent on a write-off');
+      }
+    }
+
+    if (!resolution) {
+      resolution = VarianceStatus.RECOVERED;
+    }
+
     const result = this.varianceService.resolveVariance({
       variance,
-      resolution: dto.resolution,
+      resolution,
       resolvedAed: dto.resolvedAed,
-      notes: dto.notes,
+      notes: dto.notes ?? dto.reason,
       actorId,
     });
 

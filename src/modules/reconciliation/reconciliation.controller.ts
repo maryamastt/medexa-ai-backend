@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   Query,
+  UseFilters,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { currentTenantId } from '../../common/tenancy/tenant-context';
@@ -19,6 +20,7 @@ import { ResolveVarianceDto } from './dto/resolve-variance.dto';
 import { ReviewAgentDecisionDto } from './dto/review-agent-decision.dto';
 import { ReviewCrossEraSuggestionDto } from './dto/review-cross-era.dto';
 import { ReconciliationService } from './reconciliation.service';
+import { ReconciliationExceptionFilter } from './filters/recon-exception.filter';
 
 /**
  * Reconciliation HTTP surface — worklist + remittance ingest + claim-scoped
@@ -28,6 +30,7 @@ import { ReconciliationService } from './reconciliation.service';
 @ApiTags('reconciliation')
 @ApiBearerAuth()
 @Controller()
+@UseFilters(ReconciliationExceptionFilter)
 export class ReconciliationController {
   constructor(
     private readonly service: ReconciliationService,
@@ -72,6 +75,9 @@ export class ReconciliationController {
   }
 
   @Post([
+    'reconciliation/remittances/ingest',
+    'remittances/ingest',
+    'api/remittances/ingest',
     'reconciliation/remittances',
     'remittances',
     'api/reconciliation/remittances',
