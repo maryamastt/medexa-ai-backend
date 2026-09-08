@@ -4,8 +4,6 @@
  *
  * Run: npm run seed:fe-demo
  *
- * (Moved from prisma/seed.ts — the default prisma seed is now the minimal foundation seed.)
- *
  * Note: Supabase `patient` / `coverage` lack plaintext emirates_id / member_id columns
  * that exist in prisma/schema.prisma. Clinical rows are upserted via Prisma $executeRaw
  * against the live columns (encrypted + hash). Auth tables use TypeORM (users/tenants).
@@ -26,6 +24,7 @@ import { User as AuthUser } from '../src/modules/accounts/entities/user.entity';
 import { Role } from '../src/modules/accounts/entities/role.entity';
 import { Permission } from '../src/modules/accounts/entities/permission.entity';
 import { RolePermission } from '../src/modules/accounts/entities/role-permission.entity';
+import type { RcmEligibilityMockPrisma } from '../src/modules/eligibility/qa/rcm-eligibility-production-mock.seed';
 
 const TENANT_ID = 'ac946e7c-2d90-4443-941a-4c7f45258bc4';
 const TENANT_SLUG = 'fe-demo';
@@ -34,6 +33,7 @@ const USER_SUB = 'test-dev-user';
 const PATIENT_ID = 'a11a1111-1111-4111-8111-111111111111';
 const COVERAGE_ID = 'b22b2222-2222-4222-8222-222222222222';
 const APP_USER_ID = 'c33c3333-3333-4333-8333-333333333333';
+const PAYER_ID = 'c44c4444-4444-4444-8444-444444444444';
 const EMIRATES_ID = '784-1995-6667778-0';
 const PATIENT_NAME = 'Yousef Al Shamsi';
 const PAYER_CODE = 'NEXTCARE';
@@ -67,10 +67,20 @@ const CLAIMS = [
     visitId: 'e55e5555-5555-4555-8555-555555555024',
     noteId: 'f66f6666-6666-4666-8666-666666666024',
     submissionId: '17717717-1717-4171-8171-171717171024',
-    clinicianId: 'DR-BAD',
+    clinicianId: 'DHA-P-1234567',
     netAed: 150,
   },
 ] as const;
+
+/** Stable per-claim EligibilityCheck UUID so visit + case share one reference. */
+function eligibilityRefFor(claimId: string): string {
+  const map: Record<string, string> = {
+    'CLM-1009': 'f11f1111-1111-4111-8111-111111111009',
+    'CLM-1020': 'f11f1111-1111-4111-8111-111111111020',
+    'CLM-1024': 'f11f1111-1111-4111-8111-111111111024',
+  };
+  return map[claimId] ?? 'f11f1111-1111-4111-8111-111111111000';
+}
 
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgresql://medexa:medexa@localhost:5432/medexa';
@@ -202,8 +212,9 @@ async function ensureAppUser(): Promise<void> {
       NOW(),
       NOW()
     )
-    ON CONFLICT (cognito_sub) DO UPDATE SET
+    ON CONFLICT (id) DO UPDATE SET
       tenant_id = EXCLUDED.tenant_id,
+      cognito_sub = EXCLUDED.cognito_sub,
       email = EXCLUDED.email,
       display_name = EXCLUDED.display_name,
       status = EXCLUDED.status,
@@ -212,22 +223,39 @@ async function ensureAppUser(): Promise<void> {
 }
 
 async function ensurePayer(): Promise<string> {
-  const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
-    `INSERT INTO payer (id, payer_code, name, license, type, active, created_at, updated_at)
-     VALUES (gen_random_uuid(), $1, $2, $3, 'INSURANCE', true, NOW(), NOW())
-     ON CONFLICT (payer_code) DO UPDATE SET name = EXCLUDED.name, active = true, updated_at = NOW()
-     RETURNING id::text AS id`,
-    PAYER_CODE,
-    'NextCare',
-    'INS-NC-001',
-  );
-  // ON CONFLICT RETURNING returns the row; if some PG versions don't, select fallback
-  if (rows[0]?.id) return rows[0].id;
   const found = await prisma.$queryRawUnsafe<{ id: string }[]>(
     `SELECT id::text AS id FROM payer WHERE payer_code = $1 LIMIT 1`,
     PAYER_CODE,
   );
-  return found[0].id;
+  if (found[0]?.id) {
+    const payerId = found[0].id;
+    await prisma.$executeRawUnsafe(
+      `UPDATE payer SET name = $2, license = $3, type = 'INSURANCE', active = true, updated_at = NOW()
+       WHERE id = $1::uuid`,
+      payerId,
+      'NextCare',
+      'INS-NC-001',
+    );
+    return payerId;
+  }
+
+  const inserted = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `INSERT INTO payer (id, payer_code, name, license, type, active, created_at, updated_at)
+     VALUES ($1::uuid, $2, $3, $4, 'INSURANCE', true, NOW(), NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       payer_code = EXCLUDED.payer_code,
+       name = EXCLUDED.name,
+       license = EXCLUDED.license,
+       type = EXCLUDED.type,
+       active = true,
+       updated_at = NOW()
+     RETURNING id::text AS id`,
+    PAYER_ID,
+    PAYER_CODE,
+    'NextCare',
+    'INS-NC-001',
+  );
+  return inserted[0].id;
 }
 
 async function ensurePatient(): Promise<void> {
@@ -235,34 +263,63 @@ async function ensurePatient(): Promise<void> {
   const emiratesEnc = phiBytes(EMIRATES_ID);
   const nameEnc = phiBytes(PATIENT_NAME);
 
-  await prisma.$executeRaw`
-    INSERT INTO patient (
-      id, tenant_id, mrn, emirates_id_enc, emirates_id_hash, full_name_enc,
-      gender, nationality, source, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${PATIENT_ID}::uuid,
-      ${TENANT_ID}::uuid,
+  const found = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM patient
+     WHERE id = $1::uuid OR (tenant_id = $2::uuid AND emirates_id_hash = $3)
+     LIMIT 1`,
+    PATIENT_ID,
+    TENANT_ID,
+    emiratesIdHash,
+  );
+  if (found[0]?.id) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE patient SET
+         mrn = $2,
+         emirates_id_enc = $3,
+         emirates_id_hash = $4,
+         full_name_enc = $5,
+         gender = 'Male',
+         nationality = 'AE',
+         source = 'SCRIBE',
+         updated_at = NOW()
+       WHERE id = $1::uuid`,
+      found[0].id,
       'MRN-FE-YOUSEF',
-      ${emiratesEnc},
-      ${emiratesIdHash},
-      ${nameEnc},
-      'Male',
-      'AE',
-      'SCRIBE',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (tenant_id, emirates_id_hash) DO UPDATE SET
-      mrn = EXCLUDED.mrn,
-      emirates_id_enc = EXCLUDED.emirates_id_enc,
-      full_name_enc = EXCLUDED.full_name_enc,
-      gender = EXCLUDED.gender,
-      nationality = EXCLUDED.nationality,
-      updated_at = NOW()
-  `;
+      emiratesEnc,
+      emiratesIdHash,
+      nameEnc,
+    );
+  } else {
+    await prisma.$executeRaw`
+      INSERT INTO patient (
+        id, tenant_id, mrn, emirates_id_enc, emirates_id_hash, full_name_enc,
+        gender, nationality, source, created_by, updated_by, created_at, updated_at
+      )
+      VALUES (
+        ${PATIENT_ID}::uuid,
+        ${TENANT_ID}::uuid,
+        'MRN-FE-YOUSEF',
+        ${emiratesEnc},
+        ${emiratesIdHash},
+        ${nameEnc},
+        'Male',
+        'AE',
+        'SCRIBE',
+        'seed',
+        'seed',
+        NOW(),
+        NOW()
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        mrn = EXCLUDED.mrn,
+        emirates_id_enc = EXCLUDED.emirates_id_enc,
+        emirates_id_hash = EXCLUDED.emirates_id_hash,
+        full_name_enc = EXCLUDED.full_name_enc,
+        gender = EXCLUDED.gender,
+        nationality = EXCLUDED.nationality,
+        updated_at = NOW()
+    `;
+  }
   console.log(`patient ${PATIENT_NAME} (${EMIRATES_ID})`);
 }
 
@@ -270,37 +327,67 @@ async function ensureCoverage(payerId: string): Promise<void> {
   const memberIdHash = hashValue(MEMBER_ID);
   const memberEnc = phiBytes(MEMBER_ID);
 
-  await prisma.$executeRaw`
-    INSERT INTO coverage (
-      id, tenant_id, payer_id, patient_id, member_id_enc, member_id_hash,
-      plan_name, network_status, status, effective_from, effective_to,
-      created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${COVERAGE_ID}::uuid,
-      ${TENANT_ID}::uuid,
-      ${payerId}::uuid,
-      ${PATIENT_ID}::uuid,
-      ${memberEnc},
-      ${memberIdHash},
-      'Gold',
-      'IN_NETWORK',
-      'ACTIVE',
-      DATE '2026-01-01',
-      DATE '2026-12-31',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (tenant_id, payer_id, member_id_hash) DO UPDATE SET
-      patient_id = EXCLUDED.patient_id,
-      member_id_enc = EXCLUDED.member_id_enc,
-      plan_name = EXCLUDED.plan_name,
-      network_status = EXCLUDED.network_status,
-      status = EXCLUDED.status,
-      updated_at = NOW()
-  `;
+  const found = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM coverage
+     WHERE id = $1::uuid OR (tenant_id = $2::uuid AND payer_id = $3::uuid AND member_id_hash = $4)
+     LIMIT 1`,
+    COVERAGE_ID,
+    TENANT_ID,
+    payerId,
+    memberIdHash,
+  );
+  if (found[0]?.id) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE coverage SET
+         patient_id = $2::uuid,
+         member_id_enc = $3,
+         member_id_hash = $4,
+         plan_name = 'Gold',
+         network_status = 'IN_NETWORK',
+         status = 'ACTIVE',
+         effective_from = DATE '2026-01-01',
+         effective_to = DATE '2026-12-31',
+         updated_at = NOW()
+       WHERE id = $1::uuid`,
+      found[0].id,
+      PATIENT_ID,
+      memberEnc,
+      memberIdHash,
+    );
+  } else {
+    await prisma.$executeRaw`
+      INSERT INTO coverage (
+        id, tenant_id, payer_id, patient_id, member_id_enc, member_id_hash,
+        plan_name, network_status, status, effective_from, effective_to,
+        created_by, updated_by, created_at, updated_at
+      )
+      VALUES (
+        ${COVERAGE_ID}::uuid,
+        ${TENANT_ID}::uuid,
+        ${payerId}::uuid,
+        ${PATIENT_ID}::uuid,
+        ${memberEnc},
+        ${memberIdHash},
+        'Gold',
+        'IN_NETWORK',
+        'ACTIVE',
+        DATE '2026-01-01',
+        DATE '2026-12-31',
+        'seed',
+        'seed',
+        NOW(),
+        NOW()
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        patient_id = EXCLUDED.patient_id,
+        member_id_enc = EXCLUDED.member_id_enc,
+        member_id_hash = EXCLUDED.member_id_hash,
+        plan_name = EXCLUDED.plan_name,
+        network_status = EXCLUDED.network_status,
+        status = EXCLUDED.status,
+        updated_at = NOW()
+    `;
+  }
   console.log(`coverage ${PAYER_CODE} member=${MEMBER_ID}`);
 }
 
@@ -338,7 +425,7 @@ async function ensureClaim(
     INSERT INTO visit (
       id, tenant_id, patient_id, coverage_id, facility_id, department, department_key,
       visit_type, registered_on, requested_cpt_code, service_description, benefit_category,
-      service_context_source, checked_in_at, checked_in_by, eligibility_state,
+      service_context_source, checked_in_at, checked_in_by, eligibility_state, eligibility_reference,
       created_by, updated_by, created_at, updated_at
     )
     VALUES (
@@ -358,6 +445,7 @@ async function ensureClaim(
       ${now},
       ${APP_USER_ID}::uuid,
       'Eligible',
+      ${eligibilityRefFor(demo.claimId)},
       'seed',
       'seed',
       NOW(),
@@ -367,6 +455,7 @@ async function ensureClaim(
       patient_id = EXCLUDED.patient_id,
       coverage_id = EXCLUDED.coverage_id,
       eligibility_state = EXCLUDED.eligibility_state,
+      eligibility_reference = EXCLUDED.eligibility_reference,
       updated_at = NOW()
   `;
 
@@ -408,7 +497,7 @@ async function ensureClaim(
       ${PATIENT_ID}::uuid,
       ${demo.encounterId}::uuid,
       'Approved',
-      'NotReady',
+      'Ready',
       ${demo.noteId}::uuid,
       'Office visit — FE demo',
       'ELIGIBILITY',
@@ -421,9 +510,9 @@ async function ensureClaim(
       false,
       'PENDING',
       'PENDING',
-      'NOT_STARTED',
+      'READY',
       'NOT_DUE',
-      '',
+      ${eligibilityRefFor(demo.claimId)},
       'seed',
       'seed',
       NOW(),
@@ -434,104 +523,166 @@ async function ensureClaim(
       patient_id = EXCLUDED.patient_id,
       coverage_id = EXCLUDED.coverage_id,
       status = 'Approved',
+      submission_status = 'Ready',
+      billing_status = 'READY',
+      eligibility_reference = EXCLUDED.eligibility_reference,
       updated_at = NOW()
   `;
 
-  await prisma.$executeRaw`
-    INSERT INTO diagnosis (
-      id, tenant_id, case_id, encounter_id, code, description, type, is_primary, ordinal,
-      created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      gen_random_uuid(),
-      ${TENANT_ID}::uuid,
-      ${demo.caseId}::uuid,
-      ${demo.encounterId}::uuid,
-      'J02.9',
-      'Acute pharyngitis, unspecified',
-      'Principal',
-      true,
-      1,
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (case_id, ordinal) DO UPDATE SET
-      code = EXCLUDED.code,
-      description = EXCLUDED.description,
-      encounter_id = EXCLUDED.encounter_id,
-      updated_at = NOW()
-  `;
+  const diagnosisRows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM diagnosis WHERE case_id = $1::uuid AND ordinal = 1 LIMIT 1`,
+    demo.caseId,
+  );
+  if (diagnosisRows[0]?.id) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE diagnosis SET
+         encounter_id = $2::uuid,
+         code = 'J02.9',
+         description = 'Acute pharyngitis, unspecified',
+         type = 'Principal',
+         is_primary = true,
+         updated_at = NOW()
+       WHERE id = $1::uuid`,
+      diagnosisRows[0].id,
+      demo.encounterId,
+    );
+  } else {
+    await prisma.$executeRaw`
+      INSERT INTO diagnosis (
+        id, tenant_id, case_id, encounter_id, code, description, type, is_primary, ordinal,
+        created_by, updated_by, created_at, updated_at
+      )
+      VALUES (
+        gen_random_uuid(),
+        ${TENANT_ID}::uuid,
+        ${demo.caseId}::uuid,
+        ${demo.encounterId}::uuid,
+        'J02.9',
+        'Acute pharyngitis, unspecified',
+        'Principal',
+        true,
+        1,
+        'seed',
+        'seed',
+        NOW(),
+        NOW()
+      )
+    `;
+  }
 
-  await prisma.$executeRaw`
-    INSERT INTO service_line (
-      id, tenant_id, case_id, activity_id, code, code_system, description, quantity,
-      net_aed, clinician_id, auth_required, doc_ready, diagnosis_refs, auth_decision,
-      requested_amount_aed, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      gen_random_uuid(),
-      ${TENANT_ID}::uuid,
-      ${demo.caseId}::uuid,
-      ${`ACT-${demo.claimId}`},
-      '99213',
-      'CPT',
-      'Office visit',
-      1,
-      ${demo.netAed},
-      ${demo.clinicianId},
-      false,
-      true,
-      '[]'::jsonb,
-      'PENDING',
-      ${demo.netAed},
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (case_id, activity_id) DO UPDATE SET
-      net_aed = EXCLUDED.net_aed,
-      requested_amount_aed = EXCLUDED.requested_amount_aed,
-      clinician_id = EXCLUDED.clinician_id,
-      doc_ready = true,
-      updated_at = NOW()
-  `;
+  const activityId = `ACT-${demo.claimId}`;
+  const serviceLineRows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM service_line WHERE case_id = $1::uuid AND activity_id = $2 LIMIT 1`,
+    demo.caseId,
+    activityId,
+  );
+  if (serviceLineRows[0]?.id) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE service_line SET
+         code = '99213',
+         code_system = 'CPT',
+         description = 'Office visit',
+         quantity = 1,
+         net_aed = $2,
+         clinician_id = $3,
+         auth_required = false,
+         doc_ready = true,
+         diagnosis_refs = '[]'::jsonb,
+         auth_decision = 'PENDING',
+         requested_amount_aed = $2,
+         updated_at = NOW()
+       WHERE id = $1::uuid`,
+      serviceLineRows[0].id,
+      demo.netAed,
+      demo.clinicianId,
+    );
+  } else {
+    await prisma.$executeRaw`
+      INSERT INTO service_line (
+        id, tenant_id, case_id, activity_id, code, code_system, description, quantity,
+        net_aed, clinician_id, auth_required, doc_ready, diagnosis_refs, auth_decision,
+        requested_amount_aed, created_by, updated_by, created_at, updated_at
+      )
+      VALUES (
+        gen_random_uuid(),
+        ${TENANT_ID}::uuid,
+        ${demo.caseId}::uuid,
+        ${activityId},
+        '99213',
+        'CPT',
+        'Office visit',
+        1,
+        ${demo.netAed},
+        ${demo.clinicianId},
+        false,
+        true,
+        '[]'::jsonb,
+        'PENDING',
+        ${demo.netAed},
+        'seed',
+        'seed',
+        NOW(),
+        NOW()
+      )
+    `;
+  }
 
-  // ClaimSubmission.status Scrubbing + scrub_flags=0 → API DRAFT
-  await prisma.$executeRaw`
-    INSERT INTO claim_submission (
-      id, tenant_id, case_id, claim_id, payer_id, gross_aed, patient_share_aed, net_aed,
-      status, scrub_flags, disposition_flag, created_by, updated_by, created_at, updated_at
-    )
-    VALUES (
-      ${demo.submissionId}::uuid,
-      ${TENANT_ID}::uuid,
-      ${demo.caseId}::uuid,
-      ${demo.claimId},
-      ${payerId}::uuid,
-      ${demo.netAed},
-      0,
-      ${demo.netAed},
-      'Scrubbing',
-      0,
-      'PRODUCTION',
-      'seed',
-      'seed',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (tenant_id, claim_id) DO UPDATE SET
-      case_id = EXCLUDED.case_id,
-      status = EXCLUDED.status,
-      scrub_flags = 0,
-      gross_aed = EXCLUDED.gross_aed,
-      net_aed = EXCLUDED.net_aed,
-      updated_at = NOW()
-  `;
+  // ClaimSubmission.status Scrubbing + scrub_flags=0 -> API DRAFT
+  const submissionRows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT id::text AS id FROM claim_submission
+     WHERE id = $1::uuid OR (tenant_id = $2::uuid AND claim_id = $3)
+     LIMIT 1`,
+    demo.submissionId,
+    TENANT_ID,
+    demo.claimId,
+  );
+  if (submissionRows[0]?.id) {
+    await prisma.$executeRawUnsafe(
+      `UPDATE claim_submission SET
+         case_id = $2::uuid,
+         payer_id = $3::uuid,
+         gross_aed = $4,
+         patient_share_aed = 0,
+         net_aed = $4,
+         status = 'Scrubbing',
+         scrub_flags = 0,
+         disposition_flag = 'PRODUCTION',
+         updated_at = NOW()
+       WHERE id = $1::uuid`,
+      submissionRows[0].id,
+      demo.caseId,
+      payerId,
+      demo.netAed,
+    );
+  } else {
+    await prisma.$executeRaw`
+      INSERT INTO claim_submission (
+        id, tenant_id, case_id, claim_id, payer_id, gross_aed, patient_share_aed, net_aed,
+        status, scrub_flags, disposition_flag, created_by, updated_by, created_at, updated_at
+      )
+      VALUES (
+        ${demo.submissionId}::uuid,
+        ${TENANT_ID}::uuid,
+        ${demo.caseId}::uuid,
+        ${demo.claimId},
+        ${payerId}::uuid,
+        ${demo.netAed},
+        0,
+        ${demo.netAed},
+        'Scrubbing',
+        0,
+        'PRODUCTION',
+        'seed',
+        'seed',
+        NOW(),
+        NOW()
+      )
+    `;
+  }
 
-  console.log(`seeded ${demo.claimId} (case Approved, submission DRAFT/Scrubbing)`);
+  console.log(
+    `seeded ${demo.claimId} (case status=Approved, submission_status=Ready, billing_status=READY, claim_submission=DRAFT/Scrubbing)`,
+  );
 }
 
 async function verify(): Promise<void> {
@@ -542,11 +693,19 @@ async function verify(): Promise<void> {
     hashValue(EMIRATES_ID),
   );
   const cases = await prisma.$queryRawUnsafe<
-    { case_ref: string; status: string; patient_id: string }[]
+    {
+      case_ref: string;
+      status: string;
+      submission_status: string;
+      billing_status: string;
+      patient_id: string;
+    }[]
   >(
-    `SELECT case_ref, status::text AS status, patient_id::text AS patient_id
+    `SELECT case_ref, status::text AS status, submission_status::text AS submission_status,
+            billing_status, patient_id::text AS patient_id
      FROM "case"
-     WHERE tenant_id = $1::uuid AND case_ref = ANY($2::text[])`,
+     WHERE tenant_id = $1::uuid AND case_ref = ANY($2::text[])
+     ORDER BY case_ref`,
     TENANT_ID,
     CLAIMS.map((c) => c.claimId),
   );
@@ -565,7 +724,8 @@ async function verify(): Promise<void> {
   console.log('verify cases:', cases);
   console.log('verify claim_submissions:', submissions);
   console.log(
-    'apiStatus map: Scrubbing+scrub_flags=0 → DRAFT',
+    'apiStatus map: case.submission_status=Ready, case.billing_status=READY, ' +
+      'claim_submission.status=Scrubbing + scrub_flags=0 → API SubmissionStatus=DRAFT',
   );
 }
 
@@ -588,7 +748,9 @@ async function main(): Promise<void> {
     const { seedRcmEligibilityProductionMock } = await import(
       '../src/modules/eligibility/qa/rcm-eligibility-production-mock.seed'
     );
-    const rcm = await seedRcmEligibilityProductionMock(prisma);
+    const rcm = await seedRcmEligibilityProductionMock(
+      prisma as unknown as RcmEligibilityMockPrisma,
+    );
     console.log(
       'RCM Eligibility production-mock subset loaded:',
       rcm.scenarios.map((s) => `${s.rcmReference}=${s.outcome}`).join(', '),
