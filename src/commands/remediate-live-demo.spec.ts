@@ -4,6 +4,7 @@ import {
   type RemediationDependencies,
 } from './remediate-live-demo';
 import {
+  AUTH_HISTORY_INDEXES,
   classifyLiveDemoSchema,
   type PhysicalSchemaContract,
   type RepairPlanItem,
@@ -264,6 +265,89 @@ describe('runLiveDemoRemediation', () => {
     expect(state.repairs).toEqual([]);
     expect(dependencies.applyRepairs).not.toHaveBeenCalled();
     expect(dependencies.bootstrapRules).not.toHaveBeenCalled();
+  });
+
+  it('continues from a successful schema repair through bootstrap, hydration, and E2E', async () => {
+    const { dependencies, state } = fixture();
+    state.columns = state.columns.filter(
+      (row) => !(row.table_name === 'rule' && row.column_name === 'procedure_codes'),
+    );
+
+    const report = await runLiveDemoRemediation(dependencies, {
+      apply: true,
+      runE2e: true,
+    });
+
+    expect(report).toMatchObject({
+      schemaRepairApplied: true,
+      repairedObjects: ['rule.procedure_codes'],
+      e2eSucceeded: true,
+      failureCode: null,
+    });
+    expect((dependencies.applyRepairs as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (dependencies.bootstrapRules as jest.Mock).mock.invocationCallOrder[0],
+    );
+    expect((dependencies.bootstrapRules as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (dependencies.hydrateRules as jest.Mock).mock.invocationCallOrder[0],
+    );
+    expect((dependencies.hydrateRules as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (dependencies.runE2e as jest.Mock).mock.invocationCallOrder[0],
+    );
+  });
+
+  it('applies safe partial history column and index repairs before continuing', async () => {
+    const { dependencies, expected, state } = fixture();
+    const historyIndex = AUTH_HISTORY_INDEXES[1];
+    expected.tables.splice(0, expected.tables.length, 'authorization_request_history');
+    expected.columns.splice(0, expected.columns.length,
+      { table: 'authorization_request_history', column: 'id' },
+      { table: 'authorization_request_history', column: 'correlation_id' },
+    );
+    expected.indexes.splice(0, expected.indexes.length, {
+      table: 'authorization_request_history',
+      name: historyIndex,
+    });
+    expected.constraints.splice(0, expected.constraints.length);
+    state.columns = [
+      {
+        table_name: 'authorization_request_history',
+        column_name: 'id',
+        data_type: 'uuid',
+        udt_name: 'uuid',
+        is_nullable: 'NO',
+        column_default: null,
+      },
+    ];
+    state.indexes = [];
+    dependencies.applyRepairs = jest.fn(async (repairs: RepairPlanItem[]) => {
+      state.repairs.push(...repairs.map((repair) => repair.object));
+      state.columns.push({
+        table_name: 'authorization_request_history',
+        column_name: 'correlation_id',
+        data_type: 'character varying',
+        udt_name: 'varchar',
+        is_nullable: 'YES',
+        column_default: null,
+        character_maximum_length: 64,
+      });
+      state.indexes.push({
+        tablename: 'authorization_request_history',
+        indexname: historyIndex,
+      });
+    });
+
+    const report = await runLiveDemoRemediation(dependencies, {
+      apply: true,
+      runE2e: true,
+    });
+
+    expect(report.failureCode).toBeNull();
+    expect(report.schemaAfter?.complete).toBe(true);
+    expect(report.e2eSucceeded).toBe(true);
+    expect(state.repairs).toEqual([
+      'authorization_request_history.correlation_id',
+      `index:authorization_request_history.${historyIndex}`,
+    ]);
   });
 
   it('runs E2E only after apply verification and hydration pass', async () => {

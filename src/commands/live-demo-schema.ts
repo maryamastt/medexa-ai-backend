@@ -8,13 +8,19 @@ export type SchemaColumnRow = {
   udt_name: string;
   is_nullable: string;
   column_default: string | null;
+  character_maximum_length?: number | bigint | null;
+  datetime_precision?: number | bigint | null;
   is_generated?: string;
   generation_expression?: string | null;
 };
 
 export type SchemaIndexRow = { tablename: string; indexname: string };
 export type SchemaEnumRow = { type_name: string };
-export type SchemaConstraintRow = { table_name: string; constraint_type: string };
+export type SchemaConstraintRow = {
+  table_name: string;
+  constraint_name?: string;
+  constraint_type: string;
+};
 
 export type DmmfFieldLike = {
   name: string;
@@ -34,13 +40,17 @@ export type PhysicalSchemaContract = {
   tables: string[];
   columns: Array<{ table: string; column: string }>;
   indexes: Array<{ table: string; name: string }>;
-  constraints: Array<{ table: string; type: 'PRIMARY KEY' }>;
+  constraints: Array<{
+    table: string;
+    type: 'PRIMARY KEY' | 'FOREIGN KEY';
+    name?: string;
+  }>;
   enums: string[];
   notRuntimeRequired: string[];
 };
 
 export type RepairDefinition = {
-  kind: 'column' | 'table';
+  kind: 'column' | 'table' | 'index' | 'constraint';
   object: string;
   sourceMigration: string;
   precheck: { schema: 'public'; table: string; column?: string };
@@ -69,7 +79,19 @@ export type SchemaAudit = {
   safeRepairs: RepairPlanItem[];
   unsafeRepairs: string[];
   notRuntimeRequired: string[];
+  authHistory: AuthHistoryDiagnostics;
   complete: boolean;
+};
+
+export type AuthHistoryDiagnostics = {
+  tableExists: boolean;
+  missingColumns: string[];
+  mismatchedColumns: string[];
+  missingIndexes: string[];
+  missingConstraints: string[];
+  safeAdditiveRepairs: string[];
+  unsafeRepairs: string[];
+  unsafeRepairReasons: Array<{ object: string; reason: string }>;
 };
 
 /** Exact delegates reached by readiness plus the canonical DEMO-1/2/3 flow. */
@@ -93,6 +115,40 @@ export const LIVE_DEMO_RUNTIME_MODELS = [
 export const LIVE_DEMO_REQUIRED_INDEXES = [
   { table: 'rule', name: 'rule_tenant_id_code_key' },
   { table: 'rule_version', name: 'rule_version_rule_id_version_key' },
+  {
+    table: 'authorization_request_history',
+    name: 'authorization_request_history_tenant_id_service_order_id_created_at_idx',
+  },
+  {
+    table: 'authorization_request_history',
+    name: 'authorization_request_history_authorization_request_id_version_idx',
+  },
+] as const;
+
+export const AUTH_HISTORY_COLUMNS = [
+  'id',
+  'tenant_id',
+  'authorization_request_id',
+  'service_order_id',
+  'event_type',
+  'version',
+  'actor',
+  'correlation_id',
+  'ruleset_hash',
+  'prompt_hash',
+  'payload',
+  'created_at',
+] as const;
+
+export const AUTH_HISTORY_INDEXES = [
+  'authorization_request_history_tenant_id_service_order_id_created_at_idx',
+  'authorization_request_history_authorization_request_id_version_idx',
+] as const;
+
+export const AUTH_HISTORY_CONSTRAINTS = [
+  'authorization_request_history_pkey',
+  'authorization_request_history_tenant_id_fkey',
+  'authorization_request_history_authorization_request_id_fkey',
 ] as const;
 
 const BASELINE = '0_squashed_baseline';
@@ -103,6 +159,7 @@ const DRIFT = '20260827160000_drift_detection';
 const PROPOSALS = '20260827180000_divergence_rule_proposals';
 const REMIT = '20260824_add_remitline_varianceaed_ragembed_vector';
 const SAIF = '20260907120000_wp_saif_ambient_reintegration';
+const AUTH_HISTORY = '20260902120000_preauth_operation_and_history';
 
 function normalized(value: string | null | undefined): string {
   return (value ?? '').replace(/\s+/g, '').replace(/"/g, '').toLowerCase();
@@ -112,15 +169,27 @@ function shape(args: {
   udt: string;
   nullable: boolean;
   defaultIncludes?: string;
+  defaultAbsent?: boolean;
+  maxLength?: number;
+  datetimePrecision?: number;
   generated?: boolean;
   expressionIncludes?: string;
 }): (row: SchemaColumnRow) => boolean {
   return (row) => {
     if (row.udt_name !== args.udt) return false;
     if ((row.is_nullable === 'YES') !== args.nullable) return false;
+    if (args.defaultAbsent && row.column_default !== null) return false;
     if (args.defaultIncludes && !normalized(row.column_default).includes(normalized(args.defaultIncludes))) {
       return false;
     }
+    if (
+      args.maxLength !== undefined &&
+      Number(row.character_maximum_length) !== args.maxLength
+    ) return false;
+    if (
+      args.datetimePrecision !== undefined &&
+      Number(row.datetime_precision) !== args.datetimePrecision
+    ) return false;
     if (args.generated !== undefined && (row.is_generated === 'ALWAYS') !== args.generated) {
       return false;
     }
@@ -175,13 +244,45 @@ function tableRepair(
   };
 }
 
+function indexRepair(table: string, name: string, sourceMigration: string, ddl: string): RepairDefinition {
+  return {
+    kind: 'index',
+    object: `index:${table}.${name}`,
+    sourceMigration,
+    precheck: { schema: 'public', table },
+    ddl,
+    statements: [ddl],
+    safeWhenMissing: true,
+    postcheck: () => true,
+  };
+}
+
+function constraintRepair(
+  table: string,
+  name: string,
+  sourceMigration: string,
+  ddl: string,
+): RepairDefinition {
+  return {
+    kind: 'constraint',
+    object: `constraint:${table}.${name}`,
+    sourceMigration,
+    precheck: { schema: 'public', table },
+    ddl,
+    statements: [ddl],
+    safeWhenMissing: false,
+    unsafeReason: 'existing rows require a complete read-only validity proof',
+    postcheck: () => true,
+  };
+}
+
 /**
  * Allowlist only. Every statement is copied from the named committed migration
  * and is additive/idempotent when the column is absent. Present-but-wrong
  * objects are never altered because that would require a conversion or rewrite.
  */
 export const LIVE_DEMO_REPAIR_REGISTRY: readonly RepairDefinition[] = [
-  tableRepair('authorization_request_history', '20260902120000_preauth_operation_and_history', [
+  tableRepair('authorization_request_history', AUTH_HISTORY, [
     `CREATE TABLE IF NOT EXISTS "authorization_request_history" (
   "id" UUID NOT NULL,
   "tenant_id" UUID NOT NULL,
@@ -213,6 +314,110 @@ export const LIVE_DEMO_REPAIR_REGISTRY: readonly RepairDefinition[] = [
   USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
   WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid)`,
   ]),
+  repair('authorization_request_history.id', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "id" UUID NOT NULL',
+    shape({ udt: 'uuid', nullable: false, defaultAbsent: true }), {
+      safeWhenMissing: false,
+      unsafeReason: 'NOT NULL column has no canonical default for existing rows',
+    }),
+  repair('authorization_request_history.tenant_id', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "tenant_id" UUID NOT NULL',
+    shape({ udt: 'uuid', nullable: false, defaultAbsent: true }), {
+      safeWhenMissing: false,
+      unsafeReason: 'NOT NULL column has no canonical default for existing rows',
+    }),
+  repair('authorization_request_history.authorization_request_id', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "authorization_request_id" UUID NOT NULL',
+    shape({ udt: 'uuid', nullable: false, defaultAbsent: true }), {
+      safeWhenMissing: false,
+      unsafeReason: 'NOT NULL column has no canonical default for existing rows',
+    }),
+  repair('authorization_request_history.service_order_id', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "service_order_id" UUID NOT NULL',
+    shape({ udt: 'uuid', nullable: false, defaultAbsent: true }), {
+      safeWhenMissing: false,
+      unsafeReason: 'NOT NULL column has no canonical default for existing rows',
+    }),
+  repair('authorization_request_history.event_type', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "event_type" VARCHAR(64) NOT NULL',
+    shape({ udt: 'varchar', nullable: false, defaultAbsent: true, maxLength: 64 }), {
+      safeWhenMissing: false,
+      unsafeReason: 'NOT NULL column has no canonical default for existing rows',
+    }),
+  repair('authorization_request_history.version', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "version" INTEGER NOT NULL',
+    shape({ udt: 'int4', nullable: false, defaultAbsent: true }), {
+      safeWhenMissing: false,
+      unsafeReason: 'NOT NULL column has no canonical default for existing rows',
+    }),
+  repair('authorization_request_history.actor', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "actor" VARCHAR(128) NOT NULL DEFAULT \'\'',
+    shape({ udt: 'varchar', nullable: false, defaultIncludes: "''", maxLength: 128 }), {
+      safeWhenMissing: false,
+      unsafeReason: 'adding the canonical NOT NULL default would populate existing rows',
+    }),
+  repair('authorization_request_history.correlation_id', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "correlation_id" VARCHAR(64)',
+    shape({ udt: 'varchar', nullable: true, defaultAbsent: true, maxLength: 64 })),
+  repair('authorization_request_history.ruleset_hash', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "ruleset_hash" VARCHAR(64)',
+    shape({ udt: 'varchar', nullable: true, defaultAbsent: true, maxLength: 64 })),
+  repair('authorization_request_history.prompt_hash', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "prompt_hash" VARCHAR(64)',
+    shape({ udt: 'varchar', nullable: true, defaultAbsent: true, maxLength: 64 })),
+  repair('authorization_request_history.payload', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "payload" JSONB NOT NULL DEFAULT \'{}\'',
+    shape({ udt: 'jsonb', nullable: false, defaultIncludes: '{}' }), {
+      safeWhenMissing: false,
+      unsafeReason: 'adding the canonical NOT NULL default would populate existing rows',
+    }),
+  repair('authorization_request_history.created_at', AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD COLUMN IF NOT EXISTS "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP',
+    shape({
+      udt: 'timestamp',
+      nullable: false,
+      defaultIncludes: 'current_timestamp',
+      datetimePrecision: 3,
+    }), {
+      safeWhenMissing: false,
+      unsafeReason: 'adding the canonical NOT NULL default would populate existing rows',
+    }),
+  indexRepair(
+    'authorization_request_history',
+    AUTH_HISTORY_INDEXES[0],
+    AUTH_HISTORY,
+    `CREATE INDEX IF NOT EXISTS "${AUTH_HISTORY_INDEXES[0]}"
+  ON "authorization_request_history"("tenant_id", "service_order_id", "created_at")`,
+  ),
+  indexRepair(
+    'authorization_request_history',
+    AUTH_HISTORY_INDEXES[1],
+    AUTH_HISTORY,
+    `CREATE INDEX IF NOT EXISTS "${AUTH_HISTORY_INDEXES[1]}"
+  ON "authorization_request_history"("authorization_request_id", "version")`,
+  ),
+  constraintRepair(
+    'authorization_request_history',
+    AUTH_HISTORY_CONSTRAINTS[0],
+    AUTH_HISTORY,
+    'ALTER TABLE "authorization_request_history" ADD CONSTRAINT "authorization_request_history_pkey" PRIMARY KEY ("id")',
+  ),
+  constraintRepair(
+    'authorization_request_history',
+    AUTH_HISTORY_CONSTRAINTS[1],
+    AUTH_HISTORY,
+    `ALTER TABLE "authorization_request_history"
+  ADD CONSTRAINT "authorization_request_history_tenant_id_fkey"
+  FOREIGN KEY ("tenant_id") REFERENCES "tenant"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+  ),
+  constraintRepair(
+    'authorization_request_history',
+    AUTH_HISTORY_CONSTRAINTS[2],
+    AUTH_HISTORY,
+    `ALTER TABLE "authorization_request_history"
+  ADD CONSTRAINT "authorization_request_history_authorization_request_id_fkey"
+  FOREIGN KEY ("authorization_request_id") REFERENCES "authorization_request"("id") ON DELETE CASCADE ON UPDATE CASCADE`,
+  ),
   repair('patient.emirates_id', COMPAT,
     'ALTER TABLE "patient" ADD COLUMN IF NOT EXISTS "emirates_id" TEXT',
     shape({ udt: 'text', nullable: true })),
@@ -356,6 +561,7 @@ export function projectPhysicalSchema(
     return model;
   });
   const selectedNames = new Set(runtimeModelNames);
+  const selectedTables = new Set(selected.map((model) => model.dbName ?? model.name));
   const physicalEnumNames = new Map(
     enumTypes.map((enumType) => [enumType.name, enumType.dbName ?? enumType.name]),
   );
@@ -367,11 +573,35 @@ export function projectPhysicalSchema(
         .filter((field) => field.kind !== 'object' && field.isIgnored !== true)
         .map((field) => ({ table, column: field.dbName ?? field.name }));
     }),
-    indexes: LIVE_DEMO_REQUIRED_INDEXES.map((entry) => ({ ...entry })),
-    constraints: selected.map((model) => ({
-      table: model.dbName ?? model.name,
-      type: 'PRIMARY KEY' as const,
-    })),
+    indexes: LIVE_DEMO_REQUIRED_INDEXES
+      .filter((entry) => selectedTables.has(entry.table))
+      .map((entry) => ({ ...entry })),
+    constraints: [
+      ...selected.map((model) => {
+        const table = model.dbName ?? model.name;
+        return {
+          table,
+          type: 'PRIMARY KEY' as const,
+          ...(table === 'authorization_request_history'
+            ? { name: AUTH_HISTORY_CONSTRAINTS[0] }
+            : {}),
+        };
+      }),
+      ...(selectedTables.has('authorization_request_history')
+        ? [
+            {
+              table: 'authorization_request_history',
+              type: 'FOREIGN KEY' as const,
+              name: AUTH_HISTORY_CONSTRAINTS[1],
+            },
+            {
+              table: 'authorization_request_history',
+              type: 'FOREIGN KEY' as const,
+              name: AUTH_HISTORY_CONSTRAINTS[2],
+            },
+          ]
+        : []),
+    ],
     enums: [...new Set(selected.flatMap((model) =>
       model.fields
         .filter((field) => field.kind === 'enum')
@@ -406,7 +636,14 @@ export function classifyLiveDemoSchema(
   const actualTables = new Set(columns.map((row) => row.table_name));
   const actualColumns = new Map(columns.map((row) => [`${row.table_name}.${row.column_name}`, row]));
   const actualIndexes = new Set(indexes.map((row) => `${row.tablename}.${row.indexname}`));
-  const actualConstraints = new Set(constraints.map((row) => `${row.table_name}.${row.constraint_type}`));
+  const actualConstraintTypes = new Set(
+    constraints.map((row) => `${row.table_name}.${row.constraint_type}`),
+  );
+  const actualConstraintNames = new Set(
+    constraints.flatMap((row) =>
+      row.constraint_name ? [`${row.table_name}.${row.constraint_name}`] : [],
+    ),
+  );
   const actualEnums = new Set(enums.map((row) => row.type_name));
   const registry = new Map(LIVE_DEMO_REPAIR_REGISTRY.map((entry) => [entry.object, entry]));
   const missing: string[] = [];
@@ -426,8 +663,12 @@ export function classifyLiveDemoSchema(
   }
   for (const entry of expected.constraints) {
     if (!actualTables.has(entry.table)) continue;
-    const object = `constraint:${entry.table}.${entry.type}`;
-    if (!actualConstraints.has(`${entry.table}.${entry.type}`)) missing.push(object);
+    const identifier = entry.name ?? entry.type;
+    const object = `constraint:${entry.table}.${identifier}`;
+    const exists = entry.name
+      ? actualConstraintNames.has(`${entry.table}.${entry.name}`)
+      : actualConstraintTypes.has(`${entry.table}.${entry.type}`);
+    if (!exists) missing.push(object);
   }
   for (const entry of expected.enums) {
     if (!actualEnums.has(entry)) missing.push(`enum:${entry}`);
@@ -455,6 +696,34 @@ export function classifyLiveDemoSchema(
     ...missing.filter((object) => !safeNames.has(object)),
     ...mismatched,
   ].sort();
+  const authPrefix = 'authorization_request_history.';
+  const authTableExists = actualTables.has('authorization_request_history');
+  const authMissingColumns = authTableExists
+    ? AUTH_HISTORY_COLUMNS.filter((column) =>
+        missing.includes(`${authPrefix}${column}`),
+      )
+    : [...AUTH_HISTORY_COLUMNS];
+  const authMissingIndexes = authTableExists
+    ? AUTH_HISTORY_INDEXES.filter((index) =>
+        missing.includes(`index:${authPrefix}${index}`),
+      )
+    : [...AUTH_HISTORY_INDEXES];
+  const authMissingConstraints = authTableExists
+    ? AUTH_HISTORY_CONSTRAINTS.filter((constraint) =>
+        missing.includes(`constraint:${authPrefix}${constraint}`),
+      )
+    : [...AUTH_HISTORY_CONSTRAINTS];
+  const isAuthObject = (object: string) =>
+    object.includes('authorization_request_history');
+  const authUnsafeRepairReasons = unsafeRepairs
+    .filter(isAuthObject)
+    .map((object) => {
+      const definition = registry.get(object);
+      const reason = mismatched.includes(object)
+        ? 'canonical physical shape mismatch; automatic alteration is prohibited'
+        : definition?.unsafeReason ?? 'no canonical safe additive repair is allowlisted';
+      return { object, reason };
+    });
 
   return {
     requiredTableCount: expected.tables.length,
@@ -467,6 +736,20 @@ export function classifyLiveDemoSchema(
     safeRepairs: safeRepairs.sort((a, b) => a.object.localeCompare(b.object)),
     unsafeRepairs,
     notRuntimeRequired: expected.notRuntimeRequired,
+    authHistory: {
+      tableExists: authTableExists,
+      missingColumns: authMissingColumns,
+      mismatchedColumns: mismatched
+        .filter((object) => object.startsWith(authPrefix))
+        .map((object) => object.slice(authPrefix.length)),
+      missingIndexes: authMissingIndexes,
+      missingConstraints: authMissingConstraints,
+      safeAdditiveRepairs: safeRepairs
+        .map((repair) => repair.object)
+        .filter(isAuthObject),
+      unsafeRepairs: unsafeRepairs.filter(isAuthObject),
+      unsafeRepairReasons: authUnsafeRepairReasons,
+    },
     complete: missing.length === 0 && mismatched.length === 0,
   };
 }

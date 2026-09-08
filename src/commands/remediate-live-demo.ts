@@ -258,6 +258,14 @@ export function formatRemediationReport(report: RemediationReport): string {
     `SAFE_REPAIRS=${JSON.stringify(classification?.safeRepairs.map((item) => item.object) ?? [])}`,
     `UNSAFE_REPAIRS=${JSON.stringify(classification?.unsafeRepairs ?? [])}`,
     `NOT_RUNTIME_REQUIRED=${JSON.stringify(classification?.notRuntimeRequired ?? [])}`,
+    `AUTH_HISTORY_TABLE_EXISTS=${classification ? classification.authHistory.tableExists : 'NOT_RUN'}`,
+    `AUTH_HISTORY_MISSING_COLUMNS=${JSON.stringify(classification?.authHistory.missingColumns ?? [])}`,
+    `AUTH_HISTORY_MISMATCHED_COLUMNS=${JSON.stringify(classification?.authHistory.mismatchedColumns ?? [])}`,
+    `AUTH_HISTORY_MISSING_INDEXES=${JSON.stringify(classification?.authHistory.missingIndexes ?? [])}`,
+    `AUTH_HISTORY_MISSING_CONSTRAINTS=${JSON.stringify(classification?.authHistory.missingConstraints ?? [])}`,
+    `AUTH_HISTORY_SAFE_ADDITIVE_REPAIRS=${JSON.stringify(classification?.authHistory.safeAdditiveRepairs ?? [])}`,
+    `AUTH_HISTORY_UNSAFE_REPAIRS=${JSON.stringify(classification?.authHistory.unsafeRepairs ?? [])}`,
+    `AUTH_HISTORY_UNSAFE_REPAIR_REASONS=${JSON.stringify(classification?.authHistory.unsafeRepairReasons ?? [])}`,
   ];
   for (const repair of report.schemaBefore?.safeRepairs ?? []) {
     lines.push(`OBJECT=${repair.object}`);
@@ -283,6 +291,7 @@ export function formatRemediationReport(report: RemediationReport): string {
 async function readColumns(prisma: PrismaService, tableNames: string[]): Promise<SchemaColumnRow[]> {
   return prisma.raw.$queryRaw<SchemaColumnRow[]>(Prisma.sql`
     SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default,
+           character_maximum_length, datetime_precision,
            is_generated, generation_expression
     FROM information_schema.columns
     WHERE table_schema = 'public'
@@ -323,11 +332,42 @@ async function applySchemaRepairs(
         }
         continue;
       }
+      if (definition.kind === 'index') {
+        const rows = await transaction.$queryRaw<Array<{ exists: boolean }>>(Prisma.sql`
+          SELECT EXISTS (
+            SELECT 1
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = ${definition.precheck.table}
+              AND indexname = ${repair.object.slice(repair.object.lastIndexOf('.') + 1)}
+          ) AS exists
+        `);
+        if (rows.length !== 1 || rows[0].exists !== true) {
+          throw new Error('Repair postcheck failed');
+        }
+        continue;
+      }
+      if (definition.kind === 'constraint') {
+        const rows = await transaction.$queryRaw<Array<{ exists: boolean }>>(Prisma.sql`
+          SELECT EXISTS (
+            SELECT 1
+            FROM information_schema.table_constraints
+            WHERE table_schema = 'public'
+              AND table_name = ${definition.precheck.table}
+              AND constraint_name = ${repair.object.slice(repair.object.lastIndexOf('.') + 1)}
+          ) AS exists
+        `);
+        if (rows.length !== 1 || rows[0].exists !== true) {
+          throw new Error('Repair postcheck failed');
+        }
+        continue;
+      }
       const separator = repair.object.indexOf('.');
       const table = repair.object.slice(0, separator);
       const column = repair.object.slice(separator + 1);
       const rows = await transaction.$queryRaw<SchemaColumnRow[]>(Prisma.sql`
         SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default,
+               character_maximum_length, datetime_precision,
                is_generated, generation_expression
         FROM information_schema.columns
         WHERE table_schema = 'public'
@@ -355,10 +395,10 @@ async function readConstraints(
   tableNames: string[],
 ): Promise<SchemaConstraintRow[]> {
   return prisma.raw.$queryRaw<SchemaConstraintRow[]>(Prisma.sql`
-    SELECT table_name, constraint_type
+    SELECT table_name, constraint_name, constraint_type
     FROM information_schema.table_constraints
     WHERE table_schema = 'public'
-      AND constraint_type = 'PRIMARY KEY'
+      AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')
       AND table_name IN (${Prisma.join(tableNames)})
   `);
 }
