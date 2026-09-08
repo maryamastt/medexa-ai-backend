@@ -43,6 +43,10 @@ export class RulesPrismaSync implements OnModuleInit {
     if (!this.live) return;
     try {
       await this.seedCategories();
+    } catch (err) {
+      this.log.warn(`Resolution categories seed skipped: ${err instanceof Error ? err.message : err}`);
+    }
+    try {
       await this.hydrate();
     } catch (err) {
       this.log.warn(`Rules catalogue hydrate skipped: ${err instanceof Error ? err.message : err}`);
