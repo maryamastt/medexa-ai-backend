@@ -34,6 +34,7 @@
     "seed:demo-run": "ts-node --transpile-only src/modules/demo_run/seed/demo-patient.seed.ts",
     "bootstrap:demo-rules": "node dist/commands/bootstrap-demo-rules.js",
     "inspect:migration-status": "node dist/commands/inspect-migration-status.js",
+    "remediate:live-demo": "node dist/commands/remediate-live-demo.js",
     "seed:preauth-demo": "ts-node --transpile-only scripts/seed-preauth-demo.ts",
     "verify:preauth": "node scripts/run-with-local-db.js \"ts-node --transpile-only scripts/verify-preauth-acceptance.ts\"",
     "preauth:e2e": "ts-node --transpile-only scripts/preauth-workflow-e2e.ts",
