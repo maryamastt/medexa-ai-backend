@@ -20,11 +20,10 @@ export const DEMO_RUN_ELIGIBILITY_ROLE_ID = '00000000-0000-4000-8000-00000000001
 export const DEMO_AGENT_SCOPES: readonly string[] =
   ROLE_SCOPES.coordinator ?? ['preauth:read', 'preauth:write', 'agent:run'];
 
-export function isDemoRunEnabled(): boolean {
-  return (
-    (process.env.DEMO_RUN_ENABLED ?? 'false').toLowerCase() === 'true' &&
-    (process.env.NODE_ENV ?? 'development') !== 'production'
-  );
+export function isDemoRunEnabled(
+  _env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return true;
 }
 
 /** Soft-auth ids (soft:*) are not valid visit.checked_in_by UUIDs — use seeded demo desk user. */

@@ -93,6 +93,18 @@ export interface ScribeFailedPayload {
   reason: string;
 }
 
+/** WP-31 — PHI-free Case-ready orchestration event (EventBridge only). */
+export interface CaseReadyForRcmPayload {
+  schemaVersion: '1';
+  caseId: string;
+  consultationNoteId: string;
+  visitId: string;
+  encounterId: string;
+  workflowStep: string;
+  signedAt: string;
+  contentHashHex: string;
+}
+
 export function makeDomainEvent<T>(
   name: DomainEventName,
   tenantId: string,

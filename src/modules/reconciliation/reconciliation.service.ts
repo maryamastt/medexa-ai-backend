@@ -87,6 +87,10 @@ import {
   deriveReconNextAction,
   mapAppealStatusToWorklist,
 } from './services/derive-recon-next-action';
+import {
+  isDemoReconciliationExecutionContext,
+  ReconciliationExecutionContext,
+} from './reconciliation-execution-context';
 
 /**
  * Reconciliation Domain Facade Service:
@@ -373,6 +377,7 @@ export class ReconciliationService {
   async ingestRemittance(
     dto: RemittanceIngestDto,
     tenantId = 'tenant-default',
+    executionContext?: ReconciliationExecutionContext,
   ): Promise<RemittanceIngestResponseDto> {
     const claimRef =
       dto.claimRef ?? dto.claim_ref ?? dto.claim_id ?? 'UNKNOWN-CLAIM';
@@ -518,7 +523,11 @@ export class ReconciliationService {
     }
     this.remittances.set(remittanceForAgent.id, remittanceForAgent);
 
-    const mode = await this.resolveAgentMode(tenantId, submission.payerId);
+    const mode = await this.resolveAgentMode(
+      tenantId,
+      submission.payerId,
+      executionContext,
+    );
     const forceApply =
       dto.forceApplySideEffects === true || dto.force_apply_side_effects === true;
     remittanceForAgent = this.prepareRemittanceLinesForAgent(
@@ -800,8 +809,14 @@ export class ReconciliationService {
   private async resolveAgentMode(
     tenantId: string,
     payerId: string,
+    executionContext?: ReconciliationExecutionContext,
   ): Promise<AgentMode> {
-    if (isDemoRunEnabled()) return AgentMode.AUTONOMOUS;
+    if (
+      isDemoReconciliationExecutionContext(executionContext) &&
+      isDemoRunEnabled()
+    ) {
+      return AgentMode.AUTONOMOUS;
+    }
     return this.graduation.resolveAgentMode(tenantId, payerId);
   }
 

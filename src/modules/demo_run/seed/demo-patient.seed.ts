@@ -20,6 +20,10 @@ import {
   DEMO_RUN_TENANT_ID,
 } from '../demo-run.constants';
 import { DEMO_PATIENT_PROFILES } from '../profiles/demo-patient-profiles';
+import {
+  DEMO_EXECUTABLE_RULE_DEFINITIONS,
+  stableDemoUuid,
+} from '../demo-rule-definitions';
 
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgresql://medexa:medexa@localhost:5432/medexa';
@@ -64,10 +68,7 @@ const DEMO_RUN_LAB_SCOPES = JSON.stringify([
   'document:write',
 ]);
 
-function stableUuid(seed: string): string {
-  const hex = seed.replace(/[^a-f0-9]/gi, '').padEnd(32, '0').slice(0, 32);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+const stableUuid = stableDemoUuid;
 
 async function ensureEligibilityRole(): Promise<string> {
   const existing = await prisma.$queryRawUnsafe<{ id: string }[]>(
@@ -428,8 +429,9 @@ async function ensureFacility(): Promise<void> {
 }
 
 async function ensureDemoRules(): Promise<{ eligRuleId: string; paRuleId: string }> {
-  const eligRuleId = stableUuid('demo-rule-elig-001');
-  const paRuleId = stableUuid('demo-rule-pa-001');
+  const [eligibility, preauthorization] = DEMO_EXECUTABLE_RULE_DEFINITIONS;
+  const eligRuleId = eligibility.id;
+  const paRuleId = preauthorization.id;
 
   await prisma.$executeRaw`
     INSERT INTO rule (
@@ -439,17 +441,17 @@ async function ensureDemoRules(): Promise<{ eligRuleId: string; paRuleId: string
     VALUES (
       ${eligRuleId}::uuid,
       ${DEMO_RUN_TENANT_ID}::uuid,
-      'DEMO-ELIG-001',
-      'Medexa',
-      ${DEMO_RUN_PAYER_CODE},
-      'Eligibility',
-      'Tenant',
-      '',
-      'Pass if eligible',
-      'Seeded for demo run',
-      'Active',
-      ARRAY['99213']::text[],
-      '2026-01-01'::date,
+      ${eligibility.code},
+      ${eligibility.source},
+      ${eligibility.payer},
+      ${eligibility.workflowStep},
+      ${eligibility.scope},
+      ${eligibility.condition},
+      ${eligibility.handling},
+      ${eligibility.provenance},
+      ${eligibility.status},
+      ARRAY[${eligibility.procedureCodes[0]}]::text[],
+      ${eligibility.effectiveFrom}::date,
       NOW(),
       NOW()
     )
@@ -467,17 +469,17 @@ async function ensureDemoRules(): Promise<{ eligRuleId: string; paRuleId: string
     VALUES (
       ${paRuleId}::uuid,
       ${DEMO_RUN_TENANT_ID}::uuid,
-      'DEMO-PA-001',
-      'Medexa',
-      ${DEMO_RUN_PAYER_CODE},
-      'Pre-Authorization',
-      'Tenant',
-      '',
-      'Flag for review when auth required',
-      'Seeded for demo run',
-      'Active',
-      ARRAY['99213']::text[],
-      '2026-01-01'::date,
+      ${preauthorization.code},
+      ${preauthorization.source},
+      ${preauthorization.payer},
+      ${preauthorization.workflowStep},
+      ${preauthorization.scope},
+      ${preauthorization.condition},
+      ${preauthorization.handling},
+      ${preauthorization.provenance},
+      ${preauthorization.status},
+      ARRAY[${preauthorization.procedureCodes[0]}]::text[],
+      ${preauthorization.effectiveFrom}::date,
       NOW(),
       NOW()
     )
@@ -491,8 +493,9 @@ async function ensureDemoRules(): Promise<{ eligRuleId: string; paRuleId: string
 }
 
 async function ensureDemoRuleVersions(eligRuleId: string, paRuleId: string): Promise<void> {
-  const eligVersionId = stableUuid('demo-rule-version-elig-001-v1');
-  const paVersionId = stableUuid('demo-rule-version-pa-001-v1');
+  const [eligibility, preauthorization] = DEMO_EXECUTABLE_RULE_DEFINITIONS;
+  const eligVersionId = eligibility.version.id;
+  const paVersionId = preauthorization.version.id;
 
   await prisma.$executeRaw`
     INSERT INTO rule_version (
@@ -502,13 +505,13 @@ async function ensureDemoRuleVersions(eligRuleId: string, paRuleId: string): Pro
     VALUES (
       ${eligVersionId}::uuid,
       ${eligRuleId}::uuid,
-      1,
-      '1.0.0',
-      '2026-01-01'::date,
-      '',
-      'Pass',
-      'ELIGIBLE',
-      'Coverage active for procedure',
+      ${eligibility.version.version},
+      ${eligibility.version.rulesetVersion},
+      ${eligibility.version.effectiveDate}::date,
+      ${eligibility.version.condition},
+      ${eligibility.version.outcome},
+      ${eligibility.version.reasonCode},
+      ${eligibility.version.text},
       NOW()
     )
     ON CONFLICT (rule_id, version) DO UPDATE SET
@@ -525,13 +528,13 @@ async function ensureDemoRuleVersions(eligRuleId: string, paRuleId: string): Pro
     VALUES (
       ${paVersionId}::uuid,
       ${paRuleId}::uuid,
-      1,
-      '1.0.0',
-      '2026-01-01'::date,
-      '',
-      'Pass',
-      'AUTH_APPROVED',
-      'Pre-authorization approved for medical necessity',
+      ${preauthorization.version.version},
+      ${preauthorization.version.rulesetVersion},
+      ${preauthorization.version.effectiveDate}::date,
+      ${preauthorization.version.condition},
+      ${preauthorization.version.outcome},
+      ${preauthorization.version.reasonCode},
+      ${preauthorization.version.text},
       NOW()
     )
     ON CONFLICT (rule_id, version) DO UPDATE SET

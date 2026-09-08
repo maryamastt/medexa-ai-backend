@@ -13,7 +13,7 @@ export class EligibilityAgent extends BaseAgent {
 
   async run(input: Record<string, unknown>) {
     const asOf = input.serviceDate ?? input.dateOfService ?? input.registeredOn ?? input.asOf;
-    const evaluation = this.rules.evaluate({
+    const evaluation = await this.rules.evaluate({
       workflowStep: 'Eligibility',
       ruleSetKey: 'eligibility.v1',
       tenantId: (input.tenantId as string | undefined) ?? null,

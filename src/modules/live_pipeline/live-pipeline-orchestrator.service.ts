@@ -12,6 +12,7 @@ import { PreauthAgent } from '../preauth/services/preauth-agent';
 import { ClaimSubmissionService } from '../claim-submission/claim-submission.service';
 import { SubmissionAgent } from '../claim-submission/services/submission-agent';
 import { ReconciliationService } from '../reconciliation/reconciliation.service';
+import { DEMO_RECONCILIATION_EXECUTION_CONTEXT } from '../reconciliation/reconciliation-execution-context';
 import { AppealsAgent } from '../denials/services/appeals-agent';
 import { DenialsService } from '../denials/denials.service';
 import { AppealAuthor } from '../denials/denials.enums';
@@ -334,6 +335,7 @@ export class LivePipelineOrchestratorService {
         await this.reconciliation.ingestRemittance(
           { ...eraDto, forceApplySideEffects: true },
           tenantId,
+          DEMO_RECONCILIATION_EXECUTION_CONTEXT,
         ),
       );
     } catch (err) {
