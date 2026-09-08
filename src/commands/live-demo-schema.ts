@@ -424,6 +424,9 @@ export const LIVE_DEMO_REPAIR_REGISTRY: readonly RepairDefinition[] = [
   repair('patient.full_name', COMPAT,
     'ALTER TABLE "patient" ADD COLUMN IF NOT EXISTS "full_name" TEXT',
     shape({ udt: 'text', nullable: true })),
+  repair('consultation_note.scribe_session_id', BASELINE,
+    'ALTER TABLE "consultation_note" ADD COLUMN IF NOT EXISTS "scribe_session_id" UUID',
+    shape({ udt: 'uuid', nullable: true, defaultAbsent: true })),
   repair('denial_code.root_cause_family', COMPAT,
     'ALTER TABLE "denial_code" ADD COLUMN IF NOT EXISTS "root_cause_family" VARCHAR(8)',
     shape({ udt: 'varchar', nullable: false }), {
@@ -478,6 +481,12 @@ export const LIVE_DEMO_REPAIR_REGISTRY: readonly RepairDefinition[] = [
   repair('remit_line.variance_aed', REMIT,
     'ALTER TABLE "remit_line" ADD COLUMN IF NOT EXISTS "variance_aed" DECIMAL(12, 2) NOT NULL DEFAULT 0.00',
     shape({ udt: 'numeric', nullable: false, defaultIncludes: '0.00' })),
+  repair('remittance.era_meta', BASELINE,
+    `ALTER TABLE "remittance" ADD COLUMN IF NOT EXISTS "era_meta" JSONB NOT NULL DEFAULT '{}'`,
+    shape({ udt: 'jsonb', nullable: false, defaultIncludes: '{}' })),
+  repair('prior_auth_policy.required_docs', BASELINE,
+    `ALTER TABLE "prior_auth_policy" ADD COLUMN IF NOT EXISTS "required_docs" JSONB NOT NULL DEFAULT '[]'`,
+    shape({ udt: 'jsonb', nullable: false, defaultIncludes: '[]' })),
   repair('authorization_request.necessity_narrative', GROUP_K,
     "ALTER TABLE authorization_request ADD COLUMN IF NOT EXISTS necessity_narrative TEXT NOT NULL DEFAULT ''",
     shape({ udt: 'text', nullable: false, defaultIncludes: "''::text" })),
@@ -538,7 +547,7 @@ export const LIVE_DEMO_REPAIR_REGISTRY: readonly RepairDefinition[] = [
     shape({ udt: 'varchar', nullable: true })),
   repair('app_user.dha_licence_id', SAIF,
     'ALTER TABLE "app_user" ADD COLUMN IF NOT EXISTS "dha_licence_id" VARCHAR(32)',
-    shape({ udt: 'varchar', nullable: true })),
+    shape({ udt: 'varchar', nullable: true, defaultAbsent: true, maxLength: 32 })),
   repair('service_order.measured_minutes', SAIF,
     `ALTER TABLE service_order
 ADD COLUMN IF NOT EXISTS measured_minutes integer GENERATED ALWAYS AS (
@@ -547,7 +556,13 @@ ADD COLUMN IF NOT EXISTS measured_minutes integer GENERATED ALWAYS AS (
     ELSE floor(EXTRACT(EPOCH FROM (ended_at - started_at)) / 60)::integer
   END
 ) STORED`,
-    shape({ udt: 'int4', nullable: true, generated: true, expressionIncludes: 'ended_at-started_at' })),
+    shape({
+      udt: 'int4',
+      nullable: true,
+      defaultAbsent: true,
+      generated: true,
+      expressionIncludes: 'ended_at-started_at',
+    })),
 ];
 
 export function projectPhysicalSchema(
