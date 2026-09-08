@@ -14,6 +14,7 @@ import { CheckInReadController } from './check-in-read.controller';
 import { CheckInReadService } from './check-in-read.service';
 import { ContinuityOfCareService } from './services/continuity-of-care.service';
 import { VisitService } from './visit.service';
+import { ServiceOrderService } from './services/service-order.service';
 import { VisitsController } from './visits.controller';
 import {
   FhirStructuralValidator,
@@ -38,6 +39,7 @@ import { CanonicalTerminologyValidator } from './adapters/canonical-terminology.
   providers: [
     EncountersService,
     VisitService,
+    ServiceOrderService,
     CheckInReadService,
     ContinuityOfCareService,
     EncounterIdempotencyStore,

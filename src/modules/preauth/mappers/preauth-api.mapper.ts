@@ -1,6 +1,7 @@
 import type { AgentRecommendation, RuleCitation } from '../../../common/contracts/api-objects';
 import type { OperationStatus } from '../../../common/contracts/api-objects';
 import { serializeAuthorizationRequest } from '../serializers/authorization-request.serializer';
+import type { StageRecord } from '../domain/stage-trace';
 
 type AuthRow = ReturnType<typeof serializeAuthorizationRequest>;
 
@@ -62,6 +63,15 @@ export function mapAssessResult(input: {
   payerCode?: string | null;
   serviceCode?: string;
   narrative?: { text: string; unavailable: boolean; modelInvocationId?: string | null };
+  /**
+   * Per-stage execution trace (`domain/stage-trace.ts`).
+   *
+   * Optional so every existing caller and test keeps compiling, and so an
+   * operation recorded before this existed still reads back cleanly — a missing
+   * trace means "not instrumented", which is a different thing from an empty
+   * one and should stay distinguishable.
+   */
+  trace?: StageRecord[];
 }) {
   const auth = serializeAuthorizationRequest(input.authorizationRequest);
   const missingDocuments = (auth.missingDocuments as string[]) ?? [];
@@ -94,6 +104,9 @@ export function mapAssessResult(input: {
       : 'No active PriorAuthPolicy row',
     payerCode: input.payerCode ?? null,
     serviceCode: input.serviceCode ?? auth.serviceOrder?.code ?? '',
+    // Spread rather than always-present, so an uninstrumented call produces the
+    // exact object it produced before this field existed.
+    ...(input.trace ? { trace: input.trace } : {}),
   };
 }
 

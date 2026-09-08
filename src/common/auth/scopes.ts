@@ -10,6 +10,14 @@ export enum Scope {
   // ---- Pre-authorization (API Spec §5.6 / §5.10) ----
   PREAUTH_READ = 'preauth:read',
   PREAUTH_WRITE = 'preauth:write',
+  /**
+   * Running the assessment. The API Specification names this scope on
+   * `POST /orders/{orderId}/authorization/assess`, distinct from :write, which
+   * covers mutating an existing request. Granted wherever :write is, so adding
+   * it widens no principal's authority — it only lets the canonical routes
+   * declare the scope the contract says they declare.
+   */
+  PREAUTH_RUN = 'preauth:run',
   /** Separate from :write — releasing a packet to a payer is not the same authority. */
   PREAUTH_SUBMIT = 'preauth:submit',
   /** Human-in-the-loop approval (WP-69). Held by reviewers, never by services. */
@@ -116,6 +124,7 @@ const READ_ONLY_DESK: readonly Scope[] = [
 const COORDINATOR_DESK: readonly Scope[] = [
   ...READ_ONLY_DESK,
   Scope.PREAUTH_WRITE,
+  Scope.PREAUTH_RUN,
   Scope.PREAUTH_SUBMIT,
   Scope.AGENT_RUN,
   Scope.CLINICAL_WRITE,

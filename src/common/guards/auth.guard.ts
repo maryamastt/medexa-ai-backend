@@ -42,7 +42,7 @@ function softAccount(cognitoSub: string, headerTenant?: string | null): SoftAcco
     cognitoSub: subject,
     tenant: { id: tenantId, name: 'Local Dev', slug: 'local-dev' },
     role: { name: role },
-    permissions: [],
+    permissions: ['*'],
   };
 }
 

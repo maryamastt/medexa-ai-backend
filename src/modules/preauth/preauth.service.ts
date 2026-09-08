@@ -265,6 +265,9 @@ export class PreauthService {
           recommendation: result.recommendation,
           payerCode: ctx.payerCode ?? ctx.payerName ?? null,
           serviceCode: ctx.procedureCode,
+          // Carried into `resultJson` alongside the rest of the result, which
+          // is why this needs no schema change — see domain/stage-trace.ts.
+          trace: result.trace,
         });
         await this.operationService.markSucceeded({
           tenantId: input.tenantId,
