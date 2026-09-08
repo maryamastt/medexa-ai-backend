@@ -2,6 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
 import { Scope, ROLE_SCOPES } from '../../common/auth/scopes';
 import { RULES_CATALOG, type RulesCatalog } from '../../infrastructure/rules-engine/catalog';
+import { RulesPrismaSync } from '../../infrastructure/rules-engine/prisma-sync';
 import { BedrockGateway } from '../../infrastructure/bedrock/bedrock.gateway';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import {
@@ -28,6 +29,7 @@ const LAB_SCOPES = ROLE_SCOPES.coordinator ?? [
 export class LivePipelineReadinessService {
   constructor(
     @Inject(RULES_CATALOG) private readonly catalog: RulesCatalog,
+    @Optional() private readonly rulesSync?: RulesPrismaSync,
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly bedrock?: BedrockGateway,
   ) {}
@@ -57,7 +59,8 @@ export class LivePipelineReadinessService {
         : 'Set DEMO_RUN_ENABLED=true for autonomous recon side effects',
     });
 
-    const snap = this.catalog.snapshot();
+    await this.rulesSync?.ensureTenantHydrated(DEMO_RUN_TENANT_ID);
+    const snap = this.catalog.snapshot(DEMO_RUN_TENANT_ID);
     const ruleCount = snap.executable.length;
     const versionCount = snap.versions.length;
     const brvrCount = snap.brvr.length;

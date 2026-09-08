@@ -62,6 +62,7 @@ export class CitationPersistenceService {
             ruleKey: rule.code,
             reason: `${match.source ?? ''}:${match.code} — ${match.handling}`,
             ruleId: rule.id,
+            sourceRegister: match.source ?? 'Medexa-Agent',
             createdBy: actor,
             updatedBy: actor,
           },

@@ -14,7 +14,7 @@ import {
 export const RULES_CATALOG = 'RULES_CATALOG';
 
 export interface RulesCatalog {
-  snapshot(): {
+  snapshot(tenantId?: string | null): {
     executable: ExecutableRule[];
     versions: RuleVersionSnap[];
     regulatory: RegulatoryRow[];
@@ -46,6 +46,7 @@ export class InMemoryRulesStore implements RulesCatalog {
   categories: ResolutionCategoryRow[] = RESOLUTION_CATEGORIES.map((c) => ({ ...c }));
   divergences: DivergenceRow[] = [];
   resolutions: DivergenceResolutionRow[] = [];
+  private readonly hydratedVersionRuleIds = new Map<string, Set<string>>();
 
   reset(): void {
     this.rules = [];
@@ -55,15 +56,52 @@ export class InMemoryRulesStore implements RulesCatalog {
     this.categories = RESOLUTION_CATEGORIES.map((c) => ({ ...c }));
     this.divergences = [];
     this.resolutions = [];
+    this.hydratedVersionRuleIds.clear();
   }
 
-  snapshot() {
+  snapshot(tenantId?: string | null) {
+    const executable = tenantId === undefined
+      ? this.rules
+      : this.rules.filter((rule) => rule.tenantId == null || rule.tenantId === tenantId);
+    const ruleIds = new Set(executable.map((rule) => rule.id));
     return {
-      executable: [...this.rules],
-      versions: [...this.versions],
+      executable: [...executable],
+      versions: this.versions.filter((version) => ruleIds.has(version.ruleId)),
       regulatory: [...this.regulatory],
       brvr: [...this.brvr],
     };
+  }
+
+  replaceTenantRules(
+    tenantId: string,
+    kind: ExecutableRule['kind'],
+    rules: ExecutableRule[],
+  ): void {
+    this.rules = this.rules
+      .filter((rule) => rule.tenantId !== tenantId || rule.kind !== kind)
+      .concat(rules);
+  }
+
+  replaceTenantVersions(tenantId: string, versions: RuleVersionSnap[]): void {
+    const previousRuleIds = this.hydratedVersionRuleIds.get(tenantId) ?? new Set<string>();
+    const nextRuleIds = new Set(versions.map((version) => version.ruleId));
+    const replacedRuleIds = new Set([...previousRuleIds, ...nextRuleIds]);
+    this.versions = this.versions
+      .filter((version) => !replacedRuleIds.has(version.ruleId))
+      .concat(versions);
+    this.hydratedVersionRuleIds.set(tenantId, nextRuleIds);
+  }
+
+  replaceTenantDivergences(tenantId: string, rows: DivergenceRow[]): void {
+    this.divergences = this.divergences
+      .filter((row) => row.tenantId !== tenantId)
+      .concat(rows);
+  }
+
+  replaceTenantResolutions(tenantId: string, rows: DivergenceResolutionRow[]): void {
+    this.resolutions = this.resolutions
+      .filter((row) => row.tenantId !== tenantId)
+      .concat(rows);
   }
 
   listRules(filter: { tenantId?: string | null; workflowStep?: string; status?: string } = {}): ExecutableRule[] {

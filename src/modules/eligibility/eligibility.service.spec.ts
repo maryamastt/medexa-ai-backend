@@ -160,12 +160,19 @@ class MemoryRepository<T extends object> {
     if (Array.isArray(value)) { for (const item of value) await this.save(item); return value; }
     const row = value as Record<string, unknown>;
     if (!row['id']) row['id'] = randomId();
+    // Always advance so createdAt DESC history stays deterministic when Date.now() collides.
+    sequence += 1;
     const now = new Date(Date.now() + sequence);
-    if (!row['createdAt']) row['createdAt'] = now;
-    row['updatedAt'] = now;
-    if (this.target === EligibilityBypass && !row['bypassedAt']) row['bypassedAt'] = now;
     const index = this.rows.findIndex((item) => (item as T & { id?: string }).id === row['id']);
-    if (index >= 0) this.rows[index] = value; else this.rows.push(value);
+    if (index >= 0) {
+      row['updatedAt'] = now;
+      this.rows[index] = value;
+    } else {
+      row['createdAt'] = now;
+      row['updatedAt'] = now;
+      if (this.target === EligibilityBypass && !row['bypassedAt']) row['bypassedAt'] = now;
+      this.rows.push(value);
+    }
     return value;
   }
 

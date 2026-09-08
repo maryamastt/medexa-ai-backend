@@ -17,7 +17,7 @@ describe('OpsApiLogsService', () => {
     }
   });
 
-  it('reads the bounded window and CloudWatch cursor', async () => {
+  it('reads the bounded window from CloudWatch', async () => {
     const commands: FilterLogEventsCommand[] = [];
     const client = {
       send: async (command: FilterLogEventsCommand) => {
@@ -30,7 +30,6 @@ describe('OpsApiLogsService', () => {
     const result = await service.list({
       windowMinutes: 30,
       limit: 25,
-      cursor: 'cloudwatch-current-token',
     });
 
     expect(commands).toHaveLength(1);
@@ -38,9 +37,8 @@ describe('OpsApiLogsService', () => {
     expect(commands[0].input).toEqual(
       expect.objectContaining({
         logGroupName: '/medexa/dev/api-gateway',
-        limit: 25,
+        limit: 100,
         interleaved: true,
-        nextToken: 'cloudwatch-current-token',
       }),
     );
     expect(commands[0].input.filterPattern).toBeUndefined();
@@ -51,14 +49,15 @@ describe('OpsApiLogsService', () => {
     expect(result.nextCursor).toBeUndefined();
   });
 
-  it('pushes status filters into CloudWatch and drops health/ops noise', async () => {
+  it('keeps health/ops events, drops OPTIONS noise, and returns newest first', async () => {
     const commands: FilterLogEventsCommand[] = [];
     const makeEvent = (
       status: number,
       routeKey: string,
       method = 'GET',
+      timestamp = Date.now(),
     ) => ({
-      timestamp: Date.now(),
+      timestamp,
       message: JSON.stringify({
         method,
         routeKey,
@@ -71,11 +70,11 @@ describe('OpsApiLogsService', () => {
         commands.push(command);
         return {
           events: [
-            makeEvent(500, 'GET /api/v1/health'),
-            makeEvent(500, 'GET /api/v1/ops/live'),
-            makeEvent(500, 'OPTIONS /patients', 'OPTIONS'),
-            makeEvent(502, 'GET /patients'),
-            makeEvent(503, 'POST /claims'),
+            makeEvent(200, 'GET /api/v1/health/ready', 'GET', 1_000),
+            makeEvent(500, 'GET /api/v1/ops/live', 'GET', 2_000),
+            makeEvent(500, 'OPTIONS /patients', 'OPTIONS', 3_000),
+            makeEvent(502, 'GET /patients', 'GET', 4_000),
+            makeEvent(503, 'POST /claims', 'POST', 5_000),
           ],
         };
       },
@@ -88,12 +87,52 @@ describe('OpsApiLogsService', () => {
     });
 
     expect(commands[0].input.filterPattern).toBe('{ $.status >= 500 }');
-    expect(result.events).toEqual([
-      expect.objectContaining({ route: '/patients', status: 502 }),
-      expect.objectContaining({ route: '/claims', status: 503 }),
+    expect(result.events.map((e) => e.route)).toEqual([
+      '/claims',
+      '/patients',
+      '/api/v1/ops/live',
     ]);
+    expect(result.events[0].status).toBe(503);
   });
 
+  it('includes health ready events when no status filter is set', async () => {
+    const client = {
+      send: async () => ({
+        events: [
+          {
+            timestamp: 2_000,
+            message: JSON.stringify({
+              method: 'GET',
+              routeKey: 'GET /api/v1/health/ready',
+              path: '/api/v1/health/ready',
+              status: 200,
+              requestId: '123e4567-e89b-12d3-a456-426614174000',
+            }),
+          },
+          {
+            timestamp: 1_000,
+            message: JSON.stringify({
+              method: 'GET',
+              routeKey: 'GET /',
+              path: '/',
+              status: 200,
+              requestId: '123e4567-e89b-12d3-a456-426614174001',
+            }),
+          },
+        ],
+      }),
+    };
+
+    const result = await new OpsApiLogsService(client as never).list({
+      windowMinutes: 60,
+      limit: 10,
+    });
+
+    expect(result.events.map((e) => e.route)).toEqual([
+      '/api/v1/health/ready',
+      '/',
+    ]);
+  });
   it('normalizes only allowlisted fields, masks IPs, and removes query strings', async () => {
     const message = JSON.stringify({
       timestamp: '2026-08-27T12:00:00.000Z',
@@ -173,10 +212,11 @@ describe('OpsApiLogsService', () => {
       'AKIAIOSFODNN7EXAMPLE',
       'request-123',
     ];
+    const newestTimestamp = Date.now();
     const client = {
       send: async () => ({
-        events: [validRequestId, ...rejectedRequestIds].map((requestId) => ({
-          timestamp: Date.now(),
+        events: [validRequestId, ...rejectedRequestIds].map((requestId, index) => ({
+          timestamp: newestTimestamp - index,
           message: JSON.stringify({ routeKey: 'GET /patients', requestId }),
         })),
       }),
@@ -411,7 +451,7 @@ describe('OpsApiLogsService', () => {
       'FETCH /patients/{patientId}',
       '/patients/PAT-123456',
       null,
-      '/{segment}/{segment}',
+      '/patients/{id}',
     ],
     [
       'POST /patients/{patientId}/claims/{proxy+}',
@@ -456,7 +496,33 @@ describe('OpsApiLogsService', () => {
     },
   );
 
-  it('returns a generic path shape when no route template is available', async () => {
+  it('shows the real API path for HTTP API catch-all /{proxy+} routes', async () => {
+    const client = {
+      send: async () => ({
+        events: [
+          {
+            timestamp: Date.now(),
+            message: JSON.stringify({
+              routeKey: 'ANY /{proxy+}',
+              method: 'POST',
+              path: '/api/v1/demo/run-live-pipeline/',
+              status: 200,
+            }),
+          },
+        ],
+      }),
+    };
+
+    const { events } = await new OpsApiLogsService(client as never).list({
+      windowMinutes: 15,
+      limit: 10,
+    });
+
+    expect(events[0].route).toBe('/api/v1/demo/run-live-pipeline');
+    expect(events[0].method).toBe('POST');
+  });
+
+  it('keeps static API path when no route template is available; redacts ids only', async () => {
     const rawPath =
       '/patients/Jane-Doe/claims/CLM-123456?api_key=path-secret';
     const client = {
@@ -475,11 +541,9 @@ describe('OpsApiLogsService', () => {
       limit: 10,
     });
 
-    expect(events[0].route).toBe(
-      '/{segment}/{segment}/{segment}/{segment}',
-    );
+    expect(events[0].route).toBe('/patients/{segment}/claims/{id}');
     expect(JSON.stringify(events[0])).not.toMatch(
-      /patients|Jane-Doe|claims|CLM-123456|path-secret/i,
+      /Jane-Doe|CLM-123456|path-secret/i,
     );
   });
 
