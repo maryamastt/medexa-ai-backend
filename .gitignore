@@ -64,3 +64,9 @@ _extracted/
 .claude/
 Medexa-FE-AST-Team/
 *.sql
+
+git_log*
+*git_log*
+*postman*
+*Postman*
+*.postman_collection.json
