@@ -28,7 +28,10 @@ function dependencies(
     migrationDirectoryExists: async () => true,
     readMigrationDirectories: async () => [TARGET_MIGRATION],
     ensureConnected: async () => true,
+    queryMigrationHistoryTableExists: async () => true,
+    queryMigrationHistorySelectAllowed: async () => true,
     queryMigrationHistory: async () => [record(TARGET_MIGRATION, 'applied')],
+    queryRuleProcedureCodesExists: async () => true,
     ...overrides,
   };
 }
@@ -125,9 +128,54 @@ describe('inspectMigrationStatus', () => {
     expect(report.migrationFiles.targetDirectoryExists).toBe(true);
     expect(report.database).toEqual({
       prismaConnectionEstablished: false,
+      migrationHistoryTableExists: false,
+      migrationHistorySelectAllowed: false,
       migrationHistoryQuerySucceeded: false,
       migrationHistoryRowCount: 0,
+      ruleProcedureCodesProbeSucceeded: false,
+      ruleProcedureCodesExists: false,
     });
+  });
+
+  it('reports MIGRATION_HISTORY_TABLE_MISSING and still probes procedure_codes', async () => {
+    const queryMigrationHistorySelectAllowed = jest.fn(async () => true);
+    const queryMigrationHistory = jest.fn(async () => [record(TARGET_MIGRATION, 'applied')]);
+    const report = await inspectMigrationStatus(
+      dependencies({
+        queryMigrationHistoryTableExists: async () => false,
+        queryMigrationHistorySelectAllowed,
+        queryMigrationHistory,
+        queryRuleProcedureCodesExists: async () => false,
+      }),
+      migrationsPath,
+    );
+    const output = formatInspectionReport(report);
+
+    expect(report.failStage).toBe('MIGRATION_HISTORY_TABLE_MISSING');
+    expect(report.database.migrationHistoryTableExists).toBe(false);
+    expect(report.database.ruleProcedureCodesProbeSucceeded).toBe(true);
+    expect(report.database.ruleProcedureCodesExists).toBe(false);
+    expect(queryMigrationHistorySelectAllowed).not.toHaveBeenCalled();
+    expect(queryMigrationHistory).not.toHaveBeenCalled();
+    expect(output).toContain('MIGRATION_HISTORY_TABLE_EXISTS=false');
+    expect(output).toContain('RULE_PROCEDURE_CODES_EXISTS=false');
+  });
+
+  it('reports MIGRATION_HISTORY_PERMISSION when SELECT is denied', async () => {
+    const queryMigrationHistory = jest.fn(async () => [record(TARGET_MIGRATION, 'applied')]);
+    const report = await inspectMigrationStatus(
+      dependencies({
+        queryMigrationHistorySelectAllowed: async () => false,
+        queryMigrationHistory,
+      }),
+      migrationsPath,
+    );
+
+    expect(report.failStage).toBe('MIGRATION_HISTORY_PERMISSION');
+    expect(report.database.migrationHistoryTableExists).toBe(true);
+    expect(report.database.migrationHistorySelectAllowed).toBe(false);
+    expect(report.database.ruleProcedureCodesExists).toBe(true);
+    expect(queryMigrationHistory).not.toHaveBeenCalled();
   });
 
   it('reports MIGRATION_HISTORY_QUERY with only safe error metadata', async () => {
@@ -135,7 +183,17 @@ describe('inspectMigrationStatus', () => {
       new Error(
         'DATABASE_URL=postgresql://db-user:password@private-db-host/medexa secret-arn-value',
       ),
-      { code: 'P2021' },
+      {
+        code: 'P2010',
+        meta: {
+          driverAdapterError: {
+            cause: {
+              originalCode: '42P01',
+              originalMessage: 'relation private-db-host does not exist; password=secret-value',
+            },
+          },
+        },
+      },
     );
     const report = await inspectMigrationStatus(
       dependencies({
@@ -150,7 +208,8 @@ describe('inspectMigrationStatus', () => {
     expect(report.database.migrationHistoryQuerySucceeded).toBe(false);
     expect(output).toContain('FAIL_STAGE=MIGRATION_HISTORY_QUERY');
     expect(output).toContain('SAFE_ERROR_CLASS=Error');
-    expect(output).toContain('SAFE_ERROR_CODE=P2021');
+    expect(output).toContain('SAFE_ERROR_CODE=P2010');
+    expect(output).toContain('SAFE_SQLSTATE=42P01');
     expect(output).not.toContain('postgresql://');
     expect(output).not.toContain('db-user');
     expect(output).not.toContain('password');
@@ -158,9 +217,26 @@ describe('inspectMigrationStatus', () => {
     expect(output).not.toContain('secret-arn-value');
     expect(output).not.toContain('DATABASE_URL');
     expect(output).not.toContain('DB_HOST');
+    expect(output).not.toContain('relation private-db-host');
+    expect(output).not.toContain('secret-value');
   });
 
-  it('produces migration classification after a successful inspection', async () => {
+  it('reports an absent procedure_codes column independently of accessible history', async () => {
+    const report = await inspectMigrationStatus(
+      dependencies({ queryRuleProcedureCodesExists: async () => false }),
+      migrationsPath,
+    );
+
+    expect(report.failStage).toBeNull();
+    expect(report.database.migrationHistoryTableExists).toBe(true);
+    expect(report.database.migrationHistorySelectAllowed).toBe(true);
+    expect(report.database.migrationHistoryQuerySucceeded).toBe(true);
+    expect(report.database.ruleProcedureCodesProbeSucceeded).toBe(true);
+    expect(report.database.ruleProcedureCodesExists).toBe(false);
+    expect(formatInspectionReport(report)).toContain('RULE_PROCEDURE_CODES_EXISTS=false');
+  });
+
+  it('reports accessible history, procedure_codes, and migration classification', async () => {
     const pending = '20260908120000_pending';
     const report = await inspectMigrationStatus(
       dependencies({
@@ -173,12 +249,17 @@ describe('inspectMigrationStatus', () => {
     expect(report.failStage).toBeNull();
     expect(report.database).toEqual({
       prismaConnectionEstablished: true,
+      migrationHistoryTableExists: true,
+      migrationHistorySelectAllowed: true,
       migrationHistoryQuerySucceeded: true,
       migrationHistoryRowCount: 1,
+      ruleProcedureCodesProbeSucceeded: true,
+      ruleProcedureCodesExists: true,
     });
     expect(report.audit?.appliedMigrations).toEqual([TARGET_MIGRATION]);
     expect(report.audit?.pendingMigrations).toEqual([pending]);
     expect(output).toContain('FAIL_STAGE=NONE');
+    expect(output).toContain('RULE_PROCEDURE_CODES_EXISTS=true');
     expect(output).toContain('MIGRATION_CLASSIFICATION=');
   });
 });

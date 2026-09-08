@@ -11,6 +11,9 @@ export const TARGET_MIGRATION = '20260825_group_k_preauth_p0';
 export type FailureStage =
   | 'MIGRATION_FILES_UNAVAILABLE'
   | 'DATABASE_CONNECTION'
+  | 'MIGRATION_HISTORY_TABLE_MISSING'
+  | 'MIGRATION_HISTORY_PERMISSION'
+  | 'RULE_PROCEDURE_CODES_QUERY'
   | 'MIGRATION_HISTORY_QUERY';
 
 export interface MigrationRecord {
@@ -57,12 +60,17 @@ export interface MigrationInspectionReport {
   };
   database: {
     prismaConnectionEstablished: boolean;
+    migrationHistoryTableExists: boolean;
+    migrationHistorySelectAllowed: boolean;
     migrationHistoryQuerySucceeded: boolean;
     migrationHistoryRowCount: number;
+    ruleProcedureCodesProbeSucceeded: boolean;
+    ruleProcedureCodesExists: boolean;
   };
   failStage: FailureStage | null;
   safeErrorClass: string | null;
   safeErrorCode: string | null;
+  safeSqlState: string | null;
   audit: MigrationAudit | null;
 }
 
@@ -70,7 +78,10 @@ export interface MigrationInspectionDependencies {
   migrationDirectoryExists: (migrationsPath: string) => Promise<boolean>;
   readMigrationDirectories: (migrationsPath: string) => Promise<string[]>;
   ensureConnected: () => Promise<boolean>;
+  queryMigrationHistoryTableExists: () => Promise<boolean>;
+  queryMigrationHistorySelectAllowed: () => Promise<boolean>;
   queryMigrationHistory: () => Promise<MigrationRecord[]>;
+  queryRuleProcedureCodesExists: () => Promise<boolean>;
 }
 
 function toAttempt(record: MigrationRecord): MigrationAttempt {
@@ -156,6 +167,7 @@ export async function readRepositoryMigrations(migrationsPath: string): Promise<
 function safeErrorMetadata(error: unknown): {
   safeErrorClass: string | null;
   safeErrorCode: string | null;
+  safeSqlState: string | null;
 } {
   const className =
     error instanceof Error && /^[A-Za-z][A-Za-z0-9_$]{0,79}$/.test(error.constructor.name)
@@ -166,11 +178,42 @@ function safeErrorMetadata(error: unknown): {
       ? (error as { code?: unknown }).code
       : null;
   const code =
-    typeof candidateCode === 'string' && /^(?:P\d{4}|[0-9A-Z]{5})$/.test(candidateCode)
+    typeof candidateCode === 'string' && /^P\d{4}$/.test(candidateCode)
       ? candidateCode
       : null;
+  const meta =
+    typeof error === 'object' && error !== null && 'meta' in error
+      ? (error as { meta?: unknown }).meta
+      : null;
+  const metaRecord = typeof meta === 'object' && meta !== null ? meta : null;
+  const driverAdapterError =
+    metaRecord && 'driverAdapterError' in metaRecord
+      ? (metaRecord as { driverAdapterError?: unknown }).driverAdapterError
+      : null;
+  const adapterCause =
+    typeof driverAdapterError === 'object' &&
+    driverAdapterError !== null &&
+    'cause' in driverAdapterError
+      ? (driverAdapterError as { cause?: unknown }).cause
+      : null;
+  const structuredCodes =
+    code === 'P2010'
+      ? [
+          metaRecord && 'code' in metaRecord ? (metaRecord as { code?: unknown }).code : null,
+          typeof adapterCause === 'object' &&
+          adapterCause !== null &&
+          'originalCode' in adapterCause
+            ? (adapterCause as { originalCode?: unknown }).originalCode
+            : null,
+        ]
+      : [];
+  const candidateSqlState = structuredCodes.find(
+    (value): value is string => typeof value === 'string' && /^[0-9A-Z]{5}$/.test(value),
+  );
+  const sqlState =
+    typeof candidateSqlState === 'string' ? candidateSqlState : null;
 
-  return { safeErrorClass: className, safeErrorCode: code };
+  return { safeErrorClass: className, safeErrorCode: code, safeSqlState: sqlState };
 }
 
 function createReport(migrationsPath: string): MigrationInspectionReport {
@@ -184,12 +227,17 @@ function createReport(migrationsPath: string): MigrationInspectionReport {
     },
     database: {
       prismaConnectionEstablished: false,
+      migrationHistoryTableExists: false,
+      migrationHistorySelectAllowed: false,
       migrationHistoryQuerySucceeded: false,
       migrationHistoryRowCount: 0,
+      ruleProcedureCodesProbeSucceeded: false,
+      ruleProcedureCodesExists: false,
     },
     failStage: null,
     safeErrorClass: null,
     safeErrorCode: null,
+    safeSqlState: null,
     audit: null,
   };
 }
@@ -231,6 +279,43 @@ export async function inspectMigrationStatus(
     return report;
   }
 
+  const [procedureCodesProbe, historyTableProbe] = await Promise.allSettled([
+    dependencies.queryRuleProcedureCodesExists(),
+    dependencies.queryMigrationHistoryTableExists(),
+  ]);
+
+  let procedureCodesProbeError: unknown = null;
+  if (procedureCodesProbe.status === 'fulfilled') {
+    report.database.ruleProcedureCodesProbeSucceeded = true;
+    report.database.ruleProcedureCodesExists = procedureCodesProbe.value;
+  } else {
+    procedureCodesProbeError = procedureCodesProbe.reason;
+  }
+
+  if (historyTableProbe.status === 'rejected') {
+    report.failStage = 'MIGRATION_HISTORY_QUERY';
+    Object.assign(report, safeErrorMetadata(historyTableProbe.reason));
+    return report;
+  }
+  report.database.migrationHistoryTableExists = historyTableProbe.value;
+  if (!report.database.migrationHistoryTableExists) {
+    report.failStage = 'MIGRATION_HISTORY_TABLE_MISSING';
+    return report;
+  }
+
+  try {
+    report.database.migrationHistorySelectAllowed =
+      await dependencies.queryMigrationHistorySelectAllowed();
+  } catch (error: unknown) {
+    report.failStage = 'MIGRATION_HISTORY_QUERY';
+    Object.assign(report, safeErrorMetadata(error));
+    return report;
+  }
+  if (!report.database.migrationHistorySelectAllowed) {
+    report.failStage = 'MIGRATION_HISTORY_PERMISSION';
+    return report;
+  }
+
   let databaseRecords: MigrationRecord[];
   try {
     databaseRecords = await dependencies.queryMigrationHistory();
@@ -243,6 +328,10 @@ export async function inspectMigrationStatus(
   report.database.migrationHistoryQuerySucceeded = true;
   report.database.migrationHistoryRowCount = databaseRecords.length;
   report.audit = buildMigrationAudit(repositoryMigrations, databaseRecords);
+  if (procedureCodesProbeError !== null) {
+    report.failStage = 'RULE_PROCEDURE_CODES_QUERY';
+    Object.assign(report, safeErrorMetadata(procedureCodesProbeError));
+  }
   return report;
 }
 
@@ -256,16 +345,52 @@ export function formatInspectionReport(report: MigrationInspectionReport): strin
     `TARGET_DIRECTORY_EXISTS=${report.migrationFiles.targetDirectoryExists}`,
     'DATABASE:',
     `PRISMA_CONNECTION_ESTABLISHED=${report.database.prismaConnectionEstablished}`,
+    `MIGRATION_HISTORY_TABLE_EXISTS=${report.database.migrationHistoryTableExists}`,
+    `MIGRATION_HISTORY_SELECT_ALLOWED=${report.database.migrationHistorySelectAllowed}`,
     `MIGRATION_HISTORY_QUERY_SUCCEEDED=${report.database.migrationHistoryQuerySucceeded}`,
     `MIGRATION_HISTORY_ROW_COUNT=${report.database.migrationHistoryRowCount}`,
+    `RULE_PROCEDURE_CODES_PROBE_SUCCEEDED=${report.database.ruleProcedureCodesProbeSucceeded}`,
+    `RULE_PROCEDURE_CODES_EXISTS=${report.database.ruleProcedureCodesExists}`,
     `FAIL_STAGE=${report.failStage ?? 'NONE'}`,
   ];
 
   if (report.safeErrorClass) lines.push(`SAFE_ERROR_CLASS=${report.safeErrorClass}`);
   if (report.safeErrorCode) lines.push(`SAFE_ERROR_CODE=${report.safeErrorCode}`);
+  if (report.safeSqlState) lines.push(`SAFE_SQLSTATE=${report.safeSqlState}`);
   if (report.audit) lines.push(`MIGRATION_CLASSIFICATION=${JSON.stringify(report.audit)}`);
 
   return lines.join('\n');
+}
+
+async function migrationHistoryTableExists(prisma: PrismaService): Promise<boolean> {
+  const [result] = await prisma.raw.$queryRaw<Array<{ relation: string | null }>>(Prisma.sql`
+    SELECT to_regclass('public._prisma_migrations')::text AS relation
+  `);
+  return result?.relation != null;
+}
+
+async function migrationHistorySelectAllowed(prisma: PrismaService): Promise<boolean> {
+  const [result] = await prisma.raw.$queryRaw<Array<{ can_select: boolean }>>(Prisma.sql`
+    SELECT has_table_privilege(
+      current_user,
+      'public._prisma_migrations',
+      'SELECT'
+    ) AS can_select
+  `);
+  return result?.can_select === true;
+}
+
+async function ruleProcedureCodesExists(prisma: PrismaService): Promise<boolean> {
+  const [result] = await prisma.raw.$queryRaw<Array<{ exists: boolean }>>(Prisma.sql`
+    SELECT EXISTS (
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'rule'
+        AND column_name = 'procedure_codes'
+    ) AS exists
+  `);
+  return result?.exists === true;
 }
 
 async function readDatabaseMigrations(prisma: PrismaService): Promise<MigrationRecord[]> {
@@ -294,7 +419,10 @@ async function main(): Promise<void> {
         migrationDirectoryExists,
         readMigrationDirectories: readRepositoryMigrations,
         ensureConnected: () => prisma.ensureConnected(),
+        queryMigrationHistoryTableExists: () => migrationHistoryTableExists(prisma),
+        queryMigrationHistorySelectAllowed: () => migrationHistorySelectAllowed(prisma),
         queryMigrationHistory: () => readDatabaseMigrations(prisma),
+        queryRuleProcedureCodesExists: () => ruleProcedureCodesExists(prisma),
       },
       migrationsPath,
     );
