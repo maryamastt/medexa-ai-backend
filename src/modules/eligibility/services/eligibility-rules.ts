@@ -27,7 +27,9 @@ export class EligibilityRules {
       ));
     }
     const record = payer.records[0];
-    const membership = record.membershipActive ? EligibilityCheckResult.PASS : EligibilityCheckResult.FAIL;
+    const membership = record.membershipActive === undefined || record.membershipActive === null
+      ? EligibilityCheckResult.PENDING
+      : record.membershipActive ? EligibilityCheckResult.PASS : EligibilityCheckResult.FAIL;
     const coverage = !record.coverageEffectiveFrom || !record.coverageEffectiveTo
       ? EligibilityCheckResult.PENDING
       : record.coverageEffectiveFrom <= visit.registeredOn && visit.registeredOn <= record.coverageEffectiveTo
@@ -37,8 +39,10 @@ export class EligibilityRules {
     const demographics = !knownDemographics ? EligibilityCheckResult.PENDING
       : namesMatch && visit.patient.dateOfBirth === record.dateOfBirth && visit.patient.gender === record.gender
         ? EligibilityCheckResult.PASS : EligibilityCheckResult.FAIL;
-    const procedure = record.coveredServices.includes(visit.requestedCptCode) && record.benefitDetails.covered !== false
-      ? EligibilityCheckResult.PASS : EligibilityCheckResult.FAIL;
+    const procedure = !record.coveredServices || record.benefitDetails.covered === undefined
+      ? EligibilityCheckResult.PENDING
+      : record.coveredServices.includes(visit.requestedCptCode) && record.benefitDetails.covered !== false
+        ? EligibilityCheckResult.PASS : EligibilityCheckResult.FAIL;
     return [
       decision(EligibilityCheckType.MEMBERSHIP_ACTIVE, membership, 'payer_membership_active', {}, membership === EligibilityCheckResult.FAIL ? 'Membership is inactive.' : null),
       decision(EligibilityCheckType.COVERAGE_VALID_ON_SERVICE_DATE, coverage, 'coverage_period_contains_service_date', {}, coverage === EligibilityCheckResult.FAIL ? 'Coverage is not valid on the service date.' : null),

@@ -6,6 +6,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { resolveRequestTenantId } from '../../common/tenancy/tenant-context';
 import { EligibilityService } from '../eligibility/eligibility.service';
+import { presentEligibilityResult } from '../eligibility/eligibility.presenter';
 import { AuthenticatedUser } from '../eligibility/eligibility.types';
 import { CreateVisitDto } from './dto/create-visit.dto';
 import { CreateServiceOrderDto } from './dto/create-service-order.dto';
@@ -63,7 +64,12 @@ export class VisitsController {
     response.status(result.reused ? 200 : 201);
     return {
       ...data,
-      eligibilityOperation,
+      eligibilityOperation: eligibilityOperation
+        ? {
+            ...presentEligibilityResult(eligibilityOperation),
+            idempotentReplay: eligibilityOperation.idempotentReplay,
+          }
+        : null,
       ...(eligibilityOperation?.outcome ? { eligibilityState: eligibilityOperation.outcome } : {}),
     };
   }

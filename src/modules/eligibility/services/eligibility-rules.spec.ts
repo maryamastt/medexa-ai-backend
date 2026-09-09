@@ -44,9 +44,13 @@ describe('EligibilityRules', () => {
     const result = payer();
     result.records[0].coverageEffectiveFrom = null;
     result.records[0].gender = null;
+    result.records[0].membershipActive = undefined;
+    result.records[0].coveredServices = undefined;
     const checks = rules.evaluate(visit(), result);
     expect(checks.find((item) => item.type === EligibilityCheckType.COVERAGE_VALID_ON_SERVICE_DATE)?.result).toBe(EligibilityCheckResult.PENDING);
     expect(checks.find((item) => item.type === EligibilityCheckType.DEMOGRAPHIC_MATCH)?.result).toBe(EligibilityCheckResult.PENDING);
+    expect(checks.find((item) => item.type === EligibilityCheckType.MEMBERSHIP_ACTIVE)?.result).toBe(EligibilityCheckResult.PENDING);
+    expect(checks.find((item) => item.type === EligibilityCheckType.PROCEDURE_COVERED)?.result).toBe(EligibilityCheckResult.PENDING);
     expect(rules.outcome(checks)).toBe(EligibilityOutcome.PENDING);
   });
 
