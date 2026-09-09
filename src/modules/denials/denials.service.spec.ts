@@ -103,6 +103,19 @@ describe('DenialsService', () => {
     case: {
       update: jest.fn(),
     },
+    claimSubmission: {
+      findFirst: jest.fn(),
+      create: jest.fn(),
+    },
+    eclaimPayload: {
+      create: jest.fn().mockResolvedValue({ id: 'payload-uuid-1' }),
+    },
+    resubmission: {
+      create: jest.fn().mockResolvedValue({ id: 'resub-uuid-1' }),
+    },
+    tenant: {
+      findUnique: jest.fn().mockResolvedValue({ facilityLicense: 'DHA-F-MEDEXA' }),
+    },
   };
   prismaMock.$transaction = jest.fn(async (fn: (tx: typeof prismaMock) => unknown) =>
     fn(prismaMock),
@@ -235,4 +248,106 @@ describe('DenialsService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
+
+  describe('submitAppeal (WP-91 / WP-92)', () => {
+    it('dispatches CODING denial as ResubmissionType.Correction', async () => {
+      prismaMock.denialCase.findFirst.mockResolvedValue({
+        ...baseDenial,
+        rootCause: 'CODING',
+        denialCodeId: 'CODE-004',
+        status: AppealStatus.DRAFT,
+        appeals: [{ ...baseDenial.appeals[0], status: AppealStatus.DRAFT }],
+      });
+      prismaMock.denialCase.update.mockResolvedValue({
+        ...baseDenial,
+        status: AppealStatus.PENDING,
+      });
+      prismaMock.appeal.update.mockResolvedValue({
+        ...baseDenial.appeals[0],
+        status: AppealStatus.SUBMITTED,
+      });
+
+      const result = await service.submitAppeal(denialId);
+
+      expect(result.resubmissionType).toBe('Correction');
+      expect(result.status).toBe(AppealStatus.PENDING);
+      expect(result.transactionReference).toBeDefined();
+      expect(prismaMock.appeal.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: AppealStatus.SUBMITTED,
+          }),
+        }),
+      );
+      expect(prismaMock.denialCaseHistory.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            eventType: 'SUBMISSION_DISPATCHED',
+            toStatus: AppealStatus.PENDING,
+          }),
+        }),
+      );
+    });
+
+    it('dispatches MEDICAL_NECESSITY denial as ResubmissionType.InternalComplaint', async () => {
+      prismaMock.denialCase.findFirst.mockResolvedValue({
+        ...baseDenial,
+        rootCause: 'MEDICAL_NECESSITY',
+        denialCodeId: 'MNEC-002',
+        status: AppealStatus.DRAFT,
+        appeals: [{ ...baseDenial.appeals[0], status: AppealStatus.DRAFT }],
+      });
+      prismaMock.denialCase.update.mockResolvedValue({
+        ...baseDenial,
+        status: AppealStatus.PENDING,
+      });
+      prismaMock.appeal.update.mockResolvedValue({
+        ...baseDenial.appeals[0],
+        status: AppealStatus.SUBMITTED,
+      });
+
+      const result = await service.submitAppeal(denialId);
+
+      expect(result.resubmissionType).toBe('InternalComplaint');
+      expect(result.status).toBe(AppealStatus.PENDING);
+    });
+
+    it('respects explicit resubmissionType override in DTO', async () => {
+      prismaMock.denialCase.findFirst.mockResolvedValue({
+        ...baseDenial,
+        rootCause: 'AUTHORIZATION',
+        denialCodeId: 'AUTH-001',
+        status: AppealStatus.DRAFT,
+        appeals: [{ ...baseDenial.appeals[0], status: AppealStatus.DRAFT }],
+      });
+      prismaMock.denialCase.update.mockResolvedValue({
+        ...baseDenial,
+        status: AppealStatus.PENDING,
+      });
+      prismaMock.appeal.update.mockResolvedValue({
+        ...baseDenial.appeals[0],
+        status: AppealStatus.SUBMITTED,
+      });
+
+      const result = await service.submitAppeal(denialId, {
+        resubmissionType: 'Correction' as any,
+        comment: 'Manual correction override',
+      });
+
+      expect(result.resubmissionType).toBe('Correction');
+    });
+
+    it('rejects submission when appeal is already in terminal WON or LOST status', async () => {
+      prismaMock.denialCase.findFirst.mockResolvedValue({
+        ...baseDenial,
+        status: AppealStatus.WON,
+        appeals: [{ ...baseDenial.appeals[0], status: AppealStatus.WON }],
+      });
+
+      await expect(service.submitAppeal(denialId)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+  });
 });
+

@@ -2275,7 +2275,7 @@ model DenialCase {
   winnability           Decimal?  @db.Decimal(5, 2)
   status                String    @default("DRAFT") @db.VarChar(32)
   appealStatusUpdatedAt DateTime? @map("appeal_status_updated_at")
-  appealDraft           String?   @map("appeal_draft")
+  appealDraft          Json?   @map("appeal_draft")
   urgencyScore          Decimal?  @map("urgency_score") @db.Decimal(5, 2)
   winnabilityScore      Decimal?  @map("winnability_score") @db.Decimal(5, 2)
   priorityRank          Decimal?  @map("priority_rank") @db.Decimal(5, 2)
@@ -2327,7 +2327,7 @@ model Appeal {
   valueScore           Decimal?  @map("value_score") @db.Decimal(5, 2)
   winnabilityScore     Decimal?  @map("winnability_score") @db.Decimal(5, 2)
   priorityScore        Decimal?  @map("priority_score") @db.Decimal(5, 2)
-  appealDraft          String?   @map("appeal_draft")
+  appealDraft          Json?   @map("appeal_draft")
   eclaimPayloadId      String?   @map("eclaim_payload_id") @db.Uuid
   transactionReference String?   @map("transaction_reference")
   submittedAt          DateTime? @map("submitted_at")

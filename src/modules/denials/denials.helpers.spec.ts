@@ -3,6 +3,7 @@ import {
   denialFePayload,
   formatAppealDisplayId,
   patientNameFromCase,
+  resolveResubmissionType,
 } from './denials.helpers';
 import { DenialFamily } from './denials.enums';
 
@@ -81,4 +82,22 @@ describe('denials.helpers', () => {
       expect(payload.status).toBe('PENDING');
     });
   });
+
+  describe('resolveResubmissionType', () => {
+    it('returns Correction for CODING and DOCUMENTATION root causes', () => {
+      expect(resolveResubmissionType('CODING', 'CODE-004')).toBe('Correction');
+      expect(resolveResubmissionType('DOCUMENTATION', 'DOC-006')).toBe('Correction');
+      expect(resolveResubmissionType('CODE', 'GEN-01')).toBe('Correction');
+      expect(resolveResubmissionType(null, 'DRG-005')).toBe('Correction');
+    });
+
+    it('returns InternalComplaint for clinical disputes and authorization denials', () => {
+      expect(resolveResubmissionType('MEDICAL_NECESSITY', 'MNEC-002')).toBe('InternalComplaint');
+      expect(resolveResubmissionType('AUTHORIZATION', 'AUTH-001')).toBe('InternalComplaint');
+      expect(resolveResubmissionType('BENEFIT_LIMIT', 'BENX-003')).toBe('InternalComplaint');
+      expect(resolveResubmissionType('FWA', 'AUTH-001')).toBe('InternalComplaint');
+      expect(resolveResubmissionType(null, 'MNEC-005')).toBe('InternalComplaint');
+    });
+  });
 });
+
