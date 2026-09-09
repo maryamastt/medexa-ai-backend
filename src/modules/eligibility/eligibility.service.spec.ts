@@ -19,6 +19,8 @@ import { EligibilityError } from './eligibility.error';
 import { EligibilityService } from './eligibility.service';
 import { AuthenticatedUser, EligibilityCheckResult, EligibilityOutcome, NetworkStatus, VisitType } from './eligibility.types';
 import { EligibilityRules } from './services/eligibility-rules';
+import { EligibilityDownstreamHandoffService } from './services/eligibility-downstream-handoff.service';
+import { EventBridgeClientService } from '../../infrastructure/events/eventbridge.client';
 
 describe('EligibilityService transactional behavior', () => {
   it.each([
@@ -62,22 +64,125 @@ describe('EligibilityService transactional behavior', () => {
     expect((await fixture.service.current('tenant-a', 'visit-a')).id).toBe(rerun.id);
   });
 
+  it('keeps an old Idempotency-Key replay side-effect free after a newer result is current', async () => {
+    const fixture = setup({ downstream: true });
+    const first = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'eligible', 'desk-1');
+    const newer = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'inactive_member', 'desk-2');
+    expect(fixture.downstreamExecute).toHaveBeenCalledTimes(2);
+
+    const replay = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'eligible', 'desk-1');
+
+    expect(replay).toMatchObject({ id: first.id, idempotentReplay: true });
+    expect(fixture.downstreamExecute).toHaveBeenCalledTimes(2);
+    expect(fixture.visit.eligibilityReference).toBe(newer.id);
+    expect((await fixture.service.current('tenant-a', 'visit-a')).id).toBe(newer.id);
+  });
+
+  it('repairs legacy multiple-current state on a successful rerun without changing old business fields', async () => {
+    const fixture = setup();
+    await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'eligible', 'desk-1');
+    const repository = fixture.repos.get(EligibilityCheck) as MemoryRepository<EligibilityCheck>;
+    const originalCurrent = repository.rows[0];
+    const legacyCurrent = Object.assign(new EligibilityCheck(), {
+      ...originalCurrent,
+      id: '00000000-0000-4000-8000-999999999999',
+      operationId: '00000000-0000-4000-8000-999999999998',
+      idempotencyKey: null,
+      createdAt: new Date(originalCurrent.createdAt.getTime() - 1_000),
+      updatedAt: new Date(originalCurrent.updatedAt.getTime() - 1_000),
+      isCurrent: true,
+    });
+    repository.rows.push(legacyCurrent);
+    const oldSnapshots = repository.rows.map((row) => JSON.parse(JSON.stringify(row)));
+
+    const rerun = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'inactive_member', 'desk-2');
+
+    expect(repository.rows.filter((row) => row.isCurrent)).toEqual([
+      expect.objectContaining({ id: rerun.id }),
+    ]);
+    for (const snapshot of oldSnapshots) {
+      const historical = repository.rows.find((row) => row.id === snapshot.id)!;
+      expect({ ...JSON.parse(JSON.stringify(historical)), isCurrent: true }).toEqual(snapshot);
+    }
+  });
+
   it('exposes ambiguous candidates and resolves only a candidate belonging to the current result', async () => {
     const fixture = setup();
     const ambiguous = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'multiple_records');
     expect(ambiguous.candidates).toHaveLength(2);
-    await expect(fixture.service.resolve('tenant-a', 'visit-a', '00000000-0000-0000-0000-000000000000', fixture.user, '')).rejects.toMatchObject({ code: 'CANDIDATE_NOT_FOUND' });
-    const resolved = await fixture.service.resolve('tenant-a', 'visit-a', ambiguous.candidates[0].id, fixture.user, 'Verified payer record');
+    await expect(fixture.service.resolve(
+      'tenant-a', 'visit-a', '00000000-0000-0000-0000-000000000000', fixture.user, '', ambiguous.id,
+    )).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    const original = JSON.parse(JSON.stringify(fixture.repos.get(EligibilityCheck)?.rows[0]));
+    const resolved = await fixture.service.resolve(
+      'tenant-a', 'visit-a', ambiguous.candidates[0].id, fixture.user,
+      'Verified payer record', `"${ambiguous.id}"`,
+    );
     expect(resolved.outcome).toBe(EligibilityOutcome.ELIGIBLE);
     expect(resolved.readinessScore).toBe(100);
     expect(resolved.checks.every((item) => item.result === EligibilityCheckResult.PASS)).toBe(true);
     expect((resolved.fhir.extension as Array<Record<string, unknown>>).some((item) => item.valueString === EligibilityOutcome.ELIGIBLE)).toBe(true);
+    const rows = fixture.repos.get(EligibilityCheck)?.rows as EligibilityCheck[];
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((item) => item.isCurrent)).toHaveLength(1);
+    const previous = rows.find((item) => item.id === ambiguous.id)!;
+    expect({ ...JSON.parse(JSON.stringify(previous)), isCurrent: true }).toEqual(original);
+  });
+
+  it('re-evaluates the selected payer candidate instead of converting it to an all-PASS result', async () => {
+    const fixture = setup();
+    const ambiguous = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'multiple_records');
+    const resolved = await fixture.service.resolve(
+      'tenant-a', 'visit-a', ambiguous.candidates[1].id, fixture.user,
+      'Selected the alternate payer record', ambiguous.id,
+    );
+
+    expect(resolved.outcome).toBe(EligibilityOutcome.NOT_ELIGIBLE);
+    expect(resolved.readinessScore).toBe(80);
+    expect(resolved.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: 'DEMOGRAPHIC_MATCH',
+        result: EligibilityCheckResult.FAIL,
+        failureReason: 'Payer demographics do not match.',
+      }),
+    ]));
+    expect(fixture.repos.get(EligibilityCheck)?.rows.filter((item) => (
+      item as EligibilityCheck
+    ).isCurrent)).toHaveLength(1);
+  });
+
+  it('fails closed on legacy candidates without a decision snapshot and preserves the old current row', async () => {
+    const fixture = setup();
+    const ambiguous = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'multiple_records');
+    const candidate = fixture.repos.get(EligibilityCandidate)?.rows[0] as EligibilityCandidate;
+    candidate.metadata = { candidateIndex: 1 };
+
+    await expect(fixture.service.resolve(
+      'tenant-a', 'visit-a', candidate.id, fixture.user,
+      'Attempted legacy candidate resolution', ambiguous.id,
+    )).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    expect(fixture.repos.get(EligibilityCheck)?.rows).toHaveLength(1);
+    expect(fixture.repos.get(EligibilityCheck)?.rows[0]).toMatchObject({
+      id: ambiguous.id,
+      outcome: EligibilityOutcome.AMBIGUOUS,
+      isCurrent: true,
+    });
   });
 
   it('rejects resolve when current eligibility is not ambiguous', async () => {
     const fixture = setup();
-    await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'eligible');
-    await expect(fixture.service.resolve('tenant-a', 'visit-a', '00000000-0000-0000-0000-000000000000', fixture.user, '')).rejects.toMatchObject({ code: 'NOT_AMBIGUOUS' });
+    const current = await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'eligible');
+    await expect(fixture.service.resolve(
+      'tenant-a', 'visit-a', '00000000-0000-0000-0000-000000000000', fixture.user, '', current.id,
+    )).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+  });
+
+  it('rejects a stale resolve If-Match as a failed precondition', async () => {
+    const fixture = setup();
+    await fixture.service.run('tenant-a', 'visit-a', fixture.user, 'multiple_records');
+    await expect(fixture.service.resolve(
+      'tenant-a', 'visit-a', '00000000-0000-0000-0000-000000000000', fixture.user, '', 'stale-check',
+    )).rejects.toMatchObject({ code: 'PRECONDITION_FAILED', status: 412 });
   });
 
   it('persists pending retry metadata with exponential attempt progression', async () => {
@@ -91,21 +196,24 @@ describe('EligibilityService transactional behavior', () => {
 
   it('enforces emergency-only, meaningful, single-open bypass semantics', async () => {
     const scheduled = setup();
-    await expect(scheduled.service.bypass('tenant-a', 'visit-a', 'Emergency stabilization', scheduled.user)).rejects.toMatchObject({ code: 'EMERGENCY_ONLY' });
+    await expect(scheduled.service.bypass('tenant-a', 'visit-a', 'Emergency stabilization', scheduled.user)).rejects.toMatchObject({ code: 'DOMAIN_RULE_VIOLATION' });
     const emergency = setup({ visitType: VisitType.EMERGENCY });
-    await expect(emergency.service.bypass('tenant-a', 'visit-a', '   ', emergency.user)).rejects.toMatchObject({ code: 'JUSTIFICATION_REQUIRED' });
+    await expect(emergency.service.bypass('tenant-a', 'visit-a', '   ', emergency.user)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     const bypass = await emergency.service.bypass('tenant-a', 'visit-a', 'Emergency stabilization cannot wait.', emergency.user);
-    expect(bypass).toMatchObject({ visitId: 'visit-a', authorizedBy: emergency.user.id, reconciledAt: null });
+    expect(bypass).toMatchObject({
+      visitId: 'visit-a', outcome: EligibilityOutcome.BYPASSED,
+      bypass: { authorizedBy: emergency.user.id, reconciledAt: null },
+    });
     const current = await emergency.service.current('tenant-a', 'visit-a');
     expect(current.outcome).toBe(EligibilityOutcome.BYPASSED);
     expect(current.checks).toHaveLength(4);
     expect(current.checks.every((item) => item.result === EligibilityCheckResult.PENDING)).toBe(true);
-    await expect(emergency.service.bypass('tenant-a', 'visit-a', 'Second bypass attempt', emergency.user)).rejects.toMatchObject({ code: 'BYPASS_ALREADY_ACTIVE' });
+    await expect(emergency.service.bypass('tenant-a', 'visit-a', 'Second bypass attempt', emergency.user)).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
   });
 
   it('requires an open bypass, keeps it open while pending, and closes it on a definitive result', async () => {
     const noBypass = setup({ visitType: VisitType.EMERGENCY });
-    await expect(noBypass.service.reconcile('tenant-a', 'visit-a', noBypass.user, 'eligible')).rejects.toMatchObject({ code: 'NO_OPEN_BYPASS' });
+    await expect(noBypass.service.reconcile('tenant-a', 'visit-a', noBypass.user, 'eligible')).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
     const fixture = setup({ visitType: VisitType.EMERGENCY });
     await fixture.service.bypass('tenant-a', 'visit-a', 'Emergency stabilization required', fixture.user);
     const pending = await fixture.service.reconcile('tenant-a', 'visit-a', fixture.user, 'timeout');
@@ -115,6 +223,15 @@ describe('EligibilityService transactional behavior', () => {
     expect(definitive.outcome).toBe(EligibilityOutcome.ELIGIBLE);
     expect((fixture.repos.get(EligibilityBypass)?.rows[0] as EligibilityBypass).reconciledAt).toBeInstanceOf(Date);
     expect(await fixture.service.history('tenant-a', 'visit-a')).toHaveLength(3);
+    expect(fixture.putEvent).toHaveBeenCalledWith(
+      'bypass.reconciled',
+      expect.objectContaining({
+        tenantId: 'tenant-a', visitId: 'visit-a', outcome: EligibilityOutcome.ELIGIBLE,
+      }),
+    );
+    expect(fixture.putEvent).toHaveBeenCalledWith('bypass.reconciled', expect.objectContaining({
+      tenantId: 'tenant-a', visitId: 'visit-a', outcome: EligibilityOutcome.ELIGIBLE,
+    }));
   });
 
   it('returns NOT_FOUND for a cross-tenant visit without leaking existence', async () => {
@@ -145,6 +262,89 @@ describe('EligibilityService transactional behavior', () => {
       eligibilityCheckId: first.id, operation: 'ELIGIBILITY',
     });
     expect(JSON.stringify(fixture.enqueueAgentTask.mock.calls)).not.toContain('Synthetic Patient');
+    expect(fixture.putEvent).toHaveBeenCalledTimes(1);
+    expect(fixture.putEvent).toHaveBeenCalledWith('eligibility.pending', {
+      tenantId: 'tenant-a', visitId: 'visit-a', eligibilityCheckId: first.id,
+      outcome: EligibilityOutcome.PENDING,
+    });
+    expect(fixture.putEvent).toHaveBeenCalledTimes(1);
+    expect(fixture.putEvent).toHaveBeenCalledWith('eligibility.pending', {
+      tenantId: 'tenant-a', visitId: 'visit-a', eligibilityCheckId: first.id,
+      outcome: EligibilityOutcome.PENDING,
+    });
+  });
+
+  it('forces one append-only retry after PENDING while same-key replay leaves the current pointer unchanged', async () => {
+    const fixture = setup({ provider: 'edch' });
+    const first = await fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-1',
+    );
+    const firstRow = fixture.repos.get(EligibilityCheck)?.rows[0] as EligibilityCheck;
+    const original = JSON.parse(JSON.stringify(firstRow));
+
+    const replay = await fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-1',
+      { force: true, reason: 'Manual retry after payer timeout' },
+    );
+    expect(replay).toMatchObject({ id: first.id, idempotentReplay: true });
+    expect(fixture.repos.get(EligibilityCheck)?.rows).toHaveLength(1);
+    expect(firstRow.isCurrent).toBe(true);
+
+    const retry = await fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-2',
+      { force: true, reason: 'Manual retry after payer timeout' },
+    );
+    expect(retry.id).not.toBe(first.id);
+    expect(retry.outcome).toBe(EligibilityOutcome.PENDING);
+    expect(retry.advisoryContext).toMatchObject({
+      manualRetry: { forced: true, reason: 'Manual retry after payer timeout' },
+    });
+    const rows = fixture.repos.get(EligibilityCheck)?.rows as EligibilityCheck[];
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((row) => row.isCurrent)).toEqual([
+      expect.objectContaining({ id: retry.id }),
+    ]);
+    const historical = rows.find((row) => row.id === first.id)!;
+    expect({ ...JSON.parse(JSON.stringify(historical)), isCurrent: true }).toEqual(original);
+    expect((await fixture.service.history('tenant-a', 'visit-a')).map((row) => row.id))
+      .toEqual([retry.id, first.id]);
+  });
+
+  it('rejects force without a reason and prevents a second still-running manual retry', async () => {
+    const fixture = setup({ provider: 'edch' });
+    await fixture.service.run('tenant-a', 'visit-a', fixture.user, undefined, 'pending-1');
+    await expect(fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-2', { force: true },
+    )).rejects.toMatchObject({ code: 'DOMAIN_RULE_VIOLATION' });
+    await fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-2',
+      { force: true, reason: 'Manual retry after timeout' },
+    );
+    await expect(fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-3',
+      { force: true, reason: 'Duplicate retry click' },
+    )).rejects.toMatchObject({ code: 'INVALID_STATE_TRANSITION' });
+    expect(fixture.repos.get(EligibilityCheck)?.rows).toHaveLength(2);
+    expect((fixture.repos.get(EligibilityCheck)?.rows as EligibilityCheck[])
+      .filter((row) => row.isCurrent)).toHaveLength(1);
+  });
+
+  it('rolls back current-pointer demotion when the forced retry cannot be created', async () => {
+    const fixture = setup({ provider: 'edch' });
+    const first = await fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-1',
+    );
+    const checkRepository = fixture.repos.get(EligibilityCheck) as MemoryRepository<EligibilityCheck>;
+    checkRepository.failNextSave();
+
+    await expect(fixture.service.run(
+      'tenant-a', 'visit-a', fixture.user, undefined, 'pending-2',
+      { force: true, reason: 'Manual retry after timeout' },
+    )).rejects.toThrow('simulated persistence failure');
+
+    expect(checkRepository.rows).toHaveLength(1);
+    expect(checkRepository.rows[0]).toMatchObject({ id: first.id, isCurrent: true });
+    expect((await fixture.service.current('tenant-a', 'visit-a')).id).toBe(first.id);
   });
 });
 
@@ -152,12 +352,19 @@ type EntityClass<T extends object = object> = new () => T;
 
 class MemoryRepository<T extends object> {
   readonly rows: T[];
+  private failOnNextSave = false;
   constructor(private readonly target: EntityClass<T>, initial: T[] = []) { this.rows = initial; }
+
+  failNextSave(): void { this.failOnNextSave = true; }
 
   create(value: Partial<T>): T { return Object.assign(new this.target(), value); }
 
   async save(value: T | T[]): Promise<T | T[]> {
     if (Array.isArray(value)) { for (const item of value) await this.save(item); return value; }
+    if (this.failOnNextSave) {
+      this.failOnNextSave = false;
+      throw new Error('simulated persistence failure');
+    }
     const row = value as Record<string, unknown>;
     if (!row['id']) row['id'] = randomId();
     // Always advance so createdAt DESC history stays deterministic when Date.now() collides.
@@ -189,7 +396,7 @@ class MemoryRepository<T extends object> {
   async update(criteria: unknown, partial: Partial<T>): Promise<{ affected: number }> {
     const where = criteria as Record<string, unknown>;
     const rows = this.rows.filter((row) => matches(row, where));
-    rows.forEach((row) => Object.assign(row, partial, { updatedAt: new Date() }));
+    rows.forEach((row) => Object.assign(row, partial));
     return { affected: rows.length };
   }
 
@@ -201,7 +408,12 @@ class MemoryRepository<T extends object> {
   }
 }
 
-function setup(options: { visitType?: VisitType; environment?: string; provider?: string } = {}) {
+function setup(options: {
+  visitType?: VisitType;
+  environment?: string;
+  provider?: string;
+  downstream?: boolean;
+} = {}) {
   const patient = Object.assign(new Patient(), {
     id: 'patient-a', tenantId: 'tenant-a', emiratesId: '784-synthetic', fullName: 'Synthetic Patient',
     mrn: 'MRN-A', dateOfBirth: '1990-01-01', gender: 'Male', fhirPatientId: null,
@@ -227,13 +439,43 @@ function setup(options: { visitType?: VisitType; environment?: string; provider?
   const repos = new Map<EntityClass, MemoryRepository<object>>();
   for (const entity of classes) repos.set(entity, new MemoryRepository(entity, entity === Visit ? [visit] : []));
   const manager = { getRepository: (target: EntityClass) => repos.get(target) } as unknown as EntityManager;
-  const dataSource = { transaction: async <T>(work: (value: EntityManager) => Promise<T>) => work(manager) } as unknown as DataSource;
+  const dataSource = {
+    transaction: async <T>(work: (value: EntityManager) => Promise<T>) => {
+      const snapshots = new Map([...repos.entries()].map(([entity, repository]) => [
+        entity,
+        repository.rows.map((row) => ({ ...row })),
+      ]));
+      try {
+        return await work(manager);
+      } catch (error) {
+        for (const [entity, snapshot] of snapshots) {
+          const repository = repos.get(entity)!;
+          repository.rows.splice(0, repository.rows.length, ...snapshot);
+        }
+        throw error;
+      }
+    },
+  } as unknown as DataSource;
   const values: Record<string, string> = {
     PAYER_PROVIDER: options.provider ?? 'mock', DEPLOYMENT_ENVIRONMENT: options.environment ?? 'test', ELIGIBILITY_QA_MODE: 'true',
   };
   const config = { get: (key: string) => values[key] } as ConfigService;
   const adapters = new PayerAdapterFactory(config, new MockPayerAdapter(), new EdchPayerAdapter());
   const enqueueAgentTask = jest.fn(async () => ({ messageId: 'stub-1', stub: true, body: {} }));
+  const putEvent = jest.fn(async () => ({ stub: true }));
+  const downstreamExecute = jest.fn(async (input: {
+    visitId: string;
+    eligibilityCheckId: string;
+    outcome: string;
+  }) => ({
+    visitId: input.visitId,
+    eligibilityCheckId: input.eligibilityCheckId,
+    eligibilityState: input.outcome,
+    route: 'BLOCKED' as const,
+    status: 'BLOCKED' as const,
+    reused: false,
+    reason: 'Test handoff',
+  }));
   const service = new EligibilityService(
     dataSource, config, adapters, new EligibilityRules(), { enqueueAgentTask } as unknown as SqsClient,
     repos.get(Visit) as unknown as Repository<Visit>,
@@ -243,9 +485,14 @@ function setup(options: { visitType?: VisitType; environment?: string; provider?
     repos.get(EligibilityCandidate) as unknown as Repository<EligibilityCandidate>,
     repos.get(EligibilityBypass) as unknown as Repository<EligibilityBypass>,
     repos.get(EligibilityReview) as unknown as Repository<EligibilityReview>,
+    options.downstream
+      ? { execute: downstreamExecute } as unknown as EligibilityDownstreamHandoffService
+      : undefined,
+    undefined,
+    { putEvent } as unknown as EventBridgeClientService,
   );
   const user: AuthenticatedUser = { id: 'user-a', email: 'qa@medexa.local', tenant: { id: 'tenant-a', name: 'A', slug: 'a' }, role: { name: 'ADMIN' }, permissions: ['eligibility:read', 'eligibility:run', 'eligibility:bypass'] };
-  return { service, repos, visit, user, enqueueAgentTask };
+  return { service, repos, visit, user, enqueueAgentTask, putEvent, downstreamExecute };
 }
 
 function matches(row: object, where: Record<string, unknown>): boolean {

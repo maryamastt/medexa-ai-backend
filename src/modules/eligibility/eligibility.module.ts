@@ -23,10 +23,12 @@ import { EligibilityQaSeeder } from './qa/eligibility-qa-seeder.service';
 import { QueueModule } from '../../infrastructure/queue/queue.module';
 import { PrismaModule } from '../../infrastructure/database/prisma.module';
 import { DemoRunModule } from '../demo_run/demo-run.module';
+import { EventsModule } from '../../infrastructure/events/events.module';
 
 @Module({
   imports: [
     QueueModule,
+    EventsModule,
     PrismaModule,
     forwardRef(() => DemoRunModule),
     TypeOrmModule.forFeature([

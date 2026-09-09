@@ -32,7 +32,14 @@ describe('Eligibility HTTP contract (e2e)', () => {
     history: jest.fn(async () => [result]),
     benefits: jest.fn(async () => []),
     resolve: jest.fn(async () => ({ ...result, outcome: EligibilityOutcome.ELIGIBLE })),
-    bypass: jest.fn(async () => ({ id: 'bypass-1', visitId: 'visit-a', eligibilityCheckId: 'check-1', justification: 'Emergency stabilization', authorizedBy: 'user-a', bypassedAt: new Date().toISOString(), reconciledAt: null, financialDisposition: null })),
+    bypass: jest.fn(async () => ({
+      ...result,
+      outcome: EligibilityOutcome.BYPASSED,
+      bypass: {
+        justification: 'Emergency stabilization', authorizedBy: 'user-tenant-a',
+        bypassedAt: new Date().toISOString(), reconciledAt: null, reconciledOutcome: null,
+      },
+    })),
     reconcile: jest.fn(async () => ({ ...result, idempotentReplay: false })),
     reviewerInbox: jest.fn(async () => []),
     resolveReview: jest.fn(async () => ({ id: 'review-1', status: 'RESOLVED' })),
@@ -116,9 +123,17 @@ describe('Eligibility HTTP contract (e2e)', () => {
         'idempotency-key': 'desk-1', 'x-eligibility-scenario': 'eligible',
       }, body: '{}',
     });
-    expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({ outcome: 'ELIGIBLE', idempotentReplay: false });
-    expect(service.run).toHaveBeenCalledWith('tenant-a', 'visit-a', expect.objectContaining({ id: 'user-tenant-a' }), 'eligible', 'desk-1');
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({
+      operationId: 'check-1', status: 'SUCCEEDED',
+      resource: '/v1/visits/visit-a/eligibility',
+      statusUrl: '/v1/visits/visit-a/eligibility',
+      submittedAt: '2026-08-24T00:00:00.000Z',
+    });
+    expect(service.run).toHaveBeenCalledWith(
+      'tenant-a', 'visit-a', expect.objectContaining({ id: 'user-tenant-a' }),
+      'eligible', 'desk-1', { force: false, reason: undefined },
+    );
     expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-a', action: 'eligibility.run' }));
   });
 
@@ -133,8 +148,9 @@ describe('Eligibility HTTP contract (e2e)', () => {
       ['/visits/visit-a/eligibility', 'GET'],
       ['/visits/visit-a/eligibility/history', 'GET'],
       ['/visits/visit-a/eligibility/benefits', 'GET'],
-      ['/visits/visit-a/eligibility/resolve', 'POST', { candidateId: '00000000-0000-4000-8000-000000000001', note: 'Verified' }],
-      ['/visits/visit-a/eligibility/bypass', 'POST', { justification: 'Emergency stabilization' }],
+      ['/visits/visit-a/eligibility/bypass', 'POST', {
+        justification: 'Emergency stabilization', authorizedBy: 'user-tenant-a', visitType: 'EMERGENCY',
+      }],
       ['/visits/visit-a/eligibility/reconcile', 'POST', {}],
       ['/reviewer-inbox/eligibility', 'GET'],
       ['/reviewer-inbox/eligibility/00000000-0000-4000-8000-000000000002/resolve', 'POST', { decision: 'ACCEPT', explanation: 'Reviewer accepted' }],
@@ -143,21 +159,75 @@ describe('Eligibility HTTP contract (e2e)', () => {
       const response = await request(path, method, 'admin', body);
       expect(response.status).toBeLessThan(300);
     }
+    const resolve = await request(
+      '/visits/visit-a/eligibility/resolve',
+      'POST',
+      'admin',
+      { candidateId: '00000000-0000-4000-8000-000000000001', note: 'Verified' },
+      { 'If-Match': '"check-1"' },
+    );
+    expect(resolve.status).toBe(202);
   });
 
   it('validates bypass bodies and audits a valid authorized bypass', async () => {
     const invalid = await request('/visits/visit-a/eligibility/bypass', 'POST', 'admin', { justification: ' ' });
     expect(invalid.status).toBe(400);
-    const valid = await request('/visits/visit-a/eligibility/bypass', 'POST', 'admin', { justification: 'Emergency stabilization' });
-    expect(valid.status).toBe(201);
+    const valid = await request('/visits/visit-a/eligibility/bypass', 'POST', 'admin', {
+      justification: 'Emergency stabilization', authorizedBy: 'user-tenant-a', visitType: 'EMERGENCY',
+    });
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({
+      outcome: 'BYPASSED', bypass: { justification: 'Emergency stabilization' },
+    });
     expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'eligibility.bypass', userId: 'user-tenant-a' }));
+  });
+
+  it('requires If-Match for ambiguous candidate resolution', async () => {
+    const response = await request(
+      '/visits/visit-a/eligibility/resolve',
+      'POST',
+      'admin',
+      { candidateId: '00000000-0000-4000-8000-000000000001', note: 'Verified' },
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
+  });
+
+  it('requires a force reason and records an accepted reason in the audit trail', async () => {
+    service.run.mockRejectedValueOnce(new EligibilityError(
+      'DOMAIN_RULE_VIOLATION', 'A reason is required when force is true.',
+    ));
+    const invalid = await request('/visits/visit-a/eligibility', 'POST', 'admin', { force: true });
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toMatchObject({
+      error: { code: 'DOMAIN_RULE_VIOLATION' },
+    });
+
+    const valid = await request('/visits/visit-a/eligibility', 'POST', 'admin', {
+      force: true,
+      reason: 'Manual retry after payer timeout',
+    });
+    expect(valid.status).toBe(202);
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'eligibility.run',
+      metadata: expect.objectContaining({
+        force: true,
+        reason: 'Manual retry after payer timeout',
+      }),
+    }));
   });
 });
 
-async function request(path: string, method: string, sub: string, body?: unknown): Promise<Response> {
+async function request(
+  path: string,
+  method: string,
+  sub: string,
+  body?: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
   return fetch(`${httpBaseUrl}${path}`, {
     method,
-    headers: { 'content-type': 'application/json', 'x-user-sub': sub },
+    headers: { 'content-type': 'application/json', 'x-user-sub': sub, ...extraHeaders },
     ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
   });
 }
