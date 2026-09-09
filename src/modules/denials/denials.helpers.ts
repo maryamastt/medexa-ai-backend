@@ -1,3 +1,4 @@
+import { ResubmissionType } from '@prisma/client';
 import { DenialFamily } from './denials.enums';
 
 export function categoryForCode(code: string | null | undefined): DenialFamily {
@@ -105,3 +106,34 @@ export function denialFePayload(input: {
       : new Date().toISOString(),
   };
 }
+
+/**
+ * Determine the eClaimLink Resubmission.Type (Correction vs InternalComplaint)
+ * according to DHA regulations and LLD §3.9.3 / §12.J (WP-91 / WP-92):
+ * - Correction: Used for administrative, coding, or missing documentation grounds.
+ * - InternalComplaint: Used for disputing medical necessity, authorization refusals, or benefit limits.
+ */
+export function resolveResubmissionType(
+  rootCause?: string | null,
+  denialCodeId?: string | null,
+): ResubmissionType {
+  const rc = (rootCause || '').toUpperCase().trim();
+  const code = (denialCodeId || '').toUpperCase().trim();
+
+  // 1. Check coding / documentation / clerical errors -> Correction
+  if (
+    rc === 'CODING' ||
+    rc === 'DOCUMENTATION' ||
+    rc === 'CODE' ||
+    rc === 'DOC' ||
+    code.startsWith('CODE') ||
+    code.startsWith('DOC') ||
+    code.startsWith('DRG')
+  ) {
+    return ResubmissionType.Correction;
+  }
+
+  // 2. Clinical disputes, medical necessity, prior-auth, benefit caps -> InternalComplaint
+  return ResubmissionType.InternalComplaint;
+}
+

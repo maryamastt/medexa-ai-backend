@@ -75,6 +75,7 @@ describe('AppealsAgent draftAppeal (Bedrock path)', () => {
   const tokenization = new TokenizationService();
   const denialsServiceMock = {
     transitionState: jest.fn(),
+    submitAppeal: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -111,8 +112,8 @@ describe('AppealsAgent draftAppeal (Bedrock path)', () => {
       stub: false,
     });
 
-    const letter = await agent.draftAppeal();
-    expect(letter).toContain('Formal appeal letter body from Claude.');
+    const result = await agent.draftAppeal();
+    expect(result).toContain('Formal appeal letter body from Claude.');
     expect(bedrockMock.invoke).toHaveBeenCalledWith(
       expect.objectContaining({
         role: 'REASONING',
@@ -122,10 +123,21 @@ describe('AppealsAgent draftAppeal (Bedrock path)', () => {
     expect(prismaMock.appeal.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
+          appealDraft: expect.objectContaining({
+            intro: expect.stringContaining('Formal appeal'),
+          }),
+        }),
+      }),
+    );
+    // DenialCase receives a JSON string
+    expect(prismaMock.denialCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
           appealDraft: expect.stringContaining('Formal appeal'),
         }),
       }),
     );
+    expect(result).toContain('Formal appeal');
   });
 
   it('falls back to template letter when Bedrock returns stub', async () => {
@@ -141,4 +153,26 @@ describe('AppealsAgent draftAppeal (Bedrock path)', () => {
     expect(letter).toContain('AUTH-001');
     expect(letter).toContain('Medexa Revenue Recovery Team');
   });
+
+  it('delegates submitAppeal to DenialsService and returns transaction reference', async () => {
+    denialsServiceMock.submitAppeal.mockResolvedValue({
+      transactionReference: 'TXN-DISPATCH-999',
+      eclaimPayloadId: 'payload-uuid-999',
+      resubmissionType: 'InternalComplaint',
+      status: 'PENDING',
+      message: 'Appeal submitted to payer via eClaimLink XML (InternalComplaint)',
+    });
+
+    const result = await agent.submitAppeal();
+    expect(denialsServiceMock.submitAppeal).toHaveBeenCalledWith(
+      denialId,
+      undefined,
+      'AppealsAgent',
+      tenantId,
+    );
+    expect(result.transactionReference).toBe('TXN-DISPATCH-999');
+    expect(result.resubmissionType).toBe('InternalComplaint');
+    expect(result.status).toBe('PENDING');
+  });
 });
+
