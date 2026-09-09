@@ -1,7 +1,8 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import type { OperationPhase, OperationStatus } from '../../../common/contracts/api-objects';
+import type { OperationStatus } from '../../../common/contracts/api-objects';
+import { normalizeOperationPhase } from '../../../common/contracts/api-objects';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import {
   completedOperation,
@@ -78,7 +79,7 @@ export class PreauthOperationService {
           operationId: input.operationId,
           serviceOrderId: input.serviceOrderId,
           command: input.command,
-          phase: 'QUEUED',
+          phase: 'PENDING',
           idempotencyKey: input.idempotencyKey ?? null,
           startedAt: input.startedAt,
         },
@@ -101,7 +102,13 @@ export class PreauthOperationService {
   ): Promise<void> {
     if (this.prisma?.enabled) {
       await this.prisma.db.preauthOperation.updateMany({
-        where: { tenantId, operationId, phase: 'QUEUED' },
+        /*
+          Both spellings of the accepted-but-not-started phase. A row inserted by
+          an instance still running the previous build during a rolling deploy
+          holds 'QUEUED'; narrowing to 'PENDING' alone would leave it stuck in
+          that phase forever, because nothing else ever transitions it.
+        */
+        where: { tenantId, operationId, phase: { in: ['PENDING', 'QUEUED'] } },
         data: { phase: 'RUNNING', updatedAt: new Date() },
       });
       return;
@@ -251,8 +258,9 @@ export class PreauthOperationService {
     completedAt: Date | null;
     updatedAt: Date;
   }): OperationStatus {
-    const phase = row.phase as OperationPhase;
-    if (phase === 'QUEUED') {
+    // Fold the deprecated 'QUEUED' spelling on read (API Spec §3.10).
+    const phase = normalizeOperationPhase(row.phase);
+    if (phase === 'PENDING') {
       return queuedOperation({ operationId: row.operationId, startedAt: row.startedAt });
     }
     if (phase === 'RUNNING') {

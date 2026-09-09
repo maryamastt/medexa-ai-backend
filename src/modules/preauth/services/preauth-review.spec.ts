@@ -23,7 +23,7 @@ function consentFrom(decisions: readonly ReviewAction[]): boolean {
 
 const CLEAN = {
   submissionStatus: SubmissionStatus.READY,
-  reviewStatus: ReviewStatus.APPROVED,
+  reviewStatus: ReviewStatus.ACCEPTED,
   missingDocCount: 0,
 };
 
@@ -96,14 +96,20 @@ describe('canSubmitPacket with recorded approval (C4)', () => {
     expect(r.reason).toMatch(/submissionStatus/);
   });
 
-  it('permits resubmission after a technical rejection or a MoreInfo request', () => {
-    for (const status of [
-      SubmissionStatus.REJECTED_TECHNICAL,
-      SubmissionStatus.MORE_INFO,
-    ]) {
-      expect(
-        canSubmitPacket({ ...CLEAN, submissionStatus: status, hasPreauthReview: true }).ok,
-      ).toBe(true);
-    }
+  it('permits resubmission after a technical rejection', () => {
+    /*
+      `MoreInfo` was removed from the submission axis (LLD §3.5): a payer asking
+      for more information is a *payer decision*, and the submission axis returns
+      to `Ready` for the corrected resend. `Ready` is already covered by the
+      clean-path case above, so the only distinct resubmission entry point left
+      is a transport-level rejection.
+    */
+    expect(
+      canSubmitPacket({
+        ...CLEAN,
+        submissionStatus: SubmissionStatus.REJECTED,
+        hasPreauthReview: true,
+      }).ok,
+    ).toBe(true);
   });
 });

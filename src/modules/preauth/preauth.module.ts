@@ -1,3 +1,4 @@
+import { CommonModule } from '../../common/common.module';
 import { Module } from '@nestjs/common';
 import { AgentsModule } from '../agents/agents.module';
 import { CacheModule } from '../../infrastructure/cache/cache.module';
@@ -40,8 +41,10 @@ import { OperationRegistryService } from './services/operation-registry.service'
 import { PreauthOperationService } from './services/preauth-operation.service';
 import { AssessmentHistoryService } from './services/assessment-history.service';
 import { ClaimResponseDraftService } from './services/claim-response-draft.service';
+import { DocumentAttachService } from './services/document-attach.service';
 import { PreauthMetricsService } from './services/preauth-metrics.service';
 import { ReviewSlaWorker } from './services/review-sla.worker';
+import { ETagInterceptor } from './interceptors/etag.interceptor';
 import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
 
 /**
@@ -50,6 +53,7 @@ import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
  */
 @Module({
   imports: [
+    CommonModule,
     PrismaModule,
     RulesEngineModule,
     AgentsModule,
@@ -92,10 +96,12 @@ import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
     OutboxPublisher,
     CalibrationService,
     IdempotencyInterceptor,
+    ETagInterceptor,
     PreauthOperationService,
     OperationRegistryService,
     AssessmentHistoryService,
     ClaimResponseDraftService,
+    DocumentAttachService,
     PreauthMetricsService,
     ReviewSlaWorker,
   ],

@@ -13,7 +13,8 @@ import { CognitoJwtVerifier } from '../../infrastructure/identity/cognito.guard'
 import { DEV_TENANT_UUID } from '../../common/tenancy/tenant-context';
 import { PreauthController } from './preauth.controller';
 import { PreauthService } from './preauth.service';
-import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
+import { IdempotencyInterceptor } from '../../common/interceptors/idempotency.interceptor';
+import { TenancyService } from '../../common/tenancy/tenancy.service';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 
 let httpBaseUrl: string;
@@ -88,6 +89,7 @@ describe('Preauth auth + scopes (e2e)', () => {
         { provide: PreauthService, useValue: preauth },
         { provide: AccountsService, useValue: accounts },
         { provide: PrismaService, useValue: { enabled: false } },
+        { provide: TenancyService, useValue: { currentTenant: jest.fn() } },
         IdempotencyInterceptor,
         {
           provide: ConfigService,
@@ -137,7 +139,9 @@ describe('Preauth auth + scopes (e2e)', () => {
     const response = await fetch(`${httpBaseUrl}/preauth/queue`);
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({
-      error: { code: 'AUTHENTICATION_REQUIRED' },
+      // §3.13 names the 401 code UNAUTHENTICATED. 'AUTHENTICATION_REQUIRED'
+      // was this filter's own invention and appears nowhere in the catalogue.
+      error: { code: 'UNAUTHENTICATED' },
     });
   });
 
@@ -145,7 +149,8 @@ describe('Preauth auth + scopes (e2e)', () => {
     const response = await request('/preauth/queue', 'GET', 'reader');
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({
-      error: { code: 'PERMISSION_DENIED' },
+      // §3.13: INSUFFICIENT_SCOPE — "Required scope not held by the principal".
+      error: { code: 'INSUFFICIENT_SCOPE' },
     });
     expect(preauth.listQueue).not.toHaveBeenCalled();
   });

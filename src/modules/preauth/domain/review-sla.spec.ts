@@ -14,7 +14,13 @@ describe('review-sla', () => {
       slaMinutes: 240,
     });
     expect(state.breached).toBe(true);
-    expect(state.minutesRemaining).toBe(0);
+    /*
+      Negative, not clamped to zero — API Spec §4.8 states minutesRemaining
+      "may be negative once breached". Clamping made one minute late and two
+      days late report the same number, which is precisely the distinction a
+      deadline-sorted work queue (HLD §8.3) has to rank on.
+    */
+    expect(state.minutesRemaining).toBe(-60);
   });
 
   it('flags near breach inside the warning window', () => {

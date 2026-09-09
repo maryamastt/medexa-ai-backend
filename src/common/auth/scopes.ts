@@ -20,6 +20,29 @@ export enum Scope {
   PREAUTH_RUN = 'preauth:run',
   /** Separate from :write — releasing a packet to a payer is not the same authority. */
   PREAUTH_SUBMIT = 'preauth:submit',
+
+  /**
+   * The specification's name for "may place a transaction on the DHPO wire".
+   *
+   * API Spec §5.6 declares this scope on `POST
+   * /orders/{orderId}/authorization/submit`, and §5.7 declares the *same* scope
+   * on `POST /cases/{caseId}/submission` and `.../resubmit`. One scope spanning
+   * both is deliberate: §2 lists `submission:submit` among the elevated scopes
+   * that "always write an audit record identifying the actor, scope used and
+   * target" and "cannot be exercised outside an audited path". That control is
+   * keyed to this exact string, so splitting it into `preauth:submit` and
+   * `claim:submit` left an auditor grepping for the elevated-scope control
+   * finding neither — and left any identity provider provisioned per the
+   * specification getting a 403 on a route it was granted.
+   *
+   * `PREAUTH_SUBMIT` is retained and still accepted. Removing it would 403 every
+   * currently-provisioned principal on deploy, which is the failure mode this
+   * addition exists to fix — it would be perverse to reintroduce it in the act
+   * of closing it. The submit routes accept either, so the migration is a
+   * provisioning change that can happen on its own schedule rather than a
+   * synchronised cutover.
+   */
+  SUBMISSION_SUBMIT = 'submission:submit',
   /** Human-in-the-loop approval (WP-69). Held by reviewers, never by services. */
   PREAUTH_APPROVE = 'preauth:approve',
   /** Ingesting a payer decision — machine-to-machine integration identity. */
@@ -126,6 +149,10 @@ const COORDINATOR_DESK: readonly Scope[] = [
   Scope.PREAUTH_WRITE,
   Scope.PREAUTH_RUN,
   Scope.PREAUTH_SUBMIT,
+  // The specification's name for the same authority (API Spec §5.6 / §5.7).
+  // Granted alongside, so a coordinator satisfies either spelling and the
+  // rename needs no synchronised provisioning cutover.
+  Scope.SUBMISSION_SUBMIT,
   Scope.AGENT_RUN,
   Scope.CLINICAL_WRITE,
   Scope.DOCUMENT_WRITE,

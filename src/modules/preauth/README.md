@@ -39,6 +39,22 @@ dual-ORM hazard *inside* pre-auth to work around. Read and write through
   migration SQL, and `push` silently skips them, producing a database that looks
   correct and enforces nothing.
 
+## API conformance
+
+Divergences from API Spec §5.6 / Chapter 3 and the LLD §3.5 vocabulary are
+tracked in [CONFORMANCE.md](CONFORMANCE.md) — what was closed, what remains
+deliberately different and why, and every file changed outside this module.
+
+Two rules follow from that work:
+
+- **The status axes are the LLD §3.5 registry, verbatim.** `Accepted` and
+  `Changed` are different reviewer outcomes; a payer decision never writes
+  `reviewStatus`. Collapsing either destroys the divergence signal WP-112 learns
+  from.
+- **`.../authorization/response` is the payer's answer, not our draft.** The
+  WP-68 draft is at `.../response/draft`. They are different documents that share
+  a FHIR resource type.
+
 ## Verification
 
 ```bash

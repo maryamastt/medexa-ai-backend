@@ -124,9 +124,9 @@ export function deriveOverallDecision(statuses: string[]): string {
   if (normalized.every((s) => s === 'approved')) return PayerDecision.APPROVED;
   if (normalized.every((s) => s === 'denied')) return PayerDecision.DENIED;
   if (normalized.some((s) => s === 'denied') && normalized.some((s) => s === 'approved')) {
-    return PayerDecision.PARTIAL;
+    return PayerDecision.PARTIALLY_APPROVED;
   }
-  if (normalized.some((s) => s === 'partial')) return PayerDecision.PARTIAL;
+  if (normalized.some((s) => s === 'partial')) return PayerDecision.PARTIALLY_APPROVED;
   if (normalized.some((s) => s === 'denied')) return PayerDecision.DENIED;
   return PayerDecision.APPROVED;
 }

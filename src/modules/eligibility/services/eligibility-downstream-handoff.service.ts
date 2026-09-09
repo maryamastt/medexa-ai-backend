@@ -87,6 +87,7 @@ export class EligibilityDownstreamHandoffService {
       await this.syncCanonicalVisit(input);
       synced = true;
     } catch (err) {
+      console.error('syncCanonicalVisit failed:', err);
       if (err instanceof EligibilityError) throw err;
       throw new EligibilityError(
         'CANONICAL_ELIGIBILITY_SYNC_FAILED',

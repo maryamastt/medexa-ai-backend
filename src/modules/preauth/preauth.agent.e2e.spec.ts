@@ -13,7 +13,8 @@ import { CognitoJwtVerifier } from '../../infrastructure/identity/cognito.guard'
 import { DEV_TENANT_UUID } from '../../common/tenancy/tenant-context';
 import { PreauthController } from './preauth.controller';
 import { PreauthService } from './preauth.service';
-import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
+import { IdempotencyInterceptor } from '../../common/interceptors/idempotency.interceptor';
+import { TenancyService } from '../../common/tenancy/tenancy.service';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 
 let httpBaseUrl: string;
@@ -59,6 +60,7 @@ describe('Preauth agent run (e2e)', () => {
         { provide: PreauthService, useValue: preauth },
         { provide: AccountsService, useValue: accounts },
         { provide: PrismaService, useValue: { enabled: false } },
+        { provide: TenancyService, useValue: { currentTenant: jest.fn() } },
         IdempotencyInterceptor,
         {
           provide: ConfigService,
