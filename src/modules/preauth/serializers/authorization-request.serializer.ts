@@ -8,6 +8,8 @@ export function serializeAuthorizationRequest(row: {
   id: string;
   tenantId: string;
   serviceOrderId: string | null;
+  /** Row version — the source of the §3.7 ETag. */
+  version?: number;
   requirement: string;
   reviewStatus: string;
   submissionStatus: string;
@@ -52,6 +54,7 @@ export function serializeAuthorizationRequest(row: {
     id: row.id,
     tenantId: row.tenantId,
     serviceOrderId: row.serviceOrderId,
+    version: row.version,
     requirement: row.requirement,
     reviewStatus: row.reviewStatus,
     apiReviewStatus: toApiReviewStatus(row.reviewStatus),
@@ -93,9 +96,16 @@ export function serializeAuthorizationRequest(row: {
           releaseState: row.serviceOrder.releaseState,
         }
       : null,
+    /*
+      §4.8 `AuditStamp`. `version` appears here as well as at the top level: the
+      specification places it on the stamp, while several of this module's
+      payloads carry it flat, and `ETagInterceptor` reads either. Emitting both
+      costs one integer and means neither reader has to know which shape it got.
+    */
     audit: {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      version: row.version,
     },
   };
 }

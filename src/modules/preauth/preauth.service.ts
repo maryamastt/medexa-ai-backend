@@ -31,6 +31,7 @@ import { OperationRegistryService } from './services/operation-registry.service'
 import { PreauthOperationService } from './services/preauth-operation.service';
 import { AssessmentHistoryService } from './services/assessment-history.service';
 import { ClaimResponseDraftService } from './services/claim-response-draft.service';
+import { DocumentAttachService } from './services/document-attach.service';
 import {
   mapAssessAcceptedBody,
   mapAssessResult,
@@ -39,6 +40,11 @@ import {
   mapQueueResponse,
 } from './mappers/preauth-api.mapper';
 import { reviewSlaForStatus } from './domain/review-sla';
+import {
+  decodeQueueCursor,
+  encodeQueueCursor,
+  normalizeQueueLimit,
+} from './domain/queue-cursor';
 
 @Injectable()
 export class PreauthService {
@@ -61,6 +67,7 @@ export class PreauthService {
     private readonly operationService: PreauthOperationService,
     private readonly history: AssessmentHistoryService,
     private readonly claimResponseDraft: ClaimResponseDraftService,
+    private readonly documentAttach: DocumentAttachService,
     @Optional() private readonly prisma?: PrismaService,
   ) {}
 
@@ -183,6 +190,7 @@ export class PreauthService {
         });
       }
       if (
+        existing.operation.phase === 'PENDING' ||
         existing.operation.phase === 'QUEUED' ||
         existing.operation.phase === 'RUNNING'
       ) {
@@ -464,15 +472,81 @@ export class PreauthService {
     };
   }
 
+  /**
+   * The pre-auth work queue — API Spec §3.4 (cursor pagination) and §5.6.
+   *
+   * ── Two defects this replaces ──────────────────────────────────────────────
+   * 1. **It was unpaginated.** §3.4 makes cursor pagination mandatory on every
+   *    collection endpoint and says why offsets are refused: *"work queues change
+   *    continuously, and offsets silently skip or duplicate rows as they do."*
+   *    The queue is the endpoint that rationale describes. It returned every
+   *    matching row with no `limit`, `cursor`, `nextCursor` or `hasMore`.
+   *
+   * 2. **It filtered after truncating.** `take: 100` ran in the database and the
+   *    `reviewStatus` filter ran in application memory *afterwards*. A tenant
+   *    whose hundred most recently updated orders happened not to include the
+   *    requested status got an empty queue — not an error, not a partial page,
+   *    an answer that read as "nothing to review". For an SLA-bound work queue
+   *    that is the worst possible failure mode: the work is invisible and the
+   *    clock is still running. Both predicates now run in the database, so the
+   *    page is drawn from all matching rows rather than from a pre-truncated
+   *    window.
+   *
+   * ── Cursor shape ──────────────────────────────────────────────────────────
+   * §3.4: *"a cursor encodes a sort position, not an offset"*, and every sort is
+   * tie-broken by resource id so paging cannot repeat or skip rows with equal
+   * sort values. The cursor is `(updatedAt, id)` — opaque to the client, which
+   * §3.4 requires ("Clients must not construct or decode it"), and stable when
+   * rows are inserted mid-page.
+   */
   async listQueue(
     tenantId: string,
-    opts: { reviewStatus?: string; includeNeedsAssess?: boolean } = {},
+    opts: {
+      reviewStatus?: string;
+      includeNeedsAssess?: boolean;
+      /*
+        Accepted as a string as well as a number: it arrives from a query
+        parameter, and `normalizeQueueLimit` is where the parse and the §3.4
+        bounds check both live, so no caller has to remember to do either.
+      */
+      limit?: number | string;
+      cursor?: string;
+    } = {},
   ) {
     return this.withTenantScope(tenantId, async () => {
       const prisma = this.requireDb();
       const db = prisma.db as PrismaClient;
-      const orders = await db.serviceOrder.findMany({
-        where: { tenantId, deletedAt: null },
+
+      const limit = normalizeQueueLimit(opts.limit);
+      const cursor = decodeQueueCursor(opts.cursor);
+
+      /*
+        Both filters expressed in SQL. `includeNeedsAssess === false` means "only
+        orders that already have an assessment", which is a NOT NULL on the
+        relation rather than a post-filter.
+      */
+      const where: Record<string, unknown> = { tenantId, deletedAt: null };
+      if (opts.reviewStatus) {
+        where.authorizationRequest = {
+          is: { reviewStatus: opts.reviewStatus, deletedAt: null },
+        };
+      } else if (!opts.includeNeedsAssess) {
+        where.authorizationRequest = { is: { deletedAt: null } };
+      }
+      if (cursor) {
+        /*
+          Keyset predicate for a (updatedAt desc, id desc) ordering: strictly
+          older, or the same instant with a lower id. The id leg is what makes
+          the page boundary total when many rows share a timestamp.
+        */
+        where.OR = [
+          { updatedAt: { lt: cursor.updatedAt } },
+          { updatedAt: cursor.updatedAt, id: { lt: cursor.id } },
+        ];
+      }
+
+      const rows = await db.serviceOrder.findMany({
+        where,
         include: {
           authorizationRequest: true,
           visit: {
@@ -482,25 +556,21 @@ export class PreauthService {
             },
           },
         },
-        orderBy: { updatedAt: 'desc' },
-        take: 100,
+        // Tie-broken by id — §3.4 "deterministic order".
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        // One extra row is the has-more probe: cheaper and more accurate than a
+        // COUNT over an RLS-filtered, continuously-changing set (§3.4 declines
+        // to offer a total for the same reason).
+        take: limit + 1,
       });
 
+      const hasMore = rows.length > limit;
+      const orders = hasMore ? rows.slice(0, limit) : rows;
+      const last = orders[orders.length - 1];
+      const nextCursor =
+        hasMore && last ? encodeQueueCursor(last.updatedAt, last.id) : null;
+
       const items = orders
-        .filter((order) => {
-          const auth = Array.isArray(order.authorizationRequest)
-            ? order.authorizationRequest[0]
-            : order.authorizationRequest;
-          if (!opts.includeNeedsAssess && !auth) return false;
-          if (
-            opts.reviewStatus &&
-            auth &&
-            auth.reviewStatus !== opts.reviewStatus
-          ) {
-            return false;
-          }
-          return true;
-        })
         .map((order) => {
           const auth = Array.isArray(order.authorizationRequest)
             ? order.authorizationRequest[0]
@@ -540,7 +610,7 @@ export class PreauthService {
           };
         });
 
-      return mapQueueResponse(items);
+      return mapQueueResponse(items, { nextCursor, hasMore });
     });
   }
 
@@ -564,14 +634,92 @@ export class PreauthService {
     );
   }
 
+  /**
+   * The WP-68 *draft* — what the agent recommends, before anything is sent.
+   * Served at `.../authorization/response/draft`.
+   */
+  getClaimResponseDraft(tenantId: string, serviceOrderId: string) {
+    if (!tenantId) throw new BadRequestException('tenant is required');
+    return this.withTenantScope(tenantId, () =>
+      this.claimResponseDraft.build(tenantId, serviceOrderId),
+    );
+  }
+
+  /**
+   * The *payer's* decision — §5.6 `GET .../authorization/response`.
+   *
+   * 404s while the payer has not answered, which is the specification's stated
+   * behaviour and the only honest one: a draft returned from this address would
+   * read to a conforming client as a payer commitment for a service that may
+   * never have been submitted.
+   */
   getClaimResponse(tenantId: string, serviceOrderId: string) {
-    if (!tenantId) throw new BadRequestException('x-tenant-id required');
-    return this.claimResponseDraft.build(tenantId, serviceOrderId);
+    if (!tenantId) throw new BadRequestException('tenant is required');
+    return this.withTenantScope(tenantId, () =>
+      this.claimResponseDraft.payerResponse(tenantId, serviceOrderId),
+    );
   }
 
   async getByOrder(tenantId: string, serviceOrderId: string) {
     const row = await this.getAuthorizationRow(tenantId, serviceOrderId);
-    return mapDetailResponse(serializeAuthorizationRequest(row));
+    /*
+      The SLA is computed here rather than inside the projection: the clock
+      depends on "now" and on the per-payer window, and a pure mapper that
+      reached for either would return a different document each time it was
+      called with the same row.
+    */
+    const sla = reviewSlaForStatus({
+      reviewStatus: row.reviewStatus,
+      startedAt: row.createdAt,
+    });
+    return mapDetailResponse(
+      serializeAuthorizationRequest(row),
+      sla
+        ? {
+            deadlineAt: sla.dueAt,
+            minutesRemaining: sla.minutesRemaining,
+            nearBreach: sla.nearBreach,
+            breached: sla.breached,
+          }
+        : null,
+    );
+  }
+
+  /**
+   * Link an uploaded document to a named requirement and re-assess — §5.6.
+   *
+   * Returns 202 with an `OperationStatus` for the re-assessment, as the
+   * specification requires, because closing a gap changes the inputs the score
+   * is computed from and the score must come from a fresh rule evaluation rather
+   * than from arithmetic on the old one (WP-67 reproducibility).
+   */
+  async attachDocument(
+    tenantId: string,
+    serviceOrderId: string,
+    dto: { documentId: string; satisfiesRequirement: string },
+    actor: string,
+    idempotencyKey?: string,
+  ) {
+    if (!tenantId) throw new BadRequestException('tenant is required');
+
+    const linked = await this.withTenantScope(tenantId, () =>
+      this.documentAttach.attach({
+        tenantId,
+        serviceOrderId,
+        documentId: dto.documentId,
+        satisfiesRequirement: dto.satisfiesRequirement,
+        actor,
+      }),
+    );
+
+    const reassessment = await this.assess(
+      tenantId,
+      serviceOrderId,
+      actor,
+      idempotencyKey,
+    );
+
+    return { linked, reassessment };
   }
 
   private async getAuthorizationRow(tenantId: string, serviceOrderId: string) {

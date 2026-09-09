@@ -17,6 +17,8 @@ import { EligibilityService } from './eligibility.service';
 import { EligibilityOutcome, EligibilityProcessingStatus, NetworkStatus } from './eligibility.types';
 
 let httpBaseUrl: string;
+const TENANT_A_ID = '11111111-1111-4111-8111-111111111111';
+const TENANT_B_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('Eligibility HTTP contract (e2e)', () => {
   let app: INestApplication;
@@ -26,7 +28,7 @@ describe('Eligibility HTTP contract (e2e)', () => {
     status: jest.fn(() => ({ module: 'eligibility', status: 'active' })),
     run: jest.fn(async () => ({ ...result, idempotentReplay: false })),
     current: jest.fn(async (tenantId: string, visitId: string) => {
-      if (tenantId !== 'tenant-a' || visitId !== 'visit-a') throw new EligibilityError('VISIT_NOT_FOUND', 'The Visit was not found.', 404);
+      if (tenantId !== TENANT_A_ID || visitId !== 'visit-a') throw new EligibilityError('VISIT_NOT_FOUND', 'The Visit was not found.', 404);
       return result;
     }),
     history: jest.fn(async () => [result]),
@@ -46,10 +48,10 @@ describe('Eligibility HTTP contract (e2e)', () => {
   };
   const accounts = {
     findByCognitoSub: jest.fn(async (sub: string) => {
-      if (sub === 'no-permissions') return principal('tenant-a', []);
-      if (sub === 'reader') return principal('tenant-a', ['eligibility:read']);
-      if (sub === 'tenant-b-admin') return principal('tenant-b', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
-      if (sub === 'admin') return principal('tenant-a', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
+      if (sub === 'no-permissions') return principal(TENANT_A_ID, 'user-no-permissions', []);
+      if (sub === 'reader') return principal(TENANT_A_ID, 'user-reader', ['eligibility:read']);
+      if (sub === 'tenant-b-admin') return principal(TENANT_B_ID, 'user-tenant-b', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
+      if (sub === 'admin') return principal(TENANT_A_ID, 'user-tenant-a', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
       return null;
     }),
   };
@@ -106,13 +108,22 @@ describe('Eligibility HTTP contract (e2e)', () => {
   it('keeps missing x-user-sub at 401 with the Node error envelope', async () => {
     const response = await fetch(`${httpBaseUrl}/visits/visit-a/eligibility`);
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: { code: 'AUTHENTICATION_REQUIRED' } });
+    /*
+      §3.13 names the 401 code `UNAUTHENTICATED`. The previous value was
+      `HttpExceptionFilter`'s own invention and appears nowhere in the
+      catalogue; the filter now emits the specification codes for every status,
+      so this assertion follows the contract rather than the old behaviour.
+      Changed here only because the filter is shared platform code
+      (`src/common/filters/`) — the eligibility logic itself is untouched.
+    */
+    expect(await response.json()).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
   });
 
-  it('returns 403 when the principal lacks the endpoint permission', async () => {
+  it('keeps a genuinely unauthorized principal at 403', async () => {
     const response = await request('/visits/visit-a/eligibility', 'POST', 'reader', {});
     expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ error: { code: 'PERMISSION_DENIED' } });
+    // §3.13: INSUFFICIENT_SCOPE — "Required scope not held by the principal".
+    expect(await response.json()).toMatchObject({ error: { code: 'INSUFFICIENT_SCOPE' } });
     expect(service.run).not.toHaveBeenCalled();
   });
 
@@ -131,10 +142,10 @@ describe('Eligibility HTTP contract (e2e)', () => {
       submittedAt: '2026-08-24T00:00:00.000Z',
     });
     expect(service.run).toHaveBeenCalledWith(
-      'tenant-a', 'visit-a', expect.objectContaining({ id: 'user-tenant-a' }),
+      TENANT_A_ID, 'visit-a', expect.objectContaining({ id: 'user-tenant-a' }),
       'eligible', 'desk-1', { force: false, reason: undefined },
     );
-    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-a', action: 'eligibility.run' }));
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ tenantId: TENANT_A_ID, action: 'eligibility.run' }));
   });
 
   it('tenant A/B isolation returns indistinguishable NOT_FOUND', async () => {
@@ -193,7 +204,7 @@ describe('Eligibility HTTP contract (e2e)', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
   });
 
-  it('requires a force reason and records an accepted reason in the audit trail', async () => {
+  it('lets an authorized principal reach force-reason domain validation and audits an accepted reason', async () => {
     service.run.mockRejectedValueOnce(new EligibilityError(
       'DOMAIN_RULE_VIOLATION', 'A reason is required when force is true.',
     ));
@@ -202,6 +213,15 @@ describe('Eligibility HTTP contract (e2e)', () => {
     expect(await invalid.json()).toMatchObject({
       error: { code: 'DOMAIN_RULE_VIOLATION' },
     });
+    expect(service.run).toHaveBeenNthCalledWith(
+      1,
+      TENANT_A_ID,
+      'visit-a',
+      expect.objectContaining({ id: 'user-tenant-a' }),
+      undefined,
+      undefined,
+      { force: true, reason: undefined },
+    );
 
     const valid = await request('/visits/visit-a/eligibility', 'POST', 'admin', {
       force: true,
@@ -232,8 +252,15 @@ async function request(
   });
 }
 
-function principal(tenantId: string, permissions: string[]) {
-  return { id: `user-${tenantId}`, email: `${tenantId}@medexa.local`, tenant: { id: tenantId, name: tenantId, slug: tenantId }, role: { id: 'role-1', name: 'ADMIN' }, permissions };
+function principal(tenantId: string, userId: string, permissions: string[]) {
+  return {
+    id: userId,
+    email: `${userId}@medexa.local`,
+    tenant: { id: tenantId, name: tenantId, slug: tenantId },
+    // Keep authorization controlled by each fixture's explicit permissions.
+    role: { id: 'role-1', name: 'ELIGIBILITY_TEST' },
+    permissions,
+  };
 }
 
 function eligibilityResult() {

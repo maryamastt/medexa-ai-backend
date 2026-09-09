@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { makeDomainEvent } from '../../../common/contracts/domain-events';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { AgentMode, narrowest } from '../constants/agent-mode';
 import {
@@ -336,21 +337,31 @@ export class ShadowGraduationService {
           impact: 'Awaiting human review; not loaded by the matcher while Under review',
         },
       });
+      /*
+        These two topics were written as bare literals straight into
+        `outbox_event`, bypassing `DomainEventName` and `makeDomainEvent`
+        entirely — so they carried no §6.2 envelope at all: no event id, no
+        actor, no correlation id. A consumer could not deduplicate them and an
+        auditor could not tie one to the run that raised it. They are now built
+        the same way as every other event; the name is checked by the union.
+      */
+      const proposalEvent = makeDomainEvent('preauth.rule.proposed', tenantId, {
+        codes: raised,
+        candidates: candidates.map((c) => ({
+          code: c.code,
+          payer: c.payer,
+          procedureCode: c.procedureCode,
+          direction: c.direction,
+          evidenceCount: c.evidenceCount,
+          proposedRequirement: c.proposedRequirement,
+        })),
+      });
       await this.prisma!.db.outboxEvent.create({
         data: {
           tenantId,
-          topic: 'preauth.rule.proposed',
-          payload: {
-            codes: raised,
-            candidates: candidates.map((c) => ({
-              code: c.code,
-              payer: c.payer,
-              procedureCode: c.procedureCode,
-              direction: c.direction,
-              evidenceCount: c.evidenceCount,
-              proposedRequirement: c.proposedRequirement,
-            })),
-          },
+          topic: proposalEvent.type,
+          payload: proposalEvent as unknown as object,
+          published: false,
         },
       });
     } catch {
@@ -385,19 +396,21 @@ export class ShadowGraduationService {
           impact: 'Authority reduced automatically; promotion held pending fresh evidence',
         },
       });
+      const demotionEvent = makeDomainEvent('preauth.agent.demoted', tenantId, {
+        agentId,
+        payer,
+        from: drift.demotedFrom,
+        to: drift.mode,
+        recentAccuracyPct: drift.recentAccuracyPct,
+        holdUntilCases: drift.holdUntilCases,
+        reason: drift.reason,
+      });
       await this.prisma!.db.outboxEvent.create({
         data: {
           tenantId,
-          topic: 'preauth.agent.demoted',
-          payload: {
-            agentId,
-            payer,
-            from: drift.demotedFrom,
-            to: drift.mode,
-            recentAccuracyPct: drift.recentAccuracyPct,
-            holdUntilCases: drift.holdUntilCases,
-            reason: drift.reason,
-          },
+          topic: demotionEvent.type,
+          payload: demotionEvent as unknown as object,
+          published: false,
         },
       });
     } catch {
