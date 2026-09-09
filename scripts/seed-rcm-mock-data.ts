@@ -663,6 +663,11 @@ async function seedClinicalDocs(client: PoolClient): Promise<void> {
       authReq = 'Required';
       releaseState = 'Blocked';
       releaseBlockCode = 'AUTH_EXPIRED';
+    } else if (p.idx === 21) {
+      // Fix (Issue 4): PAT-021 CPT=43239 requires pre-auth; appeal was OVERTURNED so order is released.
+      // Previously fell through to 'NotRequired' which contradicted the seeded authorization_request.
+      authReq = 'Required';
+      releaseState = 'Released';
     }
 
     // Notice: service_order.measured_minutes is OMITTED from INSERT because it is GENERATED ALWAYS STORED!
@@ -1214,6 +1219,15 @@ async function seedRemittance(client: PoolClient): Promise<void> {
     let matchStatus = 'MATCHED';
     let adjReason: string | null = null;
 
+    // Fix (Issue 1): remit_line.code must match the CPT billed on the service_line/claim.
+    // Hardcoded '99214' caused ERA matcher to find no activity match for imaging/surgical patients.
+    const remitCode =
+      [1, 4].includes(p.idx) ? '70450' :   // Head CT
+      p.idx === 3            ? '29881' :   // Knee meniscectomy
+      [21, 30].includes(p.idx) ? '43239' : // EGD
+      p.idx === 22           ? '70450' :   // Head CT
+      '99214';                              // Office visit default (idx 2, 20, 23, 24, 25, 28, 29)
+
     if ([1, 4].includes(p.idx)) {
       netAed = 1600.00;
       if (p.idx === 4) { // Partial payment (Variance)
@@ -1287,14 +1301,15 @@ async function seedRemittance(client: PoolClient): Promise<void> {
     ]);
     incCount('remittance');
 
-    // 2. RemitLine
+    // 2. RemitLine — Fix (Issue 1): code now matches the actual CPT billed, not always '99214'.
+    //    ERA matcher compares remit_line.code to service_line.code; a mismatch forces UNMATCHED.
     await client.query(`
       INSERT INTO remit_line (
         id, tenant_id, remittance_id, activity_id, code, net_aed, payment_amount_aed,
         variance_aed, denial_code, status, service_line_id, adjustment_reason, created_at
       ) VALUES (
-        $1, $2, $3, $4, '99214', $5, $6,
-        $7, $8, $9, $10, $11, NOW()
+        $1, $2, $3, $4, $5, $6, $7,
+        $8, $9, $10, $11, $12, NOW()
       )
       ON CONFLICT (id) DO UPDATE SET
         net_aed = EXCLUDED.net_aed,
@@ -1304,7 +1319,7 @@ async function seedRemittance(client: PoolClient): Promise<void> {
         status = EXCLUDED.status,
         adjustment_reason = EXCLUDED.adjustment_reason;
     `, [
-      remitLineId, TENANT_ID, remitId, `ACT-${p.idx}01`, netAed, paidAed,
+      remitLineId, TENANT_ID, remitId, `ACT-${p.idx}01`, remitCode, netAed, paidAed,
       varianceAed, denialCode, matchStatus, lineId, adjReason,
     ]);
     incCount('remit_line');
@@ -1378,6 +1393,13 @@ async function seedDenialsAndAppeals(client: PoolClient): Promise<void> {
       appealDraftText = null; // No appeal filed yet (actionable in-flight denial)
     }
 
+    // Fix (Issue 2): appeal_draft is Json? on both denial_case and appeal.
+    // Wrap the plain string in a JSON object so PostgreSQL can cast to jsonb.
+    // The denial agent reads appealDraft.draft to render the drafted letter text.
+    const appealDraftJson = appealDraftText
+      ? JSON.stringify({ draft: appealDraftText })
+      : null;
+
     // 1. DenialCase
     await client.query(`
       INSERT INTO denial_case (
@@ -1386,13 +1408,13 @@ async function seedDenialsAndAppeals(client: PoolClient): Promise<void> {
         outcome_status, outcome_amount, created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7,
-        $8, $9, $10, 85.00, 90.00,
+        $8, $9, $10::jsonb, 85.00, 90.00,
         $11, $12, NOW(), NOW()
       )
       ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, appeal_draft = EXCLUDED.appeal_draft, updated_at = NOW();
     `, [
       denialCaseId, TENANT_ID, caseId, claimId, p.payerId, denialCode, rootCause,
-      amountAed, denStatus, appealDraftText, outcomeStatus, recoveredAed,
+      amountAed, denStatus, appealDraftJson, outcomeStatus, recoveredAed,
     ]);
     incCount('denial_case');
 
@@ -1408,17 +1430,17 @@ async function seedDenialsAndAppeals(client: PoolClient): Promise<void> {
       `, [evidenceId, TENANT_ID, denialCaseId]);
       incCount('evidence_item');
 
-      // 3. Appeal (with populated appeal_draft)
+      // 3. Appeal (with populated appeal_draft) — Fix (Issue 2): cast to ::jsonb.
       await client.query(`
         INSERT INTO appeal (
           id, tenant_id, denial_case_id, status, drafted_by, evidence,
           appeal_draft, outcome_status, recovered_aed, created_at, updated_at
         ) VALUES (
           $1, $2, $3, $4, 'AGENT_AUTONOMOUS', '["Operative Note", "Biopsy Pathology Report"]'::jsonb,
-          $5, $6, $7, NOW(), NOW()
+          $5::jsonb, $6, $7, NOW(), NOW()
         )
         ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, appeal_draft = EXCLUDED.appeal_draft, outcome_status = EXCLUDED.outcome_status, updated_at = NOW();
-      `, [appealId, TENANT_ID, denialCaseId, appealStatus, appealDraftText, outcomeStatus, recoveredAed]);
+      `, [appealId, TENANT_ID, denialCaseId, appealStatus, appealDraftJson, outcomeStatus, recoveredAed]);
       incCount('appeal');
     }
   }
@@ -1459,9 +1481,11 @@ async function seedReconciliation(client: PoolClient): Promise<void> {
     if (p.idx === 4) { // Active dispute variance + missing line exception
       billedAed = 1800.00; paidAed = 1000.00; varAed = 800.00;
       reconStatus = 'UNDERPAID'; investStatus = 'OPEN'; postedAt = null;
-    } else if (p.idx === 21) { // Overturned appeal recovered in reconciliation
-      billedAed = 2200.00; paidAed = 0.00; varAed = 2200.00;
-      reconStatus = 'UNDERPAID'; investStatus = 'RESOLVED'; postedAt = new Date();
+    } else if (p.idx === 21) { // Overturned appeal: full 2200 recovered → reconciliation is now MATCHED
+      // Fix (Issue 5): variance.status='RECOVERED' + resolved_aed=2200 means the full amount was
+      // recovered through the appeal; the parent reconciliation must reflect MATCHED, not UNDERPAID.
+      billedAed = 2200.00; paidAed = 2200.00; varAed = 0.00;
+      reconStatus = 'MATCHED'; investStatus = 'RESOLVED'; postedAt = new Date();
     } else if (p.idx === 28) { // Contractual write-off
       billedAed = 800.00; paidAed = 750.00; varAed = 50.00;
       reconStatus = 'UNDERPAID'; investStatus = 'RESOLVED'; postedAt = new Date();
