@@ -600,6 +600,7 @@ async function ensureDemoBrvrRules(): Promise<void> {
 
 async function main(): Promise<void> {
   console.log('Demo-run seed (patients + coverage + rules catalog)');
+  await prisma.$executeRawUnsafe(`SELECT set_config('app.tenant_id', '${DEMO_RUN_TENANT_ID}', false)`);
   await ensureTenant();
   await ensureFacility();
   const roleId = await ensureEligibilityRole();

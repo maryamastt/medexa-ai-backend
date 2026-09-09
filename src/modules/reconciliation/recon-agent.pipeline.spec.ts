@@ -22,6 +22,12 @@ import { RemittanceAdjustmentLedgerService } from './services/remittance-adjustm
 import { OverpaymentCaseService } from './services/overpayment-case.service';
 import { PlbAllocationService } from './services/plb-allocation.service';
 import { CrossEraSuggestionService } from './services/cross-era-suggestion.service';
+import { ReconStateService } from './services/recon-state.service';
+import { ReconVarianceManagerService } from './services/recon-variance-manager.service';
+import { ReconWorklistService } from './services/recon-worklist.service';
+import { ReconExecutionService } from './services/recon-execution.service';
+import { ReconExceptionResolutionService } from './services/recon-exception-resolution.service';
+import { ReconReviewService } from './services/recon-review.service';
 import { InvestigationStatus, ReconStatus, SubmissionStatus } from './enums';
 import {
   DEMO_RECONCILIATION_EXECUTION_CONTEXT,
@@ -52,7 +58,7 @@ const prismaStub = {
   canPersist: () => false,
 };
 
-describe('Reconciliation agent pipeline (contracts + automation)', () => {
+describe('Reconciliation Agent Full Pipeline (WP-87 / Phase 6 Spec)', () => {
   let agent: ReconciliationAgent;
   let service: ReconciliationService;
   let graduation: GraduationService;
@@ -66,6 +72,12 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
       imports: [ConfigModule.forRoot({ isGlobal: true })],
       providers: [
         ReconciliationService,
+        ReconStateService,
+        ReconVarianceManagerService,
+        ReconWorklistService,
+        ReconExecutionService,
+        ReconExceptionResolutionService,
+        ReconReviewService,
         ReconciliationAgent,
         RemittanceIngestService,
         LineMatchingService,

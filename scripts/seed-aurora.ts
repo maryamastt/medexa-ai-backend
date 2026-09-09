@@ -108,6 +108,21 @@ function pushPrismaSchema(auroraUrl: string): void {
   }
 }
 
+async function ensureAuditColumns(pool: Pool): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query(`
+      ALTER TABLE IF EXISTS "audit_event" ADD COLUMN IF NOT EXISTS "tenant_id" UUID;
+      ALTER TABLE IF EXISTS "audit_event" ADD COLUMN IF NOT EXISTS "sequence" INTEGER NOT NULL DEFAULT 0;
+    `);
+    console.log('  + Guaranteed audit_event columns (tenant_id, sequence).');
+  } catch (err) {
+    console.warn('  ! audit_event column ensure notice:', err instanceof Error ? err.message : String(err));
+  } finally {
+    client.release();
+  }
+}
+
 async function enableTenantRowLevelSecurity(pool: Pool): Promise<void> {
   console.log('\n[Step 3/5] Enforcing PostgreSQL Row-Level Security (RLS) on tenant-scoped tables...');
   const client = await pool.connect();
@@ -332,6 +347,9 @@ async function verifySchema(pool: Pool): Promise<void> {
       { table: 'service_order', column: 'measured_minutes' },
       { table: 'remittance', column: 'era_meta' },
       { table: 'prior_auth_policy', column: 'required_docs' },
+      { table: 'appeal', column: 'appeal_draft' },
+      { table: 'audit_event', column: 'tenant_id' },
+      { table: 'audit_event', column: 'sequence' },
     ];
 
     for (const { table, column } of keyColumns) {
@@ -375,16 +393,17 @@ async function main() {
     // Execute 5-step seed pipeline
     await ensureExtensions(pool);
     pushPrismaSchema(auroraUrl);
-    await enableTenantRowLevelSecurity(pool);
+    await ensureAuditColumns(pool);
 
     const skipData = process.argv.includes('--skip-data');
     if (!skipData) {
       await seedCoreTenancyAndUsers(pool);
       seedBaselineData(auroraUrl);
     } else {
-      console.log('\n[Step 4/5] Skipped data seeding (--skip-data flag present).');
+      console.log('\n[Step 3/5] Skipped data seeding (--skip-data flag present).');
     }
 
+    await enableTenantRowLevelSecurity(pool);
     await verifySchema(pool);
 
     console.log('\n================================================================');

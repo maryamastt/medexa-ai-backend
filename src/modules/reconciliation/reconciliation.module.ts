@@ -1,7 +1,13 @@
 import { Module } from '@nestjs/common';
 import { CommonModule } from '../../common/common.module';
 import { DenialsModule } from '../denials/denials.module';
-import { ReconciliationController } from './reconciliation.controller';
+import {
+  RemittancesController,
+  CaseReconciliationController,
+  VariancesController,
+  ExceptionsController,
+  ReconciliationOpsController,
+} from './controllers';
 import { ReconciliationRepository } from './reconciliation.repository';
 import { ReconciliationService } from './reconciliation.service';
 import { AppealScoringService } from './services/appeal-scoring.service';
@@ -20,10 +26,22 @@ import { RemittanceAdjustmentLedgerService } from './services/remittance-adjustm
 import { OverpaymentCaseService } from './services/overpayment-case.service';
 import { PlbAllocationService } from './services/plb-allocation.service';
 import { CrossEraSuggestionService } from './services/cross-era-suggestion.service';
+import { ReconStateService } from './services/recon-state.service';
+import { ReconVarianceManagerService } from './services/recon-variance-manager.service';
+import { ReconWorklistService } from './services/recon-worklist.service';
+import { ReconExecutionService } from './services/recon-execution.service';
+import { ReconExceptionResolutionService } from './services/recon-exception-resolution.service';
+import { ReconReviewService } from './services/recon-review.service';
 
 @Module({
   imports: [CommonModule, DenialsModule],
-  controllers: [ReconciliationController],
+  controllers: [
+    RemittancesController,
+    CaseReconciliationController,
+    VariancesController,
+    ExceptionsController,
+    ReconciliationOpsController,
+  ],
   providers: [
     ReconciliationService,
     ReconciliationRepository,
@@ -43,7 +61,23 @@ import { CrossEraSuggestionService } from './services/cross-era-suggestion.servi
     OverpaymentCaseService,
     PlbAllocationService,
     CrossEraSuggestionService,
+    ReconStateService,
+    ReconVarianceManagerService,
+    ReconWorklistService,
+    ReconExecutionService,
+    ReconExceptionResolutionService,
+    ReconReviewService,
   ],
-  exports: [ReconciliationService, ReconciliationAgent, GraduationService],
+  exports: [
+    ReconciliationService,
+    ReconciliationAgent,
+    GraduationService,
+    ReconStateService,
+    ReconVarianceManagerService,
+    ReconWorklistService,
+    ReconExecutionService,
+    ReconExceptionResolutionService,
+    ReconReviewService,
+  ],
 })
 export class ReconciliationModule {}
