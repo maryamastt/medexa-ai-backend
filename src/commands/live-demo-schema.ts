@@ -158,6 +158,7 @@ const L2 = '20260826010000_l2_criterion_and_release_reason';
 const DRIFT = '20260827160000_drift_detection';
 const PROPOSALS = '20260827180000_divergence_rule_proposals';
 const REMIT = '20260824_add_remitline_varianceaed_ragembed_vector';
+const AUDIT_PROVENANCE = '20260824160000_wp39_wp40_audit_provenance';
 const SAIF = '20260907120000_wp_saif_ambient_reintegration';
 const AUTH_HISTORY = '20260902120000_preauth_operation_and_history';
 
@@ -424,6 +425,18 @@ export const LIVE_DEMO_REPAIR_REGISTRY: readonly RepairDefinition[] = [
   repair('patient.full_name', COMPAT,
     'ALTER TABLE "patient" ADD COLUMN IF NOT EXISTS "full_name" TEXT',
     shape({ udt: 'text', nullable: true })),
+  repair('audit_event.tenant_id', BASELINE,
+    'ALTER TABLE "audit_event" ADD COLUMN IF NOT EXISTS "tenant_id" UUID NOT NULL',
+    shape({ udt: 'uuid', nullable: false, defaultAbsent: true }), {
+      safeWhenMissing: false,
+      unsafeReason: 'NOT NULL tenant identity has no canonical default or safe backfill for existing audit rows',
+    }),
+  repair('audit_event.sequence', AUDIT_PROVENANCE,
+    'ALTER TABLE "audit_event" ADD COLUMN IF NOT EXISTS "sequence" INTEGER NOT NULL DEFAULT 0',
+    shape({ udt: 'int4', nullable: false, defaultIncludes: '0' })),
+  repair('appeal.appeal_draft', BASELINE,
+    'ALTER TABLE "appeal" ADD COLUMN IF NOT EXISTS "appeal_draft" TEXT',
+    shape({ udt: 'text', nullable: true, defaultAbsent: true })),
   repair('consultation_note.scribe_session_id', BASELINE,
     'ALTER TABLE "consultation_note" ADD COLUMN IF NOT EXISTS "scribe_session_id" UUID',
     shape({ udt: 'uuid', nullable: true, defaultAbsent: true })),

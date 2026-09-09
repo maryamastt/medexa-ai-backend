@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import {
   ddlHash,
@@ -11,6 +12,9 @@ import {
 export const LIVE_AURORA_COLUMN_OBJECTS = [
   'patient.emirates_id',
   'patient.full_name',
+  'audit_event.tenant_id',
+  'audit_event.sequence',
+  'appeal.appeal_draft',
   'consultation_note.scribe_session_id',
   'denial_code.root_cause_family',
   'denial_code.evidence_category',
@@ -98,6 +102,9 @@ export const LIVE_AURORA_UNIQUE_INDEXES: readonly UniqueIndexContract[] = [
 export const LIVE_AURORA_OBJECT_COUNT =
   LIVE_AURORA_COLUMN_OBJECTS.length + LIVE_AURORA_UNIQUE_INDEXES.length + 1;
 
+export const AUTHORITATIVE_SCHEMA_SHA256 =
+  '315a326c6cb09d2b0199509dbc89e626528be80fa6b5a9ebd0cb532d697493db';
+
 export type DriftClassification =
   | 'PRESENT_COMPLIANT'
   | 'MISSING_SAFE_ADDITIVE'
@@ -154,11 +161,20 @@ export type DriftObjectResult = {
 };
 
 export type LiveAuroraDriftReport = {
-  expectedObjectCount: 45;
+  expectedObjectCount: 48;
   classifiedObjectCount: number;
   allObjectsClassified: boolean;
   writesAllowed: false;
   objects: DriftObjectResult[];
+};
+
+export const KNOWN_BLOCKED_RULE_VERSION_OBJECT =
+  'unique:rule_version.uniq_rule_version' as const;
+
+export type LiveAuroraRepairPlan = {
+  repairs: DriftObjectResult[];
+  blocked: DriftObjectResult[];
+  unexpectedUnsafe: DriftObjectResult[];
 };
 
 function normalizedSql(value: string | null | undefined): string {
@@ -387,12 +403,85 @@ export function classifyLiveAuroraDrift(
     classifyMeasuredMinutes(snapshot, canonicalMeasuredMinutesExpression),
   ];
   return {
-    expectedObjectCount: 45,
+    expectedObjectCount: 48,
     classifiedObjectCount: objects.length,
     allObjectsClassified: objects.length === LIVE_AURORA_OBJECT_COUNT,
     writesAllowed: false,
     objects,
   };
+}
+
+export function buildLiveAuroraRepairPlan(report: LiveAuroraDriftReport): LiveAuroraRepairPlan {
+  if (!report.allObjectsClassified || report.classifiedObjectCount !== report.expectedObjectCount) {
+    throw new Error('All 48 live Aurora objects must be classified before repair planning');
+  }
+  const repairs = report.objects.filter((object) =>
+    object.classification === 'MISSING_SAFE_ADDITIVE' ||
+    object.classification === 'MISMATCHED_SAFE_REPAIR');
+  const unsafe = report.objects.filter((object) =>
+    object.classification === 'UNSAFE_REQUIRES_DATA_ACTION');
+  return {
+    repairs,
+    blocked: unsafe.filter((object) => object.object === KNOWN_BLOCKED_RULE_VERSION_OBJECT),
+    unexpectedUnsafe: unsafe.filter((object) => object.object !== KNOWN_BLOCKED_RULE_VERSION_OBJECT),
+  };
+}
+
+const MEASURED_MINUTES_ADD_DDL = `ALTER TABLE service_order
+ADD COLUMN IF NOT EXISTS measured_minutes integer GENERATED ALWAYS AS (
+  CASE
+    WHEN started_at IS NULL OR ended_at IS NULL THEN NULL
+    ELSE floor(EXTRACT(EPOCH FROM (ended_at - started_at)) / 60)::integer
+  END
+) STORED`;
+
+const MEASURED_MINUTES_CHECK_DDL = `ALTER TABLE service_order ADD CONSTRAINT chk_service_order_time_based_performed_requires_span
+CHECK (
+  NOT (is_time_based = true AND performed_at IS NOT NULL)
+  OR (
+    started_at IS NOT NULL
+    AND ended_at IS NOT NULL
+    AND ended_at >= started_at
+    AND measured_minutes IS NOT NULL
+  )
+)`;
+
+/** Returns only allowlisted DDL sourced from the committed canonical migrations. */
+export function repairStatementsForDriftObject(object: DriftObjectResult): readonly string[] {
+  if (object.classification !== 'MISSING_SAFE_ADDITIVE' &&
+      object.classification !== 'MISMATCHED_SAFE_REPAIR') {
+    throw new Error(`Drift object is not classified safe to repair: ${object.object}`);
+  }
+  if (object.object === MEASURED_MINUTES_OBJECT) {
+    if (object.sourceMigration !== '20260907120000_wp_saif_ambient_reintegration') {
+      throw new Error('measured_minutes repair source is not canonical');
+    }
+    return object.classification === 'MISMATCHED_SAFE_REPAIR'
+      ? [
+          'ALTER TABLE service_order DROP CONSTRAINT IF EXISTS chk_service_order_time_based_performed_requires_span',
+          'ALTER TABLE service_order DROP COLUMN measured_minutes',
+          MEASURED_MINUTES_ADD_DDL,
+          MEASURED_MINUTES_CHECK_DDL,
+        ]
+      : [MEASURED_MINUTES_ADD_DDL];
+  }
+  const unique = LIVE_AURORA_UNIQUE_INDEXES.find((entry) => entry.object === object.object);
+  if (unique) {
+    if (object.sourceMigration !== unique.sourceMigration) {
+      throw new Error(`Unique-index repair source is not canonical: ${object.object}`);
+    }
+    return [
+      `CREATE UNIQUE INDEX "${unique.canonicalDatabaseName}" ON "${unique.table}"(${unique.columns.map((column) => `"${column}"`).join(', ')})`,
+    ];
+  }
+  const definition = repairDefinitionFor(object.object);
+  if (!definition || definition.sourceMigration !== object.sourceMigration) {
+    throw new Error(`Column repair is not in the canonical allowlist: ${object.object}`);
+  }
+  if (object.repairDdlHash !== ddlHash(definition.ddl)) {
+    throw new Error(`Column repair DDL hash changed: ${object.object}`);
+  }
+  return definition.statements;
 }
 
 export function extractMeasuredMinutesExpression(migrationSql: string): string {
@@ -414,13 +503,19 @@ function escapeRegex(value: string): string {
 
 export async function verifyLiveAuroraAuthoritativeSources(
   repositoryRoot = process.cwd(),
-): Promise<{ objectCount: 45; canonicalMeasuredMinutesExpression: string }> {
-  if (LIVE_AURORA_OBJECT_COUNT !== 45 || LIVE_AURORA_COLUMN_OBJECTS.length !== 42) {
-    throw new Error('Live Aurora drift inventory must contain exactly 42 columns plus 2 indexes plus 1 generated column');
+): Promise<{ objectCount: 48; canonicalMeasuredMinutesExpression: string; schemaSha256: string }> {
+  if (LIVE_AURORA_OBJECT_COUNT !== 48 || LIVE_AURORA_COLUMN_OBJECTS.length !== 45) {
+    throw new Error('Live Aurora drift inventory must contain exactly 45 columns plus 2 indexes plus 1 generated column');
   }
 
   const schemaPath = resolve(repositoryRoot, 'prisma/schema.prisma');
   const schema = await readFile(schemaPath, 'utf8');
+  const schemaSha256 = createHash('sha256')
+    .update(schema.replace(/\r\n/g, '\n'))
+    .digest('hex');
+  if (schemaSha256 !== AUTHORITATIVE_SCHEMA_SHA256) {
+    throw new Error('Authoritative Prisma schema SHA-256 changed');
+  }
   for (const expected of LIVE_AURORA_UNIQUE_INDEXES) {
     const fields = expected.logicalName === 'uniq_rule_tenant_code'
       ? 'tenantId,\\s*code'
@@ -487,7 +582,8 @@ export async function verifyLiveAuroraAuthoritativeSources(
     throw new Error('Committed measured_minutes generated expression changed');
   }
   return {
-    objectCount: 45,
+    objectCount: 48,
     canonicalMeasuredMinutesExpression,
+    schemaSha256,
   };
 }

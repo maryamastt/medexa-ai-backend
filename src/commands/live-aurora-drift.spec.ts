@@ -3,10 +3,13 @@ import {
   LIVE_AURORA_OBJECT_COUNT,
   LIVE_AURORA_UNIQUE_INDEXES,
   MEASURED_MINUTES_OBJECT,
+  KNOWN_BLOCKED_RULE_VERSION_OBJECT,
+  buildLiveAuroraRepairPlan,
   classifyLiveAuroraDrift,
   extractMeasuredMinutesExpression,
   generatedExpressionMatches,
   indexSemanticsMatch,
+  repairStatementsForDriftObject,
   verifyLiveAuroraAuthoritativeSources,
   type LiveAuroraCatalogSnapshot,
   type SemanticIndexRow,
@@ -37,17 +40,17 @@ function indexRow(
   };
 }
 
-describe('live Aurora 45-object authoritative inventory', () => {
-  it('contains exactly 42 columns, 2 semantic unique indexes and 1 generated column', () => {
-    expect(LIVE_AURORA_COLUMN_OBJECTS).toHaveLength(42);
+describe('live Aurora 48-object authoritative inventory', () => {
+  it('contains exactly 45 columns, 2 semantic unique indexes and 1 generated column', () => {
+    expect(LIVE_AURORA_COLUMN_OBJECTS).toHaveLength(45);
     expect(LIVE_AURORA_UNIQUE_INDEXES).toHaveLength(2);
-    expect(LIVE_AURORA_OBJECT_COUNT).toBe(45);
+    expect(LIVE_AURORA_OBJECT_COUNT).toBe(48);
     expect(MEASURED_MINUTES_OBJECT).toBe('service_order.measured_minutes');
   });
 
   it('validates every object against schema.prisma and committed migrations', async () => {
     const result = await verifyLiveAuroraAuthoritativeSources();
-    expect(result.objectCount).toBe(45);
+    expect(result.objectCount).toBe(48);
     expect(generatedExpressionMatches(result.canonicalMeasuredMinutesExpression, canonicalExpression)).toBe(true);
   });
 
@@ -122,6 +125,32 @@ describe('live Aurora semantic classification', () => {
       .toBe('MISSING_SAFE_ADDITIVE');
   });
 
+  it('rejects duplicate rule tenant/code keys', () => {
+    const snapshot = emptySnapshot();
+    snapshot.tables = ['rule'];
+    snapshot.uniqueData = [{
+      object: LIVE_AURORA_UNIQUE_INDEXES[0].object,
+      duplicate_group_count: 1n,
+      visibility_authoritative: true,
+    }];
+    const object = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
+      .find((entry) => entry.object === LIVE_AURORA_UNIQUE_INDEXES[0].object);
+    expect(object?.classification).toBe('UNSAFE_REQUIRES_DATA_ACTION');
+  });
+
+  it('keeps duplicate rule_version keys explicitly blocked', () => {
+    const snapshot = emptySnapshot();
+    snapshot.tables = ['rule_version'];
+    snapshot.uniqueData = [{
+      object: KNOWN_BLOCKED_RULE_VERSION_OBJECT,
+      duplicate_group_count: 2n,
+      visibility_authoritative: true,
+    }];
+    const report = classifyLiveAuroraDrift(snapshot, canonicalExpression);
+    expect(buildLiveAuroraRepairPlan(report).blocked.map((entry) => entry.object))
+      .toEqual([KNOWN_BLOCKED_RULE_VERSION_OBJECT]);
+  });
+
   it('classifies the generated column only after full expression and safety probes', () => {
     const snapshot = emptySnapshot();
     snapshot.tables = ['service_order'];
@@ -143,12 +172,40 @@ describe('live Aurora semantic classification', () => {
     result = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
       .find((object) => object.object === MEASURED_MINUTES_OBJECT);
     expect(result?.classification).toBe('UNSAFE_REQUIRES_DATA_ACTION');
+
+    snapshot.measuredMinutesSafety.expected_value_mismatch_count = 0n;
+    snapshot.measuredMinutesSafety.unmanaged_dependencies = ['customer_view'];
+    result = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
+      .find((object) => object.object === MEASURED_MINUTES_OBJECT);
+    expect(result?.classification).toBe('UNSAFE_REQUIRES_DATA_ACTION');
   });
 
-  it('always returns exactly 45 classifications and never authorizes writes', () => {
+  it('uses the exact committed generated expression for a safe replacement', () => {
+    const snapshot = emptySnapshot();
+    snapshot.tables = ['service_order'];
+    snapshot.columns = [{
+      table_name: 'service_order', column_name: 'measured_minutes', data_type: 'integer',
+      udt_name: 'int4', is_nullable: 'YES', column_default: null,
+      is_generated: 'NEVER', generation_expression: null,
+    }];
+    snapshot.measuredMinutesSafety = {
+      expected_value_mismatch_count: 0n,
+      visibility_authoritative: true,
+      unmanaged_dependencies: [],
+    };
+    const object = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
+      .find((entry) => entry.object === MEASURED_MINUTES_OBJECT)!;
+    const ddl = repairStatementsForDriftObject(object).join('\n');
+    expect(ddl).toContain('DROP COLUMN measured_minutes');
+    expect(ddl).toContain('GENERATED ALWAYS AS');
+    expect(ddl).toContain('floor(EXTRACT(EPOCH FROM (ended_at - started_at)) / 60)::integer');
+    expect(ddl).toContain('STORED');
+  });
+
+  it('always returns exactly 48 classifications and never authorizes writes', () => {
     const snapshot = emptySnapshot();
     const report = classifyLiveAuroraDrift(snapshot, canonicalExpression);
-    expect(report.classifiedObjectCount).toBe(45);
+    expect(report.classifiedObjectCount).toBe(48);
     expect(report.allObjectsClassified).toBe(true);
     expect(report.writesAllowed).toBe(false);
   });
@@ -167,5 +224,59 @@ describe('live Aurora semantic classification', () => {
     const result = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
       .find((entry) => entry.object === object);
     expect(result?.classification).toBe('PRESENT_COMPLIANT');
+  });
+
+  it('classifies a missing allowlisted column as safe additive', () => {
+    const snapshot = emptySnapshot();
+    snapshot.tables = ['rule'];
+    const result = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
+      .find((entry) => entry.object === 'rule.procedure_codes');
+    expect(result?.classification).toBe('MISSING_SAFE_ADDITIVE');
+  });
+
+  it('classifies the three newly authoritative columns with their exact safety rules', () => {
+    const snapshot = emptySnapshot();
+    snapshot.tables = ['audit_event', 'appeal'];
+    snapshot.tableSafety = [{
+      table_name: 'audit_event', row_count: 2n, visibility_authoritative: true,
+    }];
+
+    const objects = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects;
+    expect(objects.find((entry) => entry.object === 'audit_event.tenant_id')?.classification)
+      .toBe('UNSAFE_REQUIRES_DATA_ACTION');
+    expect(objects.find((entry) => entry.object === 'audit_event.sequence')?.classification)
+      .toBe('MISSING_SAFE_ADDITIVE');
+    expect(objects.find((entry) => entry.object === 'appeal.appeal_draft')?.classification)
+      .toBe('MISSING_SAFE_ADDITIVE');
+  });
+
+  it('allows missing audit_event.tenant_id only when authoritative visibility proves the table empty', () => {
+    const snapshot = emptySnapshot();
+    snapshot.tables = ['audit_event'];
+    snapshot.tableSafety = [{
+      table_name: 'audit_event', row_count: 0n, visibility_authoritative: true,
+    }];
+    const object = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
+      .find((entry) => entry.object === 'audit_event.tenant_id')!;
+
+    expect(object.classification).toBe('MISSING_SAFE_ADDITIVE');
+    expect(repairStatementsForDriftObject(object)).toEqual([
+      'ALTER TABLE "audit_event" ADD COLUMN IF NOT EXISTS "tenant_id" UUID NOT NULL',
+    ]);
+  });
+
+  it('uses the exact committed sequence and appeal column definitions', () => {
+    const snapshot = emptySnapshot();
+    snapshot.tables = ['audit_event', 'appeal'];
+    const objects = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects;
+    const sequence = objects.find((entry) => entry.object === 'audit_event.sequence')!;
+    const appealDraft = objects.find((entry) => entry.object === 'appeal.appeal_draft')!;
+
+    expect(repairStatementsForDriftObject(sequence)).toEqual([
+      'ALTER TABLE "audit_event" ADD COLUMN IF NOT EXISTS "sequence" INTEGER NOT NULL DEFAULT 0',
+    ]);
+    expect(repairStatementsForDriftObject(appealDraft)).toEqual([
+      'ALTER TABLE "appeal" ADD COLUMN IF NOT EXISTS "appeal_draft" TEXT',
+    ]);
   });
 });
