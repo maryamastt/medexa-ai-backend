@@ -127,12 +127,13 @@ export const UUID_PREFIX = {
 } as const;
 
 export const PAYER_IDS = {
-  DAMAN: '55555555-5555-4555-8555-000000000001',
-  THIQAH: '55555555-5555-4555-8555-000000000002',
-  AXA: '55555555-5555-4555-8555-000000000003',
-  METLIFE: '55555555-5555-4555-8555-000000000004',
-  GOV: '55555555-5555-4555-8555-000000000005',
-  SELFPAY: '55555555-5555-4555-8555-000000000006',
+  DAMAN:    '55555555-5555-4555-8555-000000000001',
+  THIQAH:   '55555555-5555-4555-8555-000000000002',
+  AXA:      '55555555-5555-4555-8555-000000000003',
+  METLIFE:  '55555555-5555-4555-8555-000000000004',
+  GOV:      '55555555-5555-4555-8555-000000000005',
+  SELFPAY:  '55555555-5555-4555-8555-000000000006',
+  NEXTCARE: '55555555-5555-4555-8555-000000000007',  // Fix 8 — canonical policy seed's NEXTCARE PA-PT-01 override
 };
 
 export const TPA_IDS = {
@@ -165,12 +166,13 @@ async function seedPrerequisites(client: PoolClient): Promise<void> {
 
   // 2. Payers
   const payers = [
-    { id: PAYER_IDS.DAMAN, code: 'DAMAN', name: 'National Health Insurance Company - Daman', type: 'INSURANCE' },
-    { id: PAYER_IDS.THIQAH, code: 'THIQAH', name: 'Thiqah Health Insurance Program', type: 'GOVERNMENT' },
-    { id: PAYER_IDS.AXA, code: 'AXA_GULF', name: 'GIG Gulf (formerly AXA Gulf)', type: 'INSURANCE' },
-    { id: PAYER_IDS.METLIFE, code: 'METLIFE', name: 'MetLife Middle East Healthcare', type: 'INSURANCE' },
-    { id: PAYER_IDS.GOV, code: 'DHA_GOV', name: 'Dubai Health Authority - Enaya / Saada', type: 'GOVERNMENT' },
-    { id: PAYER_IDS.SELFPAY, code: 'SELF_PAY', name: 'Direct Patient Self-Pay', type: 'SELF_PAY' },
+    { id: PAYER_IDS.DAMAN,    code: 'DAMAN',    name: 'National Health Insurance Company - Daman', type: 'INSURANCE' },
+    { id: PAYER_IDS.THIQAH,   code: 'THIQAH',   name: 'Thiqah Health Insurance Program',           type: 'GOVERNMENT' },
+    { id: PAYER_IDS.AXA,      code: 'AXA_GULF', name: 'GIG Gulf (formerly AXA Gulf)',              type: 'INSURANCE' },
+    { id: PAYER_IDS.METLIFE,  code: 'METLIFE',  name: 'MetLife Middle East Healthcare',             type: 'INSURANCE' },
+    { id: PAYER_IDS.GOV,      code: 'DHA_GOV',  name: 'Dubai Health Authority - Enaya / Saada',    type: 'GOVERNMENT' },
+    { id: PAYER_IDS.SELFPAY,  code: 'SELF_PAY', name: 'Direct Patient Self-Pay',                   type: 'SELF_PAY' },
+    { id: PAYER_IDS.NEXTCARE, code: 'NEXTCARE', name: 'NEXtCARE Claims Management Services',        type: 'TPA' },  // Fix 8
   ];
   for (const p of payers) {
     await client.query(`
@@ -275,26 +277,14 @@ async function seedPrerequisites(client: PoolClient): Promise<void> {
     incCount('denial_code');
   }
 
-  // 8. Prior Auth Policies
-  const policies = [
-    { payer: '', code: '43239', label: 'EGD Biopsy Preauth Policy', req: 'Required', ref: 'POL-GASTRO-01', docs: JSON.stringify(['CLINICAL_NOTES', 'REFERRAL_LETTER']) },
-    { payer: '', code: '29881', label: 'Knee Meniscectomy Arthroscopy Policy', req: 'Required', ref: 'POL-ORTHO-02', docs: JSON.stringify(['IMAGING', 'CLINICAL_NOTES']) },
-    { payer: '', code: '70450', label: 'Head CT Scan Prior Auth Policy', req: 'Required', ref: 'POL-RAD-03', docs: JSON.stringify(['CLINICAL_NOTES']) },
-    { payer: '', code: '99213', label: 'Outpatient Low E/M Policy', req: 'NotRequired', ref: 'POL-EM-OUTPATIENT', docs: JSON.stringify([]) },
-    { payer: '', code: '99214', label: 'Outpatient Moderate E/M Policy', req: 'NotRequired', ref: 'POL-EM-OUTPATIENT', docs: JSON.stringify([]) },
-  ];
-  for (const pol of policies) {
-    await client.query(`
-      INSERT INTO prior_auth_policy (id, payer, service_code, service_label, requirement, policy_ref, required_docs, status, created_at, updated_at)
-      VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6::jsonb, 'ACTIVE', NOW(), NOW())
-      ON CONFLICT (payer, service_code) DO UPDATE SET
-        requirement = EXCLUDED.requirement,
-        policy_ref = EXCLUDED.policy_ref,
-        required_docs = EXCLUDED.required_docs,
-        updated_at = NOW();
-    `, [pol.payer, pol.code, pol.label, pol.req, pol.ref, pol.docs]);
-    incCount('prior_auth_policy');
-  }
+
+  // 8. Prior Auth Policies — NOT seeded here.
+  //    The canonical 21-row seed lives in prisma/seeds/prior-auth-policy.seed.ts and is
+  //    asserted by prior-auth-policy-seed.conformance.spec.ts. This script's former 5-row
+  //    version overlapped 3 CPT codes with different policyRef values, causing ON CONFLICT
+  //    DO UPDATE to silently overwrite the canonical rows and drift Aurora from the
+  //    conformance test's ground truth. Run `npm run seed` before this script instead.
+
 
   // 9. BRVR Rules
   const brvrs = [
@@ -699,52 +689,227 @@ async function seedClinicalDocs(client: PoolClient): Promise<void> {
 }
 
 // ============================================================================
+// [Step 3.5/8] Seed Rules Engine Corpus (L1 Medexa business, L2 DHA regulatory)
+// ============================================================================
+// WP-63/WP-64. Minimal demonstrative set — enough for the seeded PA scenarios
+// to have something real to cite when `assess` reruns. Without these rows,
+// RulesEvaluator and RegulatoryLayerService fire against zero corpus rows,
+// GET /api/v1/rules returns [], and the three-layer mechanic (WP-63–65) is
+// effectively dead in the demo environment.
+
+async function seedRulesEngineCorpus(client: PoolClient): Promise<void> {
+  console.log('\n[Step 3.5/8] Seeding Rules Engine corpus (L1 business rules, L2 regulatory rules)...');
+
+  // ── L1: Medexa business rules (`rule` + `rule_version`) ───────────────────
+  // Tenant-scoped, workflow_step = 'Pre-Authorization', status = 'Active'.
+  // NOTE: RulesEvaluator merges camelCase aliases onto the fact bag before
+  // evaluating `rule.condition`, so L1 conditions may use `procedureCode`
+  // (camelCase). L2 criteria use snake_case — see comment below.
+  const businessRules = [
+    {
+      id: '77777777-7777-4777-8777-000000000001',
+      code: 'MDX-PA-001',
+      scope: 'Advanced imaging — clinical documentation completeness',
+      condition: "procedureCode in ['70450', '70551', '73221', '73721']",
+      handling: 'Require clinical notes and referral letter on file before release',
+      outcome: 'Pass',
+      reasonCode: 'MDX-PA-001-OK',
+      text: 'Clinical documentation present for advanced imaging order.',
+    },
+    {
+      id: '77777777-7777-4777-8777-000000000002',
+      code: 'MDX-PA-002',
+      scope: 'Procedural — medical necessity narrative required',
+      condition: "procedureCode in ['29881', '43239']",
+      handling: 'Require a medical-necessity narrative citing the governing clinical guideline',
+      outcome: 'Pass',
+      reasonCode: 'MDX-PA-002-OK',
+      text: 'Medical necessity narrative present and grounded.',
+    },
+  ];
+
+  for (const r of businessRules) {
+    await client.query(`
+      INSERT INTO rule (
+        id, tenant_id, code, source, workflow_step, scope, condition, handling,
+        provenance, status, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, 'Medexa', 'Pre-Authorization', $4, $5, $6,
+        'Seeded — RCM mock dataset (WP-63 demo corpus)', 'Active', NOW(), NOW()
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        condition = EXCLUDED.condition, handling = EXCLUDED.handling, updated_at = NOW();
+    `, [r.id, TENANT_ID, r.code, r.scope, r.condition, r.handling]);
+    incCount('rule');
+
+    await client.query(`
+      INSERT INTO rule_version (
+        id, rule_id, version, ruleset_version, effective_date, condition, outcome,
+        reason_code, text, published_by, published_at, created_at
+      ) VALUES (
+        gen_random_uuid(), $1, 1, '1', '2026-01-01', $2, $3,
+        $4, $5, 'seed', NOW(), NOW()
+      )
+      ON CONFLICT (rule_id, version) DO NOTHING;
+    `, [r.id, r.condition, r.outcome, r.reasonCode, r.text]);
+    incCount('rule_version');
+  }
+
+  // Fix 4b — L3: cosmetic Learned rule fixture (display only).
+  // NOT provenance-tracked to a real divergence — there is none in this dataset.
+  // Exists only so a UI checking "does a Learned-layer citation render" has one
+  // row to find. Do NOT use for acceptance testing of the divergence workflow.
+  await client.query(`
+    INSERT INTO rule (
+      id, tenant_id, code, source, workflow_step, scope, condition, handling,
+      provenance, status, created_at, updated_at
+    ) VALUES (
+      '77777777-7777-4777-8777-000000000003', $1, 'LRN-PA-DEMO-001', 'Learned',
+      'Pre-Authorization', 'Physiotherapy — payer-specific pattern',
+      'procedureCode == ''97110''',
+      'Flag for review: this payer has denied without imaging in prior similar cases (illustrative only)',
+      'DEMO FIXTURE — no backing divergence in this dataset (see Fix 4b note in seed)', 'Active', NOW(), NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET updated_at = NOW();
+  `, [TENANT_ID]);
+  incCount('rule');
+
+  // ── L2: DHA/NABIDH regulatory rules (`regulatory_rule`) ───────────────────
+  // Global register (no tenant_id column) — evaluated against every assessment's
+  // facts. IMPORTANT: RegulatoryLayerService.evaluate() receives the RAW,
+  // unmerged fact bag from buildClinicalFacts(), which is snake_case throughout:
+  // `procedure_code`, `conservative_care_weeks`, etc.  There is NO camelCase
+  // `procedureCode` key here. An L2 criterion that tests for it will find the
+  // fact absent, report UNKNOWN, and the layer will degrade to a permanent
+  // WARNING regardless of the actual procedure — silently, no error.
+  // Use snake_case fact names in every regulatory_rule.criteria row.
+  const regulatoryRules = [
+    {
+      key: 'REG-DHA-PA-001',
+      category: 'PRE_AUTHORIZATION',
+      title: 'Conservative-care documentation for advanced imaging',
+      citation: 'DHA Clinical Documentation Standard, §4.2',
+      summary:
+        'Advanced imaging (CT/MRI) ordered with no conservative-treatment history on file is flagged for review.',
+      fullText:
+        'A prior-authorization request for CT or MRI imaging should be accompanied by documented ' +
+        'conservative-treatment history where clinically applicable, on file at the time of assessment.',
+      // Two-leaf `all` under PROHIBITION: only fires when BOTH leaves are true
+      // (the order IS advanced imaging AND lacks conservative care). Out-of-scope
+      // orders short-circuit on the scope leaf and are never misflagged.
+      criteria: JSON.stringify({
+        all: [
+          {
+            fact: 'procedure_code',          // snake_case — L2 raw fact bag
+            op: 'in',
+            value: ['70450', '70551', '73221', '73721'],
+            label: 'Advanced imaging procedure code',
+          },
+          {
+            fact: 'conservative_care_weeks', // snake_case — defaults to 0 when absent
+            op: 'lt',
+            value: 1,
+            label: 'No documented conservative-care period',
+          },
+        ],
+      }),
+      polarity: 'PROHIBITION',
+      // WARNING, not BLOCKING: the seeded clinical-doc rows carry no structured
+      // conservative_care_weeks value, so it defaults to 0 for every imaging
+      // order (idx 1, 4, 11) — this rule WILL fire on live re-assessment.
+      // WARNING routes to human review rather than denying, preserving the
+      // pre-recorded Approved decisions in rule_layer_result while still
+      // demonstrating that L2 can object (finding C7).
+      severity: 'WARNING',
+    },
+  ];
+
+  for (const r of regulatoryRules) {
+    await client.query(`
+      INSERT INTO regulatory_rule (
+        id, key, category, title, citation, summary, full_text,
+        criteria, polarity, severity, status, authority, custom, created_at, updated_at
+      ) VALUES (
+        gen_random_uuid(), $1, $2, $3, $4, $5, $6,
+        $7::jsonb, $8, $9, 'Active', 'DHA', false, NOW(), NOW()
+      )
+      ON CONFLICT (key) DO UPDATE SET
+        criteria = EXCLUDED.criteria, updated_at = NOW();
+    `, [r.key, r.category, r.title, r.citation, r.summary, r.fullText, r.criteria, r.polarity, r.severity]);
+    incCount('regulatory_rule');
+  }
+
+  console.log(`  + Seeded ${businessRules.length} business rules (L1), 1 Learned fixture (L3), and ${regulatoryRules.length} regulatory rules (L2).`);
+}
+
+// ============================================================================
 // [Step 4/8] Seed Prior Authorization (AuthorizationRequest, Rules, Documents, Reviews)
 // ============================================================================
 
 async function seedPriorAuth(client: PoolClient): Promise<void> {
   console.log('\n[Step 4/8] Seeding Prior Authorization requests, evaluations, and document requirements...');
 
-  // Only seed Prior Auth for service orders requiring pre-auth or explicitly modeling PA scenarios:
-  // 1, 3, 4, 10, 11, 12, 13, 14, 21
-  const paPatients = SYNTHETIC_PATIENTS.filter((p) => [1, 3, 4, 10, 11, 12, 13, 14, 21].includes(p.idx));
+  // Only seed Prior Auth for service orders requiring pre-auth or explicitly modeling PA scenarios.
+  // idx 18 (Conditional / within-cap PT) and idx 19 (ManualVerification PT) added per Fix 5.
+  const paPatients = SYNTHETIC_PATIENTS.filter((p) => [1, 3, 4, 10, 11, 12, 13, 14, 18, 19, 21].includes(p.idx));
 
   for (const p of paPatients) {
     const orderId = makeUuid(UUID_PREFIX.ORDER, p.idx);
     const authId = makeUuid(UUID_PREFIX.AUTH, p.idx);
 
+    // Fix 1 — review_status ∈ NotRequired|Pending|Accepted|Changed|Escalated (CHECK-constrained).
+    //          payer_decision ∈ Pending|Approved|PartiallyApproved|Denied|MoreInformationRequired.
+    //          'Completed' and 'NotRequired' (as payer_decision) are rejected at INSERT.
     let req = 'Required';
-    let reviewStatus = 'Completed';
+    let reviewStatus = 'Accepted';       // was 'Completed' — not a valid value, rejected at insert
     let payerDecision = 'Approved';
     let decisionCode: string | null = `AUTH-OK-${p.idx}00`;
     let expiresAt: string | null = '2026-10-31 23:59:59';
     let narrative = `Medical necessity demonstrated for ${p.fullName}. Clinical guidelines satisfy Tier-1 coverage criteria.`;
 
     if (p.idx === 10) { // Denied
+      reviewStatus = 'Accepted';         // reviewer accepted the agent's DENY recommendation
       payerDecision = 'Denied';
       decisionCode = 'DEN-MED-01';
       narrative = 'Documentation insufficient to substantiate medical necessity for early screening.';
     } else if (p.idx === 11) { // In-flight Pending
-      reviewStatus = 'Pending';
+      reviewStatus = 'Pending';          // still awaiting a human — WP-69 SLA clock is running
       payerDecision = 'Pending';
       decisionCode = null;
       expiresAt = null;
       narrative = 'Prior auth packet compiled and transmitted to payer. Awaiting payer medical director review.';
     } else if (p.idx === 12) { // Expired before use
+      reviewStatus = 'Accepted';
       payerDecision = 'Approved';
       decisionCode = 'AUTH-EXP-1200';
       expiresAt = '2026-07-01 00:00:00'; // Expired
       narrative = 'Previously approved but patient deferred surgery; expiration date elapsed.';
-    } else if (p.idx === 13) { // Not required
+    } else if (p.idx === 13) { // Not required — no auth is gated, so no reviewer decision is owed
       req = 'NotRequired';
-      reviewStatus = 'Completed';
-      payerDecision = 'NotRequired';
+      reviewStatus = 'NotRequired';      // valid: nothing for a human to decide
+      payerDecision = 'Pending';         // was 'NotRequired' — that is a REQUIREMENT value, not a
+                                          // PAYER DECISION value; rejected by the payer_decision CHECK
       decisionCode = 'AUTH-NOT-REQ';
       narrative = 'Procedure code classified as unrestricted outpatient care under current policy.';
     } else if (p.idx === 14) { // Approved after appeal
+      reviewStatus = 'Accepted';
       payerDecision = 'Approved';
       decisionCode = 'AUTH-OVERTURN-1400';
       narrative = 'Initial denial overturned following submission of comprehensive specialist second opinion.';
+    } else if (p.idx === 18) { // PT under the 6-session cap — Conditional, gate not triggered
+      req = 'Conditional';
+      reviewStatus = 'NotRequired';      // condition is satisfied — nothing for a human to decide yet
+      payerDecision = 'Pending';
+      decisionCode = 'AUTH-COND-MET';
+      expiresAt = null;
+      narrative = 'Physiotherapy session count (3) is within the 6-session cap; conditional gate not triggered.';
+    } else if (p.idx === 19) { // ManualVerification — payer-required telephone confirmation
+      req = 'ManualVerification';
+      reviewStatus = 'Escalated';        // held pending a recorded telephone confirmation
+      payerDecision = 'Pending';
+      decisionCode = 'AUTH-MANUAL-VERIFY';
+      expiresAt = null;
+      narrative = 'Payer policy requires telephone confirmation for this procedure — routed for manual verification, not a policy gap.';
     }
 
     // 1. AuthorizationRequest (1:1 with ServiceOrder)
@@ -764,32 +929,69 @@ async function seedPriorAuth(client: PoolClient): Promise<void> {
     `, [authId, TENANT_ID, orderId, req, reviewStatus, payerDecision, decisionCode, expiresAt, narrative]);
     incCount('authorization_request');
 
-    // 2. RuleLayerResult
-    await client.query(`
-      INSERT INTO rule_layer_result (
-        id, tenant_id, authorization_request_id, layer, outcome, source_register,
-        rule_key, reason, evaluated_at, created_at, updated_at
-      ) VALUES (
-        gen_random_uuid(), $1, $2, 'DETERMINISTIC_RULES', $3, 'DHA_CPT_POLICY',
-        'RULE-PRIOR-AUTH-001', $4, NOW(), NOW(), NOW()
-      )
-      ON CONFLICT (authorization_request_id, layer, source_register, rule_key) DO NOTHING;
-    `, [TENANT_ID, authId, payerDecision === 'Denied' ? 'DENIED' : 'APPROVED', narrative]);
-    incCount('rule_layer_result');
+    // 2. RuleLayerResult — Fix 2: one row per fired layer (WP-63/64/65).
+    //    layer  ∈ MedexaBusiness | Regulatory | Learned  (was 'DETERMINISTIC_RULES' — unrecognised,
+    //    outcome ∈ Pass | Fail | Warning                   ranked last and folded to Fail by precedence.ts)
+    const layerOutcome = payerDecision === 'Denied' ? 'Fail' : 'Pass';
+    const layerRows: Array<{ layer: string; sourceRegister: string; ruleKey: string }> = [
+      { layer: 'MedexaBusiness', sourceRegister: 'MEDEXA_HOUSE_RULES', ruleKey: 'MDX-PA-001' },
+      { layer: 'Regulatory',     sourceRegister: 'DHA_CPT_POLICY',     ruleKey: 'REG-DHA-PA-001' },
+    ];
+    for (const row of layerRows) {
+      await client.query(`
+        INSERT INTO rule_layer_result (
+          id, tenant_id, authorization_request_id, layer, outcome, source_register,
+          rule_key, reason, evaluated_at, created_at, updated_at
+        ) VALUES (
+          gen_random_uuid(), $1, $2, $3, $4, $5,
+          $6, $7, NOW(), NOW(), NOW()
+        )
+        ON CONFLICT (authorization_request_id, layer, source_register, rule_key) DO NOTHING;
+      `, [TENANT_ID, authId, row.layer, layerOutcome, row.sourceRegister, row.ruleKey, narrative]);
+      incCount('rule_layer_result');
+    }
 
-    // 3. DocumentRequirement
+    // 3. DocumentRequirement — Fix 6: vary state so WP-67 missing-documents list is exercised.
+    //    idx=10 (denied): Missing — the document that would have changed the answer.
+    //    idx=11 (pending): Requested — asked for, not yet received.
+    //    idx=12 (expired): Unavailable — patient never supplied before lapsing.
+    //    all others: Provided.
+    const docState =
+      p.idx === 10 ? 'Missing' :
+      p.idx === 11 ? 'Requested' :
+      p.idx === 12 ? 'Unavailable' :
+      'Provided';
+
     await client.query(`
       INSERT INTO document_requirement (
         id, tenant_id, authorization_request_id, label, kind, state, created_at, updated_at
       ) VALUES (
         gen_random_uuid(), $1, $2, 'Clinical Consultation Notes and Diagnostic Report',
-        'ClinicalNote', 'Provided', NOW(), NOW()
+        'ClinicalNote', $3, NOW(), NOW()
       );
-    `, [TENANT_ID, authId]);
+    `, [TENANT_ID, authId, docState]);
     incCount('document_requirement');
+
+    // 4. PreauthReview — Fix 7: the human action that produced reviewStatus (WP-69).
+    //    Skipped for reviewStatus = 'Pending' (PAT-011) and 'NotRequired' (PAT-013, PAT-018):
+    //    nothing has happened / nothing needs to happen.
+    if (reviewStatus !== 'Pending' && reviewStatus !== 'NotRequired') {
+      const decision =
+        reviewStatus === 'Escalated' ? 'Escalate' :
+        payerDecision === 'Denied'   ? 'Override' :
+        'Approve';
+      await client.query(`
+        INSERT INTO preauth_review (
+          id, tenant_id, authorization_request_id, actor_id, decision, rationale, reviewed_at, created_at, updated_at
+        ) VALUES (
+          gen_random_uuid(), $1, $2, $3, $4, $5, NOW(), NOW(), NOW()
+        );
+      `, [TENANT_ID, authId, REVIEWER_USER_ID, decision, narrative]);
+      incCount('preauth_review');
+    }
   }
 
-  console.log(`  + Seeded AuthorizationRequests, RuleEvaluations & DocumentRequirements.`);
+  console.log(`  + Seeded AuthorizationRequests, RuleLayerResults, DocumentRequirements & PreauthReviews.`);
 }
 
 // ============================================================================
@@ -824,8 +1026,10 @@ async function seedClaims(client: PoolClient): Promise<void> {
     let cpt = '99214';
     let icd = 'E11.9';
 
-    if ([1, 4].includes(p.idx)) {
+    if (p.idx === 1) {
       grossAed = 1800.00; netAed = 1600.00; patShareAed = 200.00; cpt = '70450'; icd = 'R07.9';
+    } else if (p.idx === 4) { // Multi-line case: Head CT (1600) + Consultation (200) = 1800 net
+      grossAed = 2000.00; netAed = 1800.00; patShareAed = 200.00; cpt = '70450'; icd = 'R07.9';
     } else if (p.idx === 3) {
       grossAed = 4800.00; netAed = 4500.00; patShareAed = 300.00; cpt = '29881'; icd = 'S83.512A';
     } else if ([10, 21].includes(p.idx)) {
@@ -834,6 +1038,8 @@ async function seedClaims(client: PoolClient): Promise<void> {
       grossAed = 800.00; netAed = 750.00; patShareAed = 50.00; cpt = '99214'; icd = 'I10';
     } else if (p.idx === 22) {
       grossAed = 1500.00; netAed = 1400.00; patShareAed = 100.00; cpt = '70450'; icd = 'M54.5';
+    } else if (p.idx === 28) {
+      grossAed = 850.00; netAed = 800.00; patShareAed = 50.00; cpt = '99214'; icd = 'E11.9';
     } else if (p.idx === 30) {
       grossAed = 1750.00; netAed = 1600.00; patShareAed = 150.00; cpt = '43239'; icd = 'K21.9';
     }
@@ -884,7 +1090,8 @@ async function seedClaims(client: PoolClient): Promise<void> {
     `, [diagId, TENANT_ID, caseId, encId, icd]);
     incCount('diagnosis');
 
-    // 3. ServiceLine
+    // 3. ServiceLine (Line 1)
+    const line1Net = p.idx === 4 ? 1600.00 : netAed;
     await client.query(`
       INSERT INTO service_line (
         id, tenant_id, case_id, encounter_id, activity_id, code, code_system, description,
@@ -894,8 +1101,24 @@ async function seedClaims(client: PoolClient): Promise<void> {
         1, $7, $7, $8, false, true, NOW(), NOW()
       )
       ON CONFLICT (id) DO UPDATE SET net_aed = EXCLUDED.net_aed, requested_amount_aed = EXCLUDED.requested_amount_aed, updated_at = NOW();
-    `, [lineId, TENANT_ID, caseId, encId, `ACT-${p.idx}01`, cpt, netAed, CLINICIAN_USER_ID]);
+    `, [lineId, TENANT_ID, caseId, encId, `ACT-${p.idx}01`, cpt, line1Net, CLINICIAN_USER_ID]);
     incCount('service_line');
+
+    // For PAT-004, add secondary ServiceLine ACT-402 (Office consultation) which is omitted in ERA (triggers MISSING_REMIT_LINE exception)
+    if (p.idx === 4) {
+      const line2Id = makeUuid(UUID_PREFIX.LINE, 402);
+      await client.query(`
+        INSERT INTO service_line (
+          id, tenant_id, case_id, encounter_id, activity_id, code, code_system, description,
+          quantity, net_aed, requested_amount_aed, clinician_id, auth_required, doc_ready, created_at, updated_at
+        ) VALUES (
+          $1, $2, $3, $4, 'ACT-402', '99213', 'CPT', 'Office outpatient consultation, established low complexity',
+          1, 200.00, 200.00, $5, false, true, NOW(), NOW()
+        )
+        ON CONFLICT (id) DO UPDATE SET net_aed = EXCLUDED.net_aed, requested_amount_aed = EXCLUDED.requested_amount_aed, updated_at = NOW();
+      `, [line2Id, TENANT_ID, caseId, encId, CLINICIAN_USER_ID]);
+      incCount('service_line');
+    }
 
     // 4. ClaimSubmission
     const claimId = `CLM-2026-${p.idx.toString().padStart(4, '0')}`;
@@ -996,7 +1219,7 @@ async function seedRemittance(client: PoolClient): Promise<void> {
       if (p.idx === 4) { // Partial payment (Variance)
         paidAed = 1000.00;
         varianceAed = 600.00;
-        matchStatus = 'VARIANCE';
+        matchStatus = 'UNDERPAID';
         adjReason = 'CO-45: Contractual fee schedule cap reduction';
       } else {
         paidAed = 1600.00;
@@ -1006,24 +1229,24 @@ async function seedRemittance(client: PoolClient): Promise<void> {
     } else if (p.idx === 2) {
       netAed = 350.00; paidAed = 350.00;
     } else if (p.idx === 20) {
-      netAed = 750.00; paidAed = 0.00; varianceAed = 750.00; denialCode = 'PR-27'; matchStatus = 'DENIED'; adjReason = 'PR-27: Coverage expired';
+      netAed = 750.00; paidAed = 0.00; varianceAed = 750.00; denialCode = 'PR-27'; matchStatus = 'UNDERPAID'; adjReason = 'PR-27: Coverage expired';
     } else if (p.idx === 21) {
-      netAed = 2200.00; paidAed = 0.00; varianceAed = 2200.00; denialCode = 'CO-50'; matchStatus = 'DENIED'; adjReason = 'CO-50: Medical necessity';
+      netAed = 2200.00; paidAed = 0.00; varianceAed = 2200.00; denialCode = 'CO-50'; matchStatus = 'UNDERPAID'; adjReason = 'CO-50: Medical necessity';
     } else if (p.idx === 22) {
-      netAed = 1400.00; paidAed = 0.00; varianceAed = 1400.00; denialCode = 'CO-252'; matchStatus = 'DENIED'; adjReason = 'CO-252: Missing records';
+      netAed = 1400.00; paidAed = 0.00; varianceAed = 1400.00; denialCode = 'CO-252'; matchStatus = 'UNDERPAID'; adjReason = 'CO-252: Missing records';
     } else if (p.idx === 23) {
-      netAed = 900.00; paidAed = 0.00; varianceAed = 900.00; denialCode = 'CO-29'; matchStatus = 'DENIED'; adjReason = 'CO-29: Timely filing limit';
+      netAed = 900.00; paidAed = 0.00; varianceAed = 900.00; denialCode = 'CO-29'; matchStatus = 'UNDERPAID'; adjReason = 'CO-29: Timely filing limit';
     } else if (p.idx === 24) {
-      netAed = 1100.00; paidAed = 0.00; varianceAed = 1100.00; denialCode = 'CO-4'; matchStatus = 'DENIED'; adjReason = 'CO-4: Modifier inconsistent';
+      netAed = 1100.00; paidAed = 0.00; varianceAed = 1100.00; denialCode = 'CO-4'; matchStatus = 'UNDERPAID'; adjReason = 'CO-4: Modifier inconsistent';
     } else if (p.idx === 25) {
-      netAed = 550.00; paidAed = 0.00; varianceAed = 550.00; denialCode = 'CO-18'; matchStatus = 'DENIED'; adjReason = 'CO-18: Duplicate submission';
-    } else if (p.idx === 28) { // Overpayment / Takeback
-      netAed = 750.00; paidAed = 800.00; varianceAed = -50.00; matchStatus = 'VARIANCE'; adjReason = 'OVERPAYMENT_RECOVERY: Supplemental incentive payment';
+      netAed = 550.00; paidAed = 0.00; varianceAed = 550.00; denialCode = 'CO-18'; matchStatus = 'UNDERPAID'; adjReason = 'CO-18: Duplicate submission';
+    } else if (p.idx === 28) { // Contractual write-off adjustment
+      netAed = 800.00; paidAed = 750.00; varianceAed = 50.00; matchStatus = 'UNDERPAID'; adjReason = 'CO-45: Contractual fee schedule adjustment written off per policy';
     } else if (p.idx === 29) { // In-flight unprocessed ERA
       parseStatus = 'PENDING';
       matchStatus = 'UNMATCHED';
     } else if (p.idx === 30) {
-      netAed = 1600.00; paidAed = 0.00; varianceAed = 1600.00; denialCode = 'CO-50'; matchStatus = 'DENIED'; adjReason = 'CO-50: Medical necessity';
+      netAed = 1600.00; paidAed = 0.00; varianceAed = 1600.00; denialCode = 'CO-50'; matchStatus = 'UNDERPAID'; adjReason = 'CO-50: Medical necessity';
     }
 
     const payRef = `ERA-2026-${p.idx.toString().padStart(4, '0')}`;
@@ -1073,7 +1296,13 @@ async function seedRemittance(client: PoolClient): Promise<void> {
         $1, $2, $3, $4, '99214', $5, $6,
         $7, $8, $9, $10, $11, NOW()
       )
-      ON CONFLICT (id) DO NOTHING;
+      ON CONFLICT (id) DO UPDATE SET
+        net_aed = EXCLUDED.net_aed,
+        payment_amount_aed = EXCLUDED.payment_amount_aed,
+        variance_aed = EXCLUDED.variance_aed,
+        denial_code = EXCLUDED.denial_code,
+        status = EXCLUDED.status,
+        adjustment_reason = EXCLUDED.adjustment_reason;
     `, [
       remitLineId, TENANT_ID, remitId, `ACT-${p.idx}01`, netAed, paidAed,
       varianceAed, denialCode, matchStatus, lineId, adjReason,
@@ -1205,12 +1434,11 @@ async function seedReconciliation(client: PoolClient): Promise<void> {
   console.log('\n[Step 8/8] Seeding Reconciliation, Variances, and Recon Exceptions...');
 
   // Reconciliation records:
-  // 1: Matched / Closed (Journey 1)
-  // 2: Matched / Closed
-  // 3: Matched / Closed
-  // 4: Unmatched / Variance Flagged / Active Dispute (Journey 4)
-  // 28: Written off variance
-  const reconPatients = SYNTHETIC_PATIENTS.filter((p) => [1, 2, 3, 4, 28].includes(p.idx));
+  // 1, 2, 3: MATCHED (reconciled in full)
+  // 4: UNDERPAID (active underpayment dispute + missing remit line exception)
+  // 21: UNDERPAID -> RECOVERED (overturned appeal recovered in reconciliation)
+  // 28: UNDERPAID -> WRITTEN_OFF (contractual discount written off)
+  const reconPatients = SYNTHETIC_PATIENTS.filter((p) => [1, 2, 3, 4, 21, 28].includes(p.idx));
 
   for (const p of reconPatients) {
     const caseId = makeUuid(UUID_PREFIX.CASE, p.idx);
@@ -1224,15 +1452,19 @@ async function seedReconciliation(client: PoolClient): Promise<void> {
     let billedAed = 1600.00;
     let paidAed = 1600.00;
     let varAed = 0.00;
-    let reconStatus = 'CLOSED';
+    let reconStatus = 'MATCHED';
     let investStatus = 'NONE';
+    let postedAt: Date | null = new Date();
 
-    if (p.idx === 4) { // Active dispute variance
-      billedAed = 1600.00; paidAed = 1000.00; varAed = 600.00;
-      reconStatus = 'VARIANCE'; investStatus = 'IN_PROGRESS';
-    } else if (p.idx === 28) { // Written off
-      billedAed = 750.00; paidAed = 800.00; varAed = -50.00;
-      reconStatus = 'CLOSED'; investStatus = 'NONE';
+    if (p.idx === 4) { // Active dispute variance + missing line exception
+      billedAed = 1800.00; paidAed = 1000.00; varAed = 800.00;
+      reconStatus = 'UNDERPAID'; investStatus = 'OPEN'; postedAt = null;
+    } else if (p.idx === 21) { // Overturned appeal recovered in reconciliation
+      billedAed = 2200.00; paidAed = 0.00; varAed = 2200.00;
+      reconStatus = 'UNDERPAID'; investStatus = 'RESOLVED'; postedAt = new Date();
+    } else if (p.idx === 28) { // Contractual write-off
+      billedAed = 800.00; paidAed = 750.00; varAed = 50.00;
+      reconStatus = 'UNDERPAID'; investStatus = 'RESOLVED'; postedAt = new Date();
     } else if (p.idx === 3) {
       billedAed = 4500.00; paidAed = 4500.00;
     } else if (p.idx === 2) {
@@ -1246,20 +1478,23 @@ async function seedReconciliation(client: PoolClient): Promise<void> {
         variance_aed, status, remittance_id, investigation_status, posted_at, created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7,
-        $8, $9, $10, $11, NOW(), NOW(), NOW()
+        $8, $9, $10, $11, $12, NOW(), NOW()
       )
       ON CONFLICT (id) DO UPDATE SET
         status = EXCLUDED.status,
+        billed_aed = EXCLUDED.billed_aed,
+        paid_aed = EXCLUDED.paid_aed,
         variance_aed = EXCLUDED.variance_aed,
         investigation_status = EXCLUDED.investigation_status,
+        posted_at = EXCLUDED.posted_at,
         updated_at = NOW();
     `, [
       reconId, TENANT_ID, caseId, claimId, p.payerId, billedAed, paidAed,
-      varAed, reconStatus, remitId, investStatus,
+      varAed, reconStatus, remitId, investStatus, postedAt,
     ]);
     incCount('reconciliation');
 
-    // 2. Variance record (for PAT-004 and PAT-028)
+    // 2. Variance record (for PAT-004, PAT-021, and PAT-028)
     if (p.idx === 4) {
       await client.query(`
         INSERT INTO variance (
@@ -1267,24 +1502,59 @@ async function seedReconciliation(client: PoolClient): Promise<void> {
           amount_aed, reason_code, reason, status, owner_id, created_at, updated_at
         ) VALUES (
           $1, $2, $3, $4, $5,
-          600.00, 'UNDERPAYMENT', 'Payer applied non-contracted CO-45 discount; clinical appeal under active dispute',
-          'UNDER_REVIEW', $6, NOW(), NOW()
+          600.00, 'GENUINE_UNDERPAYMENT', 'Payer applied non-contracted CO-45 discount; clinical appeal under active dispute',
+          'INVESTIGATING', $6, NOW(), NOW()
         )
-        ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, updated_at = NOW();
+        ON CONFLICT (id) DO UPDATE SET
+          amount_aed = EXCLUDED.amount_aed,
+          reason_code = EXCLUDED.reason_code,
+          status = EXCLUDED.status,
+          updated_at = NOW();
       `, [varId, TENANT_ID, reconId, remitLineId, lineId, REVIEWER_USER_ID]);
       incCount('variance');
 
-      // Also create a ReconException
+      // Clean up legacy invalid recon_exceptions if present
+      await client.query(`DELETE FROM recon_exception WHERE kind = 'PAYMENT_MISMATCH';`);
+
+      // Create ReconException: Missing remit line ACT-402 gating automated posting per WP-86
+      const line2Id = makeUuid(UUID_PREFIX.LINE, 402);
+      const excId = makeUuid(UUID_PREFIX.EXCEPTION, p.idx);
       await client.query(`
         INSERT INTO recon_exception (
           id, tenant_id, reconciliation_id, kind, activity_id, service_line_id,
-          remit_line_id, status, created_at, updated_at
+          remit_line_id, status, resolution_notes, created_at, updated_at
         ) VALUES (
-          gen_random_uuid(), $1, $2, 'PAYMENT_MISMATCH', 'ACT-401', $3,
-          $4, 'OPEN', NOW(), NOW()
-        );
-      `, [TENANT_ID, reconId, lineId, remitLineId]);
+          $1, $2, $3, 'MISSING_REMIT_LINE', 'ACT-402', $4,
+          NULL, 'OPEN', 'Billed consultation service line omitted by payer ERA payload', NOW(), NOW()
+        )
+        ON CONFLICT (id) DO UPDATE SET
+          kind = EXCLUDED.kind,
+          activity_id = EXCLUDED.activity_id,
+          status = EXCLUDED.status,
+          resolution_notes = EXCLUDED.resolution_notes,
+          updated_at = NOW();
+      `, [excId, TENANT_ID, reconId, line2Id]);
       incCount('recon_exception');
+    } else if (p.idx === 21) {
+      const appealId = makeUuid(UUID_PREFIX.APPEAL, 21);
+      await client.query(`
+        INSERT INTO variance (
+          id, tenant_id, reconciliation_id, remit_line_id, service_line_id,
+          amount_aed, reason_code, reason, status, resolved_aed, resolved_at,
+          routed_to_appeal, appeal_id, owner_id, created_at, updated_at
+        ) VALUES (
+          $1, $2, $3, $4, $5,
+          2200.00, 'GENUINE_UNDERPAYMENT', 'Medical necessity denial successfully overturned on appeal with histological biopsy evidence',
+          'RECOVERED', 2200.00, NOW(),
+          true, $6, $7, NOW(), NOW()
+        )
+        ON CONFLICT (id) DO UPDATE SET
+          status = EXCLUDED.status,
+          resolved_aed = EXCLUDED.resolved_aed,
+          resolved_at = EXCLUDED.resolved_at,
+          updated_at = NOW();
+      `, [varId, TENANT_ID, reconId, remitLineId, lineId, appealId, REVIEWER_USER_ID]);
+      incCount('variance');
     } else if (p.idx === 28) {
       await client.query(`
         INSERT INTO variance (
@@ -1292,10 +1562,15 @@ async function seedReconciliation(client: PoolClient): Promise<void> {
           amount_aed, reason_code, reason, status, resolved_aed, resolved_at, created_at, updated_at
         ) VALUES (
           $1, $2, $3, $4, $5,
-          50.00, 'CONTRACTUAL_DISCOUNT', 'Contractual fee adjustment written off per financial tolerance rules',
+          50.00, 'CONTRACTUAL_WRITE_OFF', 'Contractual fee adjustment written off per financial tolerance rules',
           'WRITTEN_OFF', 50.00, NOW(), NOW(), NOW()
         )
-        ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, updated_at = NOW();
+        ON CONFLICT (id) DO UPDATE SET
+          amount_aed = EXCLUDED.amount_aed,
+          reason_code = EXCLUDED.reason_code,
+          status = EXCLUDED.status,
+          resolved_aed = EXCLUDED.resolved_aed,
+          updated_at = NOW();
       `, [varId, TENANT_ID, reconId, remitLineId, lineId]);
       incCount('variance');
     }
@@ -1339,6 +1614,9 @@ async function main() {
     // 3. Clinical Documentation
     await seedClinicalDocs(client);
 
+    // 3.5. Rules Engine Corpus (L1 business rules, L2 regulatory rules) — Fix 4
+    await seedRulesEngineCorpus(client);
+
     // 4. Prior Authorization
     await seedPriorAuth(client);
 
@@ -1373,7 +1651,7 @@ async function main() {
     console.log('  [X] Claim: Clean Paid, Partial Paid, Multi-Denials, Draft Scrubbing In-Flight, Resubmission');
     console.log('  [X] Remittance: Full Paid (era_meta), Partial Paid, Zero-Pay Denied, Overpayment, In-Flight ERA');
     console.log('  [X] Denial/Appeal: All 6 Taxonomy Categories, Overturned Appeal, Upheld Appeal, Actionable Denial');
-    console.log('  [X] Reconciliation: Matched/Closed, Variance Flagged, Written Off, Active Dispute');
+    console.log('  [X] Reconciliation: MATCHED (Reconciled), UNDERPAID (Variance/Dispute), Written Off, Recovered Overturn, Missing Line Exception Gate');
     console.log('\n================================================================\n');
   } catch (err) {
     console.error('\n[FATAL] Seeding RCM mock data failed:');
