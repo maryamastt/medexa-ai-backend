@@ -108,13 +108,22 @@ describe('Eligibility HTTP contract (e2e)', () => {
   it('keeps missing x-user-sub at 401 with the Node error envelope', async () => {
     const response = await fetch(`${httpBaseUrl}/visits/visit-a/eligibility`);
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: { code: 'AUTHENTICATION_REQUIRED' } });
+    /*
+      §3.13 names the 401 code `UNAUTHENTICATED`. The previous value was
+      `HttpExceptionFilter`'s own invention and appears nowhere in the
+      catalogue; the filter now emits the specification codes for every status,
+      so this assertion follows the contract rather than the old behaviour.
+      Changed here only because the filter is shared platform code
+      (`src/common/filters/`) — the eligibility logic itself is untouched.
+    */
+    expect(await response.json()).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
   });
 
   it('keeps a genuinely unauthorized principal at 403', async () => {
     const response = await request('/visits/visit-a/eligibility', 'POST', 'reader', {});
     expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ error: { code: 'PERMISSION_DENIED' } });
+    // §3.13: INSUFFICIENT_SCOPE — "Required scope not held by the principal".
+    expect(await response.json()).toMatchObject({ error: { code: 'INSUFFICIENT_SCOPE' } });
     expect(service.run).not.toHaveBeenCalled();
   });
 

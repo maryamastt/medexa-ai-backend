@@ -38,3 +38,52 @@ describe('preauthToClaimResponse (WP-68)', () => {
     );
   });
 });
+
+/**
+ * The draft and the payer's answer are different documents that share a FHIR
+ * resource type. §5.6 gives `.../response` to the second and requires a 404
+ * while none exists; this module served the first there and never 404'd, so a
+ * conforming client could read an agent recommendation as a payer commitment —
+ * and act on it by releasing a service whose cost is then already incurred.
+ */
+describe('ClaimResponseDraftService — draft vs payer response (§5.6, WP-47/WP-68)', () => {
+  function serviceWith(payerDecision: string) {
+    const { ClaimResponseDraftService } = jest.requireActual<
+      typeof import('./claim-response-draft.service')
+    >('./claim-response-draft.service');
+
+    const svc = new ClaimResponseDraftService({ enabled: true } as never);
+    jest.spyOn(svc, 'build').mockResolvedValue({
+      draft: true,
+      serviceOrderId: 'order-1',
+      authorizationRequestId: 'auth-1',
+      reviewStatus: 'Pending',
+      payerDecision,
+      claimResponse: { resourceType: 'ClaimResponse' },
+      validation: { valid: true },
+    } as never);
+    return svc;
+  }
+
+  it('404s while the payer has not answered', async () => {
+    await expect(
+      serviceWith('Pending').payerResponse('ten-1', 'order-1'),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('returns the decision once the payer has answered', async () => {
+    const result = await serviceWith('PartiallyApproved').payerResponse(
+      'ten-1',
+      'order-1',
+    );
+
+    expect(result.draft).toBe(false);
+    // Wire form per §5.6 — PARTIAL, not the stored PartiallyApproved.
+    expect(result.outcome).toBe('PARTIAL');
+  });
+
+  it('still folds a pre-§3.5 stored value', async () => {
+    const result = await serviceWith('Partial').payerResponse('ten-1', 'order-1');
+    expect(result.outcome).toBe('PARTIAL');
+  });
+});

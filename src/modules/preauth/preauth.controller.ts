@@ -11,16 +11,18 @@ import {
   Query,
   UseInterceptors,
 } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
   buildEligibilityPreauthHandoff,
 } from '../../common/contracts/eligibility-preauth-handoff';
 import type { Principal } from '../../common/auth/principal';
 import { Scope } from '../../common/auth/scopes';
-import { RequireScopes } from '../../common/decorators/authz.decorator';
+import { RequireAnyScope, RequireScopes } from '../../common/decorators/authz.decorator';
 import { CurrentPrincipal } from '../../common/decorators/current-principal.decorator';
+import { ETagInterceptor } from './interceptors/etag.interceptor';
 import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
 import { AssessPreauthDto } from './dto/assess.dto';
+import { AttachDocumentDto } from './dto/attach-document.dto';
 import { ActivityRunDto, AgentRunDto } from './dto/agent-run.dto';
 import { EligibilityPreauthHandoffDto } from './dto/handoff.dto';
 import { ReviewDecisionDto } from './dto/review.dto';
@@ -47,6 +49,7 @@ import { actorOf } from './audit-actor';
  */
 @ApiTags('preauth')
 @Controller('preauth')
+@UseInterceptors(ETagInterceptor)
 export class PreauthController {
   constructor(private readonly preauth: PreauthService) {}
 
@@ -59,15 +62,30 @@ export class PreauthController {
 
   @Get('queue')
   @RequireScopes(Scope.PREAUTH_READ)
-  @ApiOperation({ summary: 'Pre-auth work queue (order-scoped authorizations)' })
+  @ApiOperation({
+    summary: 'Pre-auth work queue (order-scoped authorizations)',
+    description:
+      'Cursor-paginated per API Spec §3.4. Page until `hasMore` is false, ' +
+      'passing the `nextCursor` from the previous response; do not construct or ' +
+      'decode the cursor. Omitting `limit` returns 25, and a value above 100 ' +
+      'is rejected rather than clamped.',
+  })
+  @ApiQuery({ name: 'limit', required: false, description: 'Page size (default 25, max 100)' })
+  @ApiQuery({ name: 'cursor', required: false, description: 'Opaque cursor from nextCursor' })
+  @ApiQuery({ name: 'reviewStatus', required: false })
+  @ApiQuery({ name: 'includeNeedsAssess', required: false })
   queue(
     @CurrentPrincipal() principal: Principal,
     @Query('reviewStatus') reviewStatus?: string,
     @Query('includeNeedsAssess') includeNeedsAssess?: string,
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
   ) {
     return this.preauth.listQueue(principal.tenantId, {
       reviewStatus: reviewStatus?.trim() || undefined,
       includeNeedsAssess: includeNeedsAssess !== '0',
+      limit,
+      cursor: cursor?.trim() || undefined,
     });
   }
 
@@ -111,14 +129,61 @@ export class PreauthController {
     return this.preauth.getHistory(principal.tenantId, serviceOrderId);
   }
 
+  /**
+   * The payer's decision — API Spec §5.6.
+   *
+   * This route previously served the WP-68 *draft*, which is the agent's own
+   * recommendation and not a payer commitment. A client reading an `Approve`
+   * draft from an address the contract reserves for the payer's answer would
+   * conclude a service had been authorised when nothing had been transmitted —
+   * and a released service is a cost already incurred. The draft moved to
+   * `.../response/draft`; this address now 404s until a decision arrives.
+   */
   @Get('orders/:serviceOrderId/response')
   @RequireScopes(Scope.PREAUTH_READ)
-  @ApiOperation({ summary: 'Draft FHIR ClaimResponse (WP-68) before payer decision' })
+  @ApiOperation({
+    summary: "The payer's decision as a canonical ClaimResponse (WP-47)",
+    description:
+      '404 while the payer has not answered. For the drafted recommendation, ' +
+      'read `.../response/draft`.',
+  })
   claimResponse(
     @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
     @CurrentPrincipal() principal: Principal,
   ) {
     return this.preauth.getClaimResponse(principal.tenantId, serviceOrderId);
+  }
+
+  @Get('orders/:serviceOrderId/response/draft')
+  @RequireScopes(Scope.PREAUTH_READ)
+  @ApiOperation({ summary: 'Draft FHIR ClaimResponse (WP-68) before payer decision' })
+  claimResponseDraft(
+    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
+    @CurrentPrincipal() principal: Principal,
+  ) {
+    return this.preauth.getClaimResponseDraft(principal.tenantId, serviceOrderId);
+  }
+
+  /** Attach a document to close a gap — §5.6. Mirrors the canonical route. */
+  @Post('orders/:serviceOrderId/documents')
+  @RequireScopes(Scope.PREAUTH_WRITE)
+  @UseInterceptors(IdempotencyInterceptor)
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Attach a document to a named requirement, then re-assess' })
+  @ApiHeader({ name: 'Idempotency-Key', required: false })
+  attachDocument(
+    @Param('serviceOrderId', ParseUUIDPipe) serviceOrderId: string,
+    @Body() dto: AttachDocumentDto,
+    @CurrentPrincipal() principal: Principal,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.preauth.attachDocument(
+      principal.tenantId,
+      serviceOrderId,
+      dto,
+      actorOf(principal),
+      idempotencyKey,
+    );
   }
 
   @Post('orders/:serviceOrderId/assess')
@@ -231,7 +296,7 @@ export class PreauthController {
    * the only irreversible, outward-facing action in the module.
    */
   @Post('orders/:serviceOrderId/submit')
-  @RequireScopes(Scope.PREAUTH_SUBMIT)
+  @RequireAnyScope(Scope.SUBMISSION_SUBMIT, Scope.PREAUTH_SUBMIT)
   @UseInterceptors(IdempotencyInterceptor)
   @ApiOperation({ summary: 'Submit preauth packet (requires a recorded human approval)' })
   submit(

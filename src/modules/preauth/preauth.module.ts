@@ -40,8 +40,10 @@ import { OperationRegistryService } from './services/operation-registry.service'
 import { PreauthOperationService } from './services/preauth-operation.service';
 import { AssessmentHistoryService } from './services/assessment-history.service';
 import { ClaimResponseDraftService } from './services/claim-response-draft.service';
+import { DocumentAttachService } from './services/document-attach.service';
 import { PreauthMetricsService } from './services/preauth-metrics.service';
 import { ReviewSlaWorker } from './services/review-sla.worker';
+import { ETagInterceptor } from './interceptors/etag.interceptor';
 import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
 
 /**
@@ -92,10 +94,12 @@ import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
     OutboxPublisher,
     CalibrationService,
     IdempotencyInterceptor,
+    ETagInterceptor,
     PreauthOperationService,
     OperationRegistryService,
     AssessmentHistoryService,
     ClaimResponseDraftService,
+    DocumentAttachService,
     PreauthMetricsService,
     ReviewSlaWorker,
   ],

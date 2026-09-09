@@ -131,29 +131,36 @@ export class DecisionService {
     }
 
     if (
-      (decision === PayerDecision.APPROVED || decision === PayerDecision.PARTIAL) &&
+      (decision === PayerDecision.APPROVED ||
+        decision === PayerDecision.PARTIALLY_APPROVED) &&
       !input.authorizationNumber?.trim()
     ) {
       throw new UnprocessableEntityException(
-        'authorizationNumber required for Approved/Partial decisions',
+        'authorizationNumber required for Approved/PartiallyApproved decisions',
       );
     }
 
-    const reviewStatus =
-      decision === PayerDecision.APPROVED || decision === PayerDecision.PARTIAL
-        ? ReviewStatus.APPROVED
-        : decision === PayerDecision.DENIED
-          ? ReviewStatus.REJECTED
-          : decision === PayerDecision.MORE_INFO
-            ? ReviewStatus.PENDING
-            : auth.reviewStatus;
+    /*
+      ── The payer does not get to rewrite what the human did ─────────────────
+      This block previously set `reviewStatus` from the payer's answer: an
+      approval overwrote it with `Approved`, a denial with `Rejected`. That is
+      the status collapse LLD §3.3.4 exists to prevent, and it destroyed
+      evidence rather than merely mislabelling it — once a payer denied, the
+      record no longer showed whether a human had accepted the agent's
+      recommendation or overridden it, which is the exact comparison the
+      divergence loop (WP-112) and the Group N audit spine are built on. A
+      reviewer who correctly approved a request the payer then denied would be
+      recorded as having rejected it.
 
+      The three axes are independent by design: `reviewStatus` is what the human
+      did, `payerDecision` is what the payer returned, `submissionStatus` is
+      where the packet is. A decision ingest is evidence about exactly one of
+      them, and touches only that one plus the transport lifecycle.
+    */
     const submissionStatus =
-      decision === PayerDecision.MORE_INFO
-        ? SubmissionStatus.MORE_INFO
-        : auth.submissionStatus === SubmissionStatus.SUBMITTED
-          ? SubmissionStatus.ACKNOWLEDGED
-          : auth.submissionStatus;
+      auth.submissionStatus === SubmissionStatus.SUBMITTED
+        ? SubmissionStatus.ACKNOWLEDGED
+        : auth.submissionStatus;
 
     const event = makeDomainEvent(
       'preauth.decided',
@@ -181,7 +188,6 @@ export class DecisionService {
           where: { id: auth.id, version: auth.version },
           data: {
             payerDecision: decision,
-            reviewStatus,
             submissionStatus,
             /*
               The validator must move when the state does. Previously a decision
@@ -272,23 +278,36 @@ export class DecisionService {
   }
 }
 
+/**
+ * Fold every form a payer decision arrives in onto the LLD §3.5 stored value.
+ *
+ * Three vocabularies legitimately reach this function and all three must keep
+ * working, because a payer decision can arrive from an adapter, an operator, or
+ * a replayed event written by an older deployment:
+ *
+ *   · the API wire form (§5.6 `PARTIAL`, `MORE_INFORMATION_REQUIRED`)
+ *   · the LLD stored form (`PartiallyApproved`, `MoreInformationRequired`)
+ *   · the pre-§3.5 form this module used to store (`Partial`, `MoreInfo`)
+ *
+ * Matching is case-insensitive on a separator-stripped key, so `MORE_INFO`,
+ * `more-info` and `MoreInfo` all land on one value without enumerating the
+ * cross-product. An unrecognised input is returned unchanged and is then
+ * rejected by `canTransitionPayerDecision`, which is the right place for that
+ * refusal: silently coercing an unknown payer verdict to `Pending` would report
+ * an answer we never received.
+ */
 function normalizePayerDecision(raw: string): string {
+  const key = raw.replace(/[_\-\s]/g, '').toLowerCase();
   const map: Record<string, string> = {
-    approved: PayerDecision.APPROVED,
-    APPROVED: PayerDecision.APPROVED,
-    Approved: PayerDecision.APPROVED,
-    denied: PayerDecision.DENIED,
-    DENIED: PayerDecision.DENIED,
-    Denied: PayerDecision.DENIED,
-    partial: PayerDecision.PARTIAL,
-    PARTIAL: PayerDecision.PARTIAL,
-    Partial: PayerDecision.PARTIAL,
-    more_info: PayerDecision.MORE_INFO,
-    MORE_INFO: PayerDecision.MORE_INFO,
-    MoreInfo: PayerDecision.MORE_INFO,
     pending: PayerDecision.PENDING,
-    PENDING: PayerDecision.PENDING,
-    Pending: PayerDecision.PENDING,
+    approved: PayerDecision.APPROVED,
+    approve: PayerDecision.APPROVED,
+    partial: PayerDecision.PARTIALLY_APPROVED,
+    partiallyapproved: PayerDecision.PARTIALLY_APPROVED,
+    denied: PayerDecision.DENIED,
+    deny: PayerDecision.DENIED,
+    moreinfo: PayerDecision.MORE_INFORMATION_REQUIRED,
+    moreinformationrequired: PayerDecision.MORE_INFORMATION_REQUIRED,
   };
-  return map[raw] ?? map[raw.replace(/_/g, '')] ?? raw;
+  return map[key] ?? raw;
 }

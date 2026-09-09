@@ -15,7 +15,11 @@ import {
   type PreauthReviewSlaBreachedPayload,
 } from '../../../common/contracts/domain-events';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
-import { ReviewStatus, SubmissionStatus } from '../constants/preauth-enums';
+import {
+  REVIEW_STATES_AWAITING_HUMAN,
+  ReviewStatus,
+  SubmissionStatus,
+} from '../constants/preauth-enums';
 import {
   PREAUTH_SLA_SYSTEM_ACTOR_ID,
   SLA_ESCALATION_RATIONALE,
@@ -377,7 +381,7 @@ export class PreauthReviewService {
     const rows = await db.db.authorizationRequest.findMany({
       where: {
         deletedAt: null,
-        reviewStatus: { in: [ReviewStatus.PENDING, ReviewStatus.IN_REVIEW] },
+        reviewStatus: { in: [...REVIEW_STATES_AWAITING_HUMAN] },
         submissionStatus: { not: SubmissionStatus.SUBMITTED },
         ...(input?.tenantId ? { tenantId: input.tenantId } : {}),
       },
@@ -517,10 +521,33 @@ export class PreauthReviewService {
  * adding a `ReviewAction` without deciding its resulting status is a compile
  * error instead of a silent fallthrough.
  */
+/**
+ * Reviewer action → LLD §3.5 `ReviewStatus`.
+ *
+ * ── The collapse this table used to encode ─────────────────────────────────
+ * `APPROVE` and `OVERRIDE` both mapped to `Approved`. Two different things a
+ * human can do — accept the agent's recommendation, or replace it — were stored
+ * as the same fact, so nothing downstream could tell them apart.
+ *
+ * That is not a labelling nicety. SOW Group N names six contract dimensions
+ * that are "never collapsed", the first two being *what the AI recommended* and
+ * *what the human did*; WP-133 gives Override its own status (`Changed`) and its
+ * own mandatory resolution category precisely so the divergence loop (WP-112)
+ * can mine disagreements into L3 learned rules. An override recorded as an
+ * approval is a disagreement that never happened: the agent's accuracy is
+ * overstated, the graduation gate (WP-163, assist ≥ 88% / autonomous ≥ 96%)
+ * measures against a corrupted denominator, and the rule that should have been
+ * learned never is.
+ *
+ * `REJECT` folds onto `Changed` for the same reason it has no §3.5 value of its
+ * own: a reviewer refusing the recommendation *is* replacing it. The
+ * distinction that matters is carried by the resolution category, not by a
+ * fourth status.
+ */
 const REVIEW_STATUS_FOR: Record<ReviewAction, ReviewStatus> = {
-  [ReviewAction.APPROVE]: ReviewStatus.APPROVED,
-  [ReviewAction.OVERRIDE]: ReviewStatus.APPROVED,
-  [ReviewAction.REJECT]: ReviewStatus.REJECTED,
+  [ReviewAction.APPROVE]: ReviewStatus.ACCEPTED,
+  [ReviewAction.OVERRIDE]: ReviewStatus.CHANGED,
+  [ReviewAction.REJECT]: ReviewStatus.CHANGED,
   [ReviewAction.ESCALATE]: ReviewStatus.ESCALATED,
 };
 

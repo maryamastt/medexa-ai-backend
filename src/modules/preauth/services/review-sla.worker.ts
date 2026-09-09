@@ -6,7 +6,10 @@ import {
   Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
-import { ReviewStatus, SubmissionStatus } from '../constants/preauth-enums';
+import {
+  REVIEW_STATES_AWAITING_HUMAN,
+  SubmissionStatus,
+} from '../constants/preauth-enums';
 import { PreauthReviewService } from './preauth-review.service';
 
 const DEFAULT_INTERVAL_MS = 60_000;
@@ -64,7 +67,7 @@ export class ReviewSlaWorker implements OnModuleInit, OnModuleDestroy {
     const tenants = await this.prisma.raw.authorizationRequest.findMany({
       where: {
         deletedAt: null,
-        reviewStatus: { in: [ReviewStatus.PENDING, ReviewStatus.IN_REVIEW] },
+        reviewStatus: { in: [...REVIEW_STATES_AWAITING_HUMAN] },
         submissionStatus: { not: SubmissionStatus.SUBMITTED },
       },
       select: { tenantId: true },
