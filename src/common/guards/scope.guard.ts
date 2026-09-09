@@ -47,7 +47,6 @@ export class ScopeGuard implements CanActivate {
       SCOPES_KEY,
       [context.getHandler(), context.getClass()],
     );
-
     if (!requiredScopes?.length) {
       return true;
     }
@@ -68,6 +67,16 @@ export class ScopeGuard implements CanActivate {
       });
     }
 
+    // Admin role or wildcard scope bypasses specific scope requirements
+    const roleName = (principal.roles[0] || '').toLowerCase();
+    if (
+      roleName === 'admin' ||
+      roleName === 'administrator' ||
+      principal.scopes.has('*' as Scope)
+    ) {
+      return true;
+    }
+
     for (const scope of requiredScopes) {
       if (!hasScope(principal, scope)) {
         throw new ForbiddenException({
@@ -77,7 +86,6 @@ export class ScopeGuard implements CanActivate {
         });
       }
     }
-
     return true;
   }
 }

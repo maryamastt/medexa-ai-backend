@@ -48,8 +48,12 @@ describe('Preauth agent run (e2e)', () => {
     }),
   };
 
+  const prevCognitoIssuer = process.env.COGNITO_ISSUER;
+
   beforeAll(async () => {
     process.env.AUTH_REQUIRED = 'true';
+    // Header-based x-user-sub auth; Cognito issuer must be unset or AuthGuard demands Bearer.
+    delete process.env.COGNITO_ISSUER;
     const module = await Test.createTestingModule({
       controllers: [PreauthController],
       providers: [
@@ -93,6 +97,8 @@ describe('Preauth agent run (e2e)', () => {
 
   afterAll(async () => {
     delete process.env.AUTH_REQUIRED;
+    if (prevCognitoIssuer === undefined) delete process.env.COGNITO_ISSUER;
+    else process.env.COGNITO_ISSUER = prevCognitoIssuer;
     await app.close();
   });
 

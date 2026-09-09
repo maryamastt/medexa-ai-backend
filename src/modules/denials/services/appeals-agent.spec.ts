@@ -66,6 +66,7 @@ describe('AppealsAgent draftAppeal (Bedrock path)', () => {
     recoveryCase: { create: jest.fn() },
     hicalReport: { create: jest.fn() },
   };
+  const prismaServiceMock = { db: prismaMock };
 
   const bedrockMock = {
     invoke: jest.fn(),
@@ -93,7 +94,7 @@ describe('AppealsAgent draftAppeal (Bedrock path)', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AppealsAgent,
-        { provide: PrismaService, useValue: prismaMock },
+        { provide: PrismaService, useValue: prismaServiceMock },
         { provide: TokenizationService, useValue: tokenization },
         { provide: BedrockGateway, useValue: bedrockMock },
         { provide: DenialsService, useValue: denialsServiceMock },

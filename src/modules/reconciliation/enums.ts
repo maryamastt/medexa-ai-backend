@@ -17,6 +17,17 @@ export enum RemitLineStatus {
 export const ReconStatus = RemitLineStatus;
 export type ReconStatus = RemitLineStatus;
 
+/**
+ * API wire-format status for the Reconciliation record (recon-arch.txt §4.10 / WP-82).
+ * Distinct from RemitLineStatus (per-line) and PaymentStatus (Axis-5 case lifecycle).
+ */
+export enum ReconciliationPaymentStatus {
+  AWAITING = 'AWAITING',
+  RECONCILED = 'RECONCILED',
+  UNDERPAID = 'UNDERPAID',
+  RECONCILIATION_FAILED = 'RECONCILIATION_FAILED',
+}
+
 export enum InvestigationStatus {
   NONE = 'NONE',
   OPEN = 'OPEN',
@@ -52,6 +63,38 @@ export enum ReconExceptionResolutionKind {
   CORRELATED = 'CORRELATED',
   UNPAID_ACTIVITY = 'UNPAID_ACTIVITY',
   DATA_DISCREPANCY = 'DATA_DISCREPANCY',
+}
+
+/** Open ledger entry awaiting a future ERA reimbursement or deduction. */
+export enum AdjustmentExpectationKind {
+  UNPAID_RECOVERY = 'UNPAID_RECOVERY',
+  OVERPAYMENT_RETURN = 'OVERPAYMENT_RETURN',
+}
+
+export enum AdjustmentExpectationStatus {
+  OPEN = 'OPEN',
+  PARTIAL = 'PARTIAL',
+  CLOSED = 'CLOSED',
+}
+
+export enum AdjustmentMatchResult {
+  EXACT = 'EXACT',
+  PARTIAL = 'PARTIAL',
+  OVER = 'OVER',
+  DEDUCTION = 'DEDUCTION',
+  NONE = 'NONE',
+}
+
+export enum OverpaymentCaseStatus {
+  OPEN = 'OPEN',
+  OFFSET_MATCHED = 'OFFSET_MATCHED',
+  REFUND_CONFIRMED = 'REFUND_CONFIRMED',
+}
+
+export enum CrossEraSuggestionStatus {
+  PENDING = 'PENDING',
+  ACCEPTED = 'ACCEPTED',
+  REJECTED = 'REJECTED',
 }
 
 export enum PaymentStatus {

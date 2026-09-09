@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { ReviewStatus, SubmissionStatus } from '../constants/preauth-enums';
 import { PreauthReviewService } from './preauth-review.service';
 
 const DEFAULT_INTERVAL_MS = 60_000;
@@ -17,6 +18,11 @@ const DEFAULT_INTERVAL_MS = 60_000;
  * breach metric only fires when someone polls GET …/review. This closes the loop
  * by persisting Escalated + outbox event so supervisors are notified even when
  * nobody is looking at the queue.
+ *
+ * Background ticks have no HTTP TenantContextMiddleware, so each tenant is
+ * processed inside `runWithTenant` (same pattern as PreauthActivityWorker /
+ * OutboxPublisherService). Candidate tenants are discovered via the unscoped
+ * `raw` client.
  */
 @Injectable()
 export class ReviewSlaWorker implements OnModuleInit, OnModuleDestroy {
@@ -51,15 +57,40 @@ export class ReviewSlaWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   async tick(): Promise<{ scanned: number; escalated: number; skipped: number }> {
-    if (!this.reviews) {
+    if (!this.reviews || !this.prisma?.enabled) {
       return { scanned: 0, escalated: 0, skipped: 0 };
     }
-    const result = await this.reviews.processSlaEscalations();
-    if (result.escalated > 0) {
+
+    const tenants = await this.prisma.raw.authorizationRequest.findMany({
+      where: {
+        deletedAt: null,
+        reviewStatus: { in: [ReviewStatus.PENDING, ReviewStatus.IN_REVIEW] },
+        submissionStatus: { not: SubmissionStatus.SUBMITTED },
+      },
+      select: { tenantId: true },
+      distinct: ['tenantId'],
+      take: 50,
+    });
+
+    let scanned = 0;
+    let escalated = 0;
+    let skipped = 0;
+
+    for (const { tenantId } of tenants) {
+      const result = await this.prisma.runWithTenant(
+        { tenantId, role: 'service' },
+        () => this.reviews!.processSlaEscalations({ tenantId }),
+      );
+      scanned += result.scanned;
+      escalated += result.escalated;
+      skipped += result.skipped;
+    }
+
+    if (escalated > 0) {
       this.logger.log(
-        `SLA worker escalated ${result.escalated} of ${result.scanned} pending reviews`,
+        `SLA worker escalated ${escalated} of ${scanned} pending reviews`,
       );
     }
-    return result;
+    return { scanned, escalated, skipped };
   }
 }

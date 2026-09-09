@@ -67,6 +67,22 @@ async intercept(
 
     metadata:{
       method:request.method,
+      ...(action === 'eligibility.run' && request.body?.force === true
+        ? {
+            force: true,
+            reason: typeof request.body?.reason === 'string'
+              ? request.body.reason.trim().slice(0, 500)
+              : '',
+          }
+        : {}),
+      ...(action === 'eligibility.bypass'
+        ? {
+            justification: typeof request.body?.justification === 'string'
+              ? request.body.justification.trim().slice(0, 500)
+              : '',
+            recordedAt: new Date().toISOString(),
+          }
+        : {}),
     },
 
    });

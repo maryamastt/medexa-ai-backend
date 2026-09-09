@@ -6,6 +6,7 @@ import { BedrockGateway } from '../../../infrastructure/bedrock/bedrock.gateway'
 import { BedrockModelRole } from '../../../infrastructure/bedrock/models';
 import { TokenizationService } from '../../../infrastructure/deidentification/tokenization.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import type { DbClient } from '../../../infrastructure/prisma/prisma.service';
 import {
   AppealAuthor,
   AppealStatus,
@@ -48,6 +49,11 @@ export class AppealsAgent extends BaseAgent {
     super();
   }
 
+  /** Tenant-scoped client — required so reads see rows written in the request transaction. */
+  private get db(): DbClient {
+    return this.prisma.db;
+  }
+
   /** BaseAgent entry — expects `{ denialCaseId: string }`. */
   async run(input: Record<string, unknown>) {
     const denialCaseId = String(input.denialCaseId || '');
@@ -65,7 +71,7 @@ export class AppealsAgent extends BaseAgent {
   }
 
   async load(denialCaseId: string) {
-    const denial = await this.prisma.denialCase.findFirst({
+    const denial = await this.db.denialCase.findFirst({
       where: { id: denialCaseId, deletedAt: null },
       include: denialAgentInclude,
     });
@@ -76,7 +82,7 @@ export class AppealsAgent extends BaseAgent {
 
     let appeal = denial.appeals[0];
     if (!appeal) {
-      appeal = await this.prisma.appeal.create({
+      appeal = await this.db.appeal.create({
         data: {
           tenantId: denial.tenantId,
           denialCaseId: denial.id,
@@ -94,7 +100,7 @@ export class AppealsAgent extends BaseAgent {
   async categorizeDenial() {
     const code = this.denial.denialCodeId || '';
     const rootCause = categoryForCode(code);
-    this.denial = await this.prisma.denialCase.update({
+    this.denial = await this.db.denialCase.update({
       where: { id: this.denial.id },
       data: { rootCause },
       include: denialAgentInclude,
@@ -104,7 +110,7 @@ export class AppealsAgent extends BaseAgent {
   /** WP-88 — stub evidence items. */
   async assembleEvidence() {
     if (this.denial.evidenceItems.length === 0) {
-      await this.prisma.evidenceItem.createMany({
+      await this.db.evidenceItem.createMany({
         data: [
           {
             tenantId: this.denial.tenantId,
@@ -128,14 +134,14 @@ export class AppealsAgent extends BaseAgent {
       });
     }
 
-    this.appeal = await this.prisma.appeal.update({
+    this.appeal = await this.db.appeal.update({
       where: { id: this.appeal.id },
       data: {
         evidence: [{ type: 'CLINICAL' }, { type: 'REGULATORY' }],
       },
     });
 
-    this.denial = await this.prisma.denialCase.findUniqueOrThrow({
+    this.denial = await this.db.denialCase.findUniqueOrThrow({
       where: { id: this.denial.id },
       include: denialAgentInclude,
     });
@@ -210,12 +216,12 @@ export class AppealsAgent extends BaseAgent {
       }
     }
 
-    this.appeal = await this.prisma.appeal.update({
+    this.appeal = await this.db.appeal.update({
       where: { id: this.appeal.id },
       data: { appealDraft: draftJson },
     });
 
-    await this.prisma.denialCase.update({
+    await this.db.denialCase.update({
       where: { id: this.denial.id },
       data: { appealDraft: JSON.stringify(draftJson) },
     });
@@ -246,7 +252,7 @@ export class AppealsAgent extends BaseAgent {
     const priorityRank =
       urgency * 0.5 + winnability * 0.3 + valueNormalized * 0.2;
 
-    this.appeal = await this.prisma.appeal.update({
+    this.appeal = await this.db.appeal.update({
       where: { id: this.appeal.id },
       data: {
         urgencyScore: new Prisma.Decimal(urgency.toFixed(2)),
@@ -255,7 +261,7 @@ export class AppealsAgent extends BaseAgent {
       },
     });
 
-    this.denial = await this.prisma.denialCase.update({
+    this.denial = await this.db.denialCase.update({
       where: { id: this.denial.id },
       data: { winnability: new Prisma.Decimal(winnability.toFixed(2)) },
       include: denialAgentInclude,
@@ -279,7 +285,7 @@ export class AppealsAgent extends BaseAgent {
       assignmentReason = 'Routed to General Reviewer';
     }
 
-    await this.prisma.appealAssignment.create({
+    await this.db.appealAssignment.create({
       data: {
         tenantId: this.denial.tenantId,
         denialCaseId: this.denial.id,
@@ -294,7 +300,7 @@ export class AppealsAgent extends BaseAgent {
   async handleFwa() {
     if (!this.denial.fwaFlag) return;
 
-    const recovery = await this.prisma.recoveryCase.create({
+    const recovery = await this.db.recoveryCase.create({
       data: {
         tenantId: this.denial.tenantId,
         caseId: this.denial.caseId,
@@ -310,7 +316,7 @@ export class AppealsAgent extends BaseAgent {
       .slice(0, 10)
       .replace(/-/g, '')}-${randomUUID().slice(0, 8)}`;
 
-    await this.prisma.hicalReport.create({
+    await this.db.hicalReport.create({
       data: {
         tenantId: this.denial.tenantId,
         recoveryCaseId: recovery.id,
@@ -323,7 +329,7 @@ export class AppealsAgent extends BaseAgent {
       },
     });
 
-    this.denial = await this.prisma.denialCase.update({
+    this.denial = await this.db.denialCase.update({
       where: { id: this.denial.id },
       data: {
         hicalReference: mockHicalRef,
@@ -402,7 +408,7 @@ export class AppealsAgent extends BaseAgent {
   }
 
   private async refresh() {
-    this.denial = await this.prisma.denialCase.findUniqueOrThrow({
+    this.denial = await this.db.denialCase.findUniqueOrThrow({
       where: { id: this.denial.id },
       include: denialAgentInclude,
     });

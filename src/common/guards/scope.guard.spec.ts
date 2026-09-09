@@ -1,4 +1,4 @@
-import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { ScopeGuard } from './scope.guard';
 import { Scope } from '../auth/scopes';
 import { SCOPES_KEY } from '../decorators/authz.decorator';
@@ -22,6 +22,13 @@ describe('ScopeGuard', () => {
     id: 'soft:clinician',
     cognitoSub: 'local:clinician',
     role: { name: 'clinician' },
+  };
+
+  const adminAccount: SoftAccount = {
+    ...reviewerAccount,
+    id: 'soft:admin',
+    cognitoSub: 'local:admin',
+    role: { name: 'admin' },
   };
 
   function contextFor(
@@ -54,12 +61,12 @@ describe('ScopeGuard', () => {
     expect(isPublicApiPath('/api/v1/health/ready')).toBe(true);
   });
 
-  it('requires principal when scopes are declared', () => {
+  it('rejects unauthenticated requests on scoped routes', () => {
+    const ctx = contextFor({ url: '/api/v1/preauth/orders/x' }, [Scope.PREAUTH_READ]);
     const guard = new ScopeGuard({
       getAllAndOverride: (key: string) => (key === SCOPES_KEY ? [Scope.PREAUTH_READ] : false),
     } as never);
-    const ctx = contextFor({ url: '/api/v1/preauth/orders/x' }, [Scope.PREAUTH_READ]);
-    expect(() => guard.canActivate(ctx)).toThrow('No verified principal');
+    expect(() => guard.canActivate(ctx)).toThrow(UnauthorizedException);
   });
 
   it('allows reviewer to read preauth', () => {
@@ -70,14 +77,14 @@ describe('ScopeGuard', () => {
         authMode: 'dev-local',
       }),
     };
+    const ctx = contextFor(request, [Scope.PREAUTH_READ]);
     const guard = new ScopeGuard({
       getAllAndOverride: (key: string) => (key === SCOPES_KEY ? [Scope.PREAUTH_READ] : false),
     } as never);
-    const ctx = contextFor(request, [Scope.PREAUTH_READ]);
     expect(guard.canActivate(ctx)).toBe(true);
   });
 
-  it('blocks clinician from submit scope', () => {
+  it('blocks clinician without preauth:submit scope', () => {
     const request = {
       url: '/api/v1/preauth/orders/x/submit',
       principal: buildPrincipal(clinicianAccount, {
@@ -85,11 +92,27 @@ describe('ScopeGuard', () => {
         authMode: 'dev-local',
       }),
     };
+    const ctx = contextFor(request, [Scope.PREAUTH_SUBMIT]);
     const guard = new ScopeGuard({
       getAllAndOverride: (key: string) =>
         key === SCOPES_KEY ? [Scope.PREAUTH_SUBMIT] : false,
     } as never);
-    const ctx = contextFor(request, [Scope.PREAUTH_SUBMIT]);
     expect(() => guard.canActivate(ctx)).toThrow(ForbiddenException);
+  });
+
+  it('allows admin to access any scoped route', () => {
+    const request = {
+      url: '/api/v1/preauth/orders/x/submit',
+      principal: buildPrincipal(adminAccount, {
+        subject: adminAccount.cognitoSub,
+        authMode: 'dev-local',
+      }),
+    };
+    const ctx = contextFor(request, [Scope.PREAUTH_SUBMIT]);
+    const guard = new ScopeGuard({
+      getAllAndOverride: (key: string) =>
+        key === SCOPES_KEY ? [Scope.PREAUTH_SUBMIT] : false,
+    } as never);
+    expect(guard.canActivate(ctx)).toBe(true);
   });
 });

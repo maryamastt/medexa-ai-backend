@@ -126,6 +126,7 @@ export function buildAgentInput(args: {
         quantity: l.quantity ?? null,
         type: l.type ?? null,
         start: l.start ?? null,
+        serviceLineId: l.serviceLineId ?? null,
       })),
     },
     openExceptionActivityIds: args.openExceptionActivityIds ?? [],
@@ -156,6 +157,7 @@ export function parseAgentOutput(args: {
   reconciliation?: ReconciliationEntity;
   existingOpenVariance?: VarianceEntity | null;
   existingExceptions?: ReconExceptionEntity[];
+  mode?: AgentMode;
 }): ParsedAgentEntities {
   const { agentOutput, remittance, claimSubmission, caseRef, tenantId } = args;
   const now = new Date();
@@ -179,7 +181,9 @@ export function parseAgentOutput(args: {
       varianceAed: ol.varianceAed,
       denialCodeId: ol.denialCodeId,
       status: ol.status as RemitLineStatus,
-      serviceLineId: ol.serviceLineMatched ? serviceLine?.id ?? null : null,
+      serviceLineId: ol.serviceLineMatched
+        ? serviceLine?.id ?? prev?.serviceLineId ?? null
+        : prev?.serviceLineId ?? null,
       adjustmentReason: prev?.adjustmentReason ?? null,
       start: prev?.start ?? null,
       type: prev?.type ?? null,
@@ -228,7 +232,10 @@ export function parseAgentOutput(args: {
     recommendedAction: agentOutput.recommendedAction,
     explanation: agentOutput.explanation,
     citedRuleIds: agentOutput.citedRuleIds,
-    humanReviewStatus: 'pending',
+    humanReviewStatus:
+      (args.mode ?? AgentMode.SHADOW) === AgentMode.AUTONOMOUS
+        ? null
+        : 'pending',
     pendingActions: agentOutput.actions,
     updatedAt: now,
     remittance: updatedRemittance,
@@ -250,7 +257,7 @@ export function parseAgentOutput(args: {
     const prior = existingByKey.get(key);
     if (prior) continue;
     newFromAgent.push({
-      id: `ex-${reconciliation.id}-${ex.kind}-${ex.activityId ?? 'x'}`,
+      id: randomUUID(),
       tenantId,
       reconciliationId: reconciliation.id,
       kind: ex.kind as ReconExceptionKind,

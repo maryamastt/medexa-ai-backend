@@ -80,6 +80,18 @@ describe('deriveReconNextAction (WP-79–86)', () => {
     ).toBe('RESOLVE_VARIANCE');
   });
 
+  it('returns REMITTANCE_DISPUTE when data issue hold is set', () => {
+    expect(
+      deriveReconNextAction({
+        openExceptionCount: 0,
+        investigationStatus: InvestigationStatus.RESOLVED,
+        rollupStatus: ReconStatus.UNMATCHED,
+        hasShortfallLines: false,
+        dataIssueFlag: true,
+      }),
+    ).toBe('REMITTANCE_DISPUTE');
+  });
+
   it('returns RESOLVE_VARIANCE for investigating variance not routed to denials', () => {
     expect(
       deriveReconNextAction({

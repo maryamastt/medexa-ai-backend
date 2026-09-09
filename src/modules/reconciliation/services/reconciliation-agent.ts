@@ -30,6 +30,7 @@ import { AppealScoringService } from './appeal-scoring.service';
 import { ExceptionGateService } from './exception-gate.service';
 import { LineClassificationService } from './line-classification.service';
 import { LineMatchingService } from './line-matching.service';
+import { ReversalNettingService } from './reversal-netting.service';
 import { RollupService } from './rollup.service';
 import { buildAgentInput, parseAgentOutput } from './recon-agent-payload';
 
@@ -60,15 +61,11 @@ export interface ExecuteReconciliationResult {
 }
 
 function defaultMode(): AgentMode {
-  const raw = (process.env.RECON_DEFAULT_AGENT_MODE ?? 'SHADOW').toUpperCase();
-  if (raw === AgentMode.AUTONOMOUS) return AgentMode.AUTONOMOUS;
-  if (raw === AgentMode.ASSIST) return AgentMode.ASSIST;
   return AgentMode.SHADOW;
 }
 
 function materialityDefault(): number {
-  const n = Number(process.env.RECON_MATERIALITY_TOLERANCE_AED ?? '0');
-  return Number.isFinite(n) ? n : 0;
+  return 0;
 }
 
 /**
@@ -85,6 +82,7 @@ export class ReconciliationAgent extends BaseAgent {
     private readonly rollup: RollupService,
     private readonly exceptionGate: ExceptionGateService,
     private readonly appealScoring: AppealScoringService,
+    private readonly reversalNetting: ReversalNettingService,
   ) {
     super();
   }
@@ -115,7 +113,7 @@ export class ReconciliationAgent extends BaseAgent {
       denialCodeId: l.denialCodeId,
       adjustmentReason: l.adjustmentReason ?? null,
       status: RemitLineStatus.UNMATCHED,
-      serviceLineId: null,
+      serviceLineId: l.serviceLineId ?? null,
       quantity: l.quantity ?? null,
       type: l.type ?? null,
       start: l.start ?? null,
@@ -130,8 +128,10 @@ export class ReconciliationAgent extends BaseAgent {
       netAed: a.netAed,
     }));
 
+    const nettedLines = this.reversalNetting.netReversalReplacementLines(remitLines);
+
     const matched = this.matching.matchLines({
-      remitLines,
+      remitLines: nettedLines,
       serviceLines,
       submissionStatus: SubmissionStatus.ACKNOWLEDGED,
     });
@@ -334,6 +334,7 @@ export class ReconciliationAgent extends BaseAgent {
       reconciliation: input.reconciliation,
       existingOpenVariance: input.existingOpenVariance,
       existingExceptions: input.existingExceptions,
+      mode,
     });
 
     return {

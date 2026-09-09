@@ -13,6 +13,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { encryptPhi } from '../src/infrastructure/database/phi-crypto';
 import { hashValue } from '../src/modules/patients/utils/emirates-id.util';
+import { seedPriorAuthPolicy } from './seeds/prior-auth-policy.seed';
+import { seedPreauthSimulation } from './seeds/preauth-simulation.seed';
 
 /** Stable IDs so local API tests can hard-reference them. */
 export const SEED = {
@@ -218,7 +220,17 @@ async function main(): Promise<void> {
   await seedClinician(tenant.id);
   await seedPatient(tenant.id);
   await seedEncounter(tenant.id);
-  console.log('Foundation seed complete (tenant, facility, clinician, patient, encounter).');
+  // WP-62 reference data. Global, not tenant-scoped: the policy table is the
+  // same lookup for every tenant, and without it every determination in the
+  // system resolves to UnableToDetermine.
+  await seedPriorAuthPolicy(prisma);
+  // Scenario fixtures for the manual simulation — one patient, three payers,
+  // two of which publish overrides. Kept apart from the policy table above:
+  // that is reference data, this is a demo.
+  await seedPreauthSimulation(prisma);
+  console.log(
+    'Foundation seed complete (tenant, facility, clinician, patient, encounter, prior-auth policy).',
+  );
 }
 
 const isDirectRun =

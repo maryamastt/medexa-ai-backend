@@ -446,7 +446,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         action: 'CLAIM_ASSEMBLED',
         detail: 'step0',
         actor: 'tester',
-        sequence: BigInt(1),
+        sequence: 1,
       },
     });
 

@@ -47,8 +47,6 @@ export const API_CODE_SYSTEM_TO_DB: Record<string, ActivityCodeSystem> = {
 export const DB_CODE_SYSTEM_TO_API: Record<ActivityCodeSystem, string> = {
   [ActivityCodeSystem.CPT]: 'CPT',
   [ActivityCodeSystem.DHA]: 'DHA-SERVICE',
-  [ActivityCodeSystem.DHA_SERVICE]: 'DHA-SERVICE',
-  [ActivityCodeSystem.HCPCS]: 'HCPCS',
   [ActivityCodeSystem.DDC]: 'DDC',
 };
 

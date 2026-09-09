@@ -13,6 +13,7 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
+import { currentTenantId, getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 import { ClaimSubmissionService } from './claim-submission.service';
 
 @ApiTags('claim-submission')
@@ -24,7 +25,12 @@ export class ClaimSubmissionController {
   ) {}
 
   private tenantId(req: Request): string | undefined {
-    return this.tenancy.resolveTenantId(req.headers as Record<string, string>) ?? undefined;
+    return (
+      currentTenantId() ??
+      this.tenancy.resolveTenantId(req.headers as Record<string, string>) ??
+      getProductionFallbackTenantId() ??
+      undefined
+    );
   }
 
   @Get('scrub')

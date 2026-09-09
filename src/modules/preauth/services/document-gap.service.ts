@@ -23,6 +23,8 @@ export class DocumentGapService {
     specs: RequiredDocSpec[],
     actor: string,
     existingAuthId?: string,
+    /** When RELEASED, policy-required docs not already on file count as provided. */
+    releaseState?: string,
   ): Promise<{ missing: number; total: number; rows: Array<{ label: string; kind: string; state: string }> }> {
     if (!this.prisma?.enabled) {
       return { missing: specs.length, total: specs.length, rows: [] };
@@ -40,10 +42,14 @@ export class DocumentGapService {
       const kind = spec.kind ?? inferKind(spec.label);
       const key = spec.label.toLowerCase();
       const prev = byLabel.get(key);
-      let state = DocumentState.MISSING;
       if (prev) {
-        state = prev.state as DocumentState;
+        rows.push({ label: prev.label, kind: prev.kind, state: prev.state });
+        continue;
       }
+      const state =
+        releaseState === 'RELEASED'
+          ? DocumentState.PROVIDED
+          : DocumentState.MISSING;
       const created = await this.prisma.db.documentRequirement.create({
         data: {
           tenantId,

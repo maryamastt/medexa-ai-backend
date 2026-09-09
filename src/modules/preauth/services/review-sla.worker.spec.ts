@@ -23,12 +23,45 @@ describe('ReviewSlaWorker', () => {
     return { service, processSlaEscalations, escalateOnSlaBreach };
   }
 
-  it('delegates to PreauthReviewService.processSlaEscalations on tick', async () => {
+  it('runs processSlaEscalations inside runWithTenant per candidate tenant', async () => {
     const { service, processSlaEscalations } = makeReviewService();
-    const worker = new ReviewSlaWorker({ enabled: true } as any, service);
+    const runWithTenant = jest.fn((_scope: unknown, fn: () => Promise<unknown>) => fn());
+    const prisma = {
+      enabled: true,
+      raw: {
+        authorizationRequest: {
+          findMany: jest.fn(async () => [{ tenantId }]),
+        },
+      },
+      runWithTenant,
+    };
+    const worker = new ReviewSlaWorker(prisma as any, service);
     const result = await worker.tick();
-    expect(processSlaEscalations).toHaveBeenCalled();
+    expect(prisma.raw.authorizationRequest.findMany).toHaveBeenCalled();
+    expect(runWithTenant).toHaveBeenCalledWith(
+      { tenantId, role: 'service' },
+      expect.any(Function),
+    );
+    expect(processSlaEscalations).toHaveBeenCalledWith({ tenantId });
     expect(result.escalated).toBe(1);
+  });
+
+  it('returns zeros when no tenants have pending reviews', async () => {
+    const { service, processSlaEscalations } = makeReviewService();
+    const prisma = {
+      enabled: true,
+      raw: {
+        authorizationRequest: {
+          findMany: jest.fn(async () => []),
+        },
+      },
+      runWithTenant: jest.fn(),
+    };
+    const worker = new ReviewSlaWorker(prisma as any, service);
+    const result = await worker.tick();
+    expect(processSlaEscalations).not.toHaveBeenCalled();
+    expect(prisma.runWithTenant).not.toHaveBeenCalled();
+    expect(result).toEqual({ scanned: 0, escalated: 0, skipped: 0 });
   });
 
   it('does not start when worker is disabled via env', () => {

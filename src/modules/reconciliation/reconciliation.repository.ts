@@ -790,10 +790,11 @@ export class ReconciliationRepository {
       });
 
       for (const ex of exceptions) {
+        const exDbId = isUuid(ex.id) ? ex.id : uuidFromSeed(`recon-ex:${reconciliation.id}:${ex.id}`);
         await db.reconException.upsert({
-          where: { id: ex.id },
+          where: { id: exDbId },
           create: {
-            id: ex.id,
+            id: exDbId,
             tenantId,
             reconciliationId: reconciliation.id,
             kind: ex.kind,
@@ -916,6 +917,15 @@ export class ReconciliationRepository {
     if (variance.denialCodeId) {
       await this.ensureDenialCode(db, variance.denialCodeId);
     }
+    // Ephemeral echo ids from ingestReconHandoff must not hit appeal_id FK.
+    let appealId: string | null = null;
+    if (isUuid(variance.appealId)) {
+      const appeal = await db.appeal.findFirst({
+        where: { id: variance.appealId },
+        select: { id: true },
+      });
+      appealId = appeal?.id ?? null;
+    }
     await db.variance.upsert({
         where: { id: variance.id },
         create: {
@@ -936,7 +946,7 @@ export class ReconciliationRepository {
           resolvedAed: variance.resolvedAed ?? null,
           resolvedAt: variance.resolvedAt ?? null,
           routedToAppeal: variance.routedToAppeal,
-          appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          appealId,
           createdBy: (variance.ownerDisplayName ?? '').slice(0, 128),
           updatedBy: (variance.ownerDisplayName ?? '').slice(0, 128),
         },
@@ -949,7 +959,7 @@ export class ReconciliationRepository {
           reasonCode: variance.reasonCode,
           amountAed: variance.amountAed,
           denialCodeId: variance.denialCodeId ?? null,
-          appealId: isUuid(variance.appealId) ? variance.appealId : null,
+          appealId,
           ...(variance.ownerDisplayName
             ? { createdBy: variance.ownerDisplayName.slice(0, 128), updatedBy: variance.ownerDisplayName.slice(0, 128) }
             : {}),
@@ -961,11 +971,14 @@ export class ReconciliationRepository {
     tenantId: string,
     exception: ReconExceptionEntity,
   ): Promise<void> {
+    const exDbId = isUuid(exception.id)
+      ? exception.id
+      : uuidFromSeed(`recon-ex:${exception.reconciliationId}:${exception.id}`);
     await this.withTenantDb(tenantId, async (db) => {
       await db.reconException.upsert({
-        where: { id: exception.id },
+        where: { id: exDbId },
         create: {
-          id: exception.id,
+          id: exDbId,
           tenantId,
           reconciliationId: exception.reconciliationId,
           kind: exception.kind,
@@ -1065,8 +1078,8 @@ export class ReconciliationRepository {
       const caseRef = row.case
         ? this.mapCase(row.case, row.payer.payerCode)
         : null;
-      const variance = row.variances
-        ? this.mapVariance(row.variances)
+      const variance = row.variances?.[0]
+        ? this.mapVariance(row.variances[0])
         : null;
       const exceptions = row.exceptions.map((e) => this.mapException(e));
       return { recon, remittance, caseRef, variance, exceptions };
@@ -1101,9 +1114,9 @@ export class ReconciliationRepository {
       const cases = reconRows
         .filter((r) => r.case)
         .map((r) => this.mapCase(r.case!, r.payer.payerCode));
-      const variances = reconRows
-        .filter((r) => r.variances)
-        .map((r) => this.mapVariance(r.variances!));
+      const variances = reconRows.flatMap((r) =>
+        (r.variances ?? []).map((v) => this.mapVariance(v)),
+      );
       const exceptions = reconRows.flatMap((r) =>
         r.exceptions.map((e) => this.mapException(e)),
       );
@@ -1991,6 +2004,84 @@ export class ReconciliationRepository {
       }
     });
     return row;
+  }
+
+  /** Tenant reconciliation.materialityToleranceAed from settings JSON (LLD WP-81). */
+  async getTenantReconMateriality(tenantId: string): Promise<number | null> {
+    if (!this.canPersist(tenantId)) return null;
+    return this.withTenantDb(tenantId, async (db) => {
+      try {
+        const row = await db.tenant.findUnique({
+          where: { id: tenantId },
+          select: { settings: true },
+        });
+        if (!row?.settings || typeof row.settings !== 'object') return null;
+        const settings = row.settings as Record<string, unknown>;
+        const recon = settings.reconciliation as Record<string, unknown> | undefined;
+        const raw =
+          recon?.materialityToleranceAed ?? recon?.materiality_tolerance_aed;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /** Append recon-scoped audit row (WP-86 / variance audit pattern). */
+  async appendReconAudit(
+    tenantId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    if (!this.canPersist(tenantId)) return;
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        await db.learningEvent.create({
+          data: {
+            tenantId,
+            date: new Date(),
+            kind: 'audit',
+            title: String(payload.action ?? 'reconciliation_audit'),
+            detail: JSON.stringify(payload),
+            impact: String(payload.reconciliationId ?? payload.claimId ?? ''),
+            href: payload.caseId ? `/reconciliation?case=${payload.caseId}` : '/reconciliation',
+          },
+        });
+      } catch {
+        /* optional schema */
+      }
+    });
+  }
+
+  /** Group L — record human outcome on latest shadow comparison for case. */
+  async updateShadowComparisonOutcome(
+    tenantId: string,
+    caseId: string,
+    actualOutcome: string,
+  ): Promise<void> {
+    if (!isUuid(caseId)) return;
+    const mem = this.memShadows.filter(
+      (s) => s.tenantId === tenantId && s.caseId === caseId,
+    );
+    if (mem.length) {
+      mem[mem.length - 1]!.humanDecision = actualOutcome;
+    }
+    if (!this.canPersist(tenantId)) return;
+    await this.withTenantDb(tenantId, async (db) => {
+      try {
+        const latest = await db.shadowComparison.findFirst({
+          where: { tenantId, caseId },
+          orderBy: { detectedAt: 'desc' },
+        });
+        if (!latest) return;
+        await db.shadowComparison.update({
+          where: { id: latest.id },
+          data: { humanDecision: actualOutcome, resolved: true },
+        });
+      } catch {
+        /* optional */
+      }
+    });
   }
 }
 

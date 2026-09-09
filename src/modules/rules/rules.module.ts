@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { RulesEngineModule } from '../../infrastructure/rules-engine/rules-engine.module';
 import { PrismaModule } from '../../infrastructure/prisma/prisma.module';
 import { RulesController } from './rules.controller';
+import { BrvrController } from './brvr.controller';
 import { RulesService } from './rules.service';
 
 /**
@@ -10,7 +11,7 @@ import { RulesService } from './rules.service';
  */
 @Module({
   imports: [PrismaModule, RulesEngineModule],
-  controllers: [RulesController],
+  controllers: [RulesController, BrvrController],
   providers: [RulesService],
   exports: [RulesService],
 })

@@ -123,6 +123,10 @@ const INSERT_ORDER: string[] = [
   'Encounter',
   'ConsultationNote',
   'ServiceOrder',
+  'Case',
+  'Diagnosis',
+  'ServiceLine',
+  'DocumentationQuery',
   'EligibilityCheck',
   'EligibilityCheckItem',
   'EligibilityBenefit',
@@ -131,20 +135,17 @@ const INSERT_ORDER: string[] = [
   'AuthorizationRequest',
   'DocumentRequirement',
   'RuleLayerResult',
-  'Case',
-  'Diagnosis',
-  'ServiceLine',
-  'DocumentationQuery',
   'ClaimSubmission',
   'ScrubFinding',
   'Resubmission',
   'Remittance',
   'RemitLine',
+  'AgentDecision',
   'Reconciliation',
-  'Variance',
-  'ReconException',
   'DenialCase',
   'Appeal',
+  'Variance',
+  'ReconException',
   'Stay',
   'AdmissionInfo',
   'ConcurrentReview',
@@ -157,7 +158,6 @@ const INSERT_ORDER: string[] = [
   'HicalReport',
   'HicalSubmission',
   'ComplaintCase',
-  'AgentDecision',
 ];
 
 type ColMeta = { name: string; udt: string; isNullable: boolean };
@@ -528,7 +528,10 @@ async function upsertRow(
     else if (meta.udt === 'text' || meta.udt === 'varchar') val = '';
     else if (meta.udt === 'timestamptz' || meta.udt === 'timestamp') val = now;
     else if (meta.udt === 'date') val = now.slice(0, 10);
-    else continue;
+    else if (meta.udt === 'uuid') {
+      const rowId = row.id != null ? String(row.id) : `${table}-${meta.name}`;
+      val = uuidFromSeed(`rcm-mock:${table}.${meta.name}:${rowId}`);
+    } else continue;
     snakeEntries.push({ col: meta.name, val, udt: meta.udt });
   }
 

@@ -80,24 +80,7 @@ export class EligibilityDownstreamHandoffService {
   async execute(
     input: EligibilityDownstreamHandoffInput,
   ): Promise<EligibilityDownstreamHandoffResult> {
-    if (
-      !this.prisma ||
-      !process.env.DATABASE_URL ||
-      typeof this.prisma.$transaction !== 'function'
-    ) {
-      throw new EligibilityError(
-        'CANONICAL_ELIGIBILITY_SYNC_FAILED',
-        'Canonical Prisma Visit sync unavailable (database not configured).',
-        503,
-        [
-          {
-            visitId: input.visitId,
-            eligibilityCheckId: input.eligibilityCheckId,
-            reason: 'PRISMA_UNAVAILABLE',
-          },
-        ],
-      );
-    }
+    await this.assertPrismaReady(input.visitId, input.eligibilityCheckId);
 
     let synced = false;
     try {
@@ -144,28 +127,12 @@ export class EligibilityDownstreamHandoffService {
       'tenantId' | 'visitId' | 'eligibilityCheckId' | 'outcome' | 'department'
     >,
   ): Promise<void> {
-    if (
-      !this.prisma ||
-      !process.env.DATABASE_URL ||
-      typeof this.prisma.$transaction !== 'function'
-    ) {
-      throw new EligibilityError(
-        'CANONICAL_ELIGIBILITY_SYNC_FAILED',
-        'Canonical Prisma Visit sync unavailable (database not configured).',
-        503,
-        [
-          {
-            visitId: input.visitId,
-            eligibilityCheckId: input.eligibilityCheckId,
-            reason: 'PRISMA_UNAVAILABLE',
-          },
-        ],
-      );
-    }
+    await this.assertPrismaReady(input.visitId, input.eligibilityCheckId);
 
     const prismaState = toPrismaVisitEligibilityState(input.outcome);
+    const prisma = this.prisma!;
 
-    await this.prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<
         Array<{
           id: string;
@@ -227,6 +194,43 @@ export class EligibilityDownstreamHandoffService {
         );
       }
     });
+  }
+
+  /**
+   * Prisma may be enabled via DB_HOST+IAM without process.env.DATABASE_URL.
+   * Gate on the client, not that env var alone.
+   */
+  private async assertPrismaReady(
+    visitId: string,
+    eligibilityCheckId: string,
+  ): Promise<void> {
+    const unavailable = () =>
+      new EligibilityError(
+        'CANONICAL_ELIGIBILITY_SYNC_FAILED',
+        'Canonical Prisma Visit sync unavailable (database not configured).',
+        503,
+        [
+          {
+            visitId,
+            eligibilityCheckId,
+            reason: 'PRISMA_UNAVAILABLE',
+          },
+        ],
+      );
+
+    if (!this.prisma || typeof this.prisma.$transaction !== 'function') {
+      throw unavailable();
+    }
+
+    const ensure = (
+      this.prisma as PrismaService & {
+        ensureConnected?: () => Promise<boolean>;
+      }
+    ).ensureConnected;
+    if (typeof ensure === 'function') {
+      const ok = await ensure.call(this.prisma);
+      if (!ok) throw unavailable();
+    }
   }
 
   private async discoverDownstream(
@@ -364,7 +368,7 @@ export class EligibilityDownstreamHandoffService {
           tenantId: input.tenantId,
           visitId: input.visitId,
           deletedAt: null,
-          authorizationRequest: { some: {} },
+          authorizationRequest: { isNot: null },
         },
         include: {
           authorizationRequest: true,
@@ -383,23 +387,20 @@ export class EligibilityDownstreamHandoffService {
       }
 
       for (const order of orders) {
-        const auths = Array.isArray(order.authorizationRequest)
-          ? order.authorizationRequest
-          : order.authorizationRequest
-            ? [order.authorizationRequest]
-            : [];
-        for (const auth of auths) {
-          if (this.authorizationProvesEligibilityCheck(auth.topFactors, input)) {
-            return {
-              ...base,
-              route: 'PREAUTH',
-              status: 'READY',
-              authorizationRequestId: auth.id,
-              reused: true,
-              reason:
-                'Existing AuthorizationRequest provenance matches current EligibilityCheck.',
-            };
-          }
+        const auth = order.authorizationRequest;
+        if (
+          auth &&
+          this.authorizationProvesEligibilityCheck(auth.topFactors, input)
+        ) {
+          return {
+            ...base,
+            route: 'PREAUTH',
+            status: 'READY',
+            authorizationRequestId: auth.id,
+            reused: true,
+            reason:
+              'Existing AuthorizationRequest provenance matches current EligibilityCheck.',
+          };
         }
       }
 

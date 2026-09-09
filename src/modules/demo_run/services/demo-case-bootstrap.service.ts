@@ -1,10 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
-import {
-  CaseSubmissionStatus,
-  DiagnosisType,
-  Prisma,
-} from '@prisma/client';
-import { CaseStatus } from '../../../common/enums';
+import { CaseStatus, CaseSubmissionStatus, DiagnosisType, Prisma } from '@prisma/client';
+import { DocumentState } from '../../rules/constants/rule-enums';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
   DEMO_RUN_APP_USER_ID,
@@ -35,6 +31,8 @@ export class DemoCaseBootstrapService {
     eligibilityCheckId: string;
     outcome: string;
     emiratesId?: string | null;
+    /** Live pipeline runs PreauthAgent separately — skip MedicalNecessity side effects. */
+    skipAgentOrchestrator?: boolean;
   }): Promise<{ caseId?: string; created?: boolean }> {
     if (!isDemoRunEnabled()) return {};
     if (!ELIGIBLE_OUTCOMES.has(params.outcome)) return {};
@@ -70,12 +68,14 @@ export class DemoCaseBootstrapService {
       requestedCptCode: visit.requestedCptCode,
     });
 
-    await this.agentOrchestrator.onCaseBootstrapped({
-      tenantId: params.tenantId,
-      caseId,
-      visitId: params.visitId,
-      eligibilityCheckId: params.eligibilityCheckId,
-    });
+    if (!params.skipAgentOrchestrator) {
+      await this.agentOrchestrator.onCaseBootstrapped({
+        tenantId: params.tenantId,
+        caseId,
+        visitId: params.visitId,
+        eligibilityCheckId: params.eligibilityCheckId,
+      });
+    }
 
     return { caseId, created: true };
   }
@@ -168,7 +168,7 @@ export class DemoCaseBootstrapService {
               tenantId: input.tenantId,
               authorizationRequestId: authRequest.id,
               label,
-              state: 'MISSING',
+              state: DocumentState.MISSING,
               createdBy: 'demo_run',
               updatedBy: 'demo_run',
             },

@@ -165,7 +165,8 @@ async function seedOne(
 async function main() {
   const prisma = new PrismaClient();
   const assembly = new ClaimAssemblyService(prisma as never);
-  const scrub = new BrvrScrubService(prisma as never);
+  const auditWriter = { append: async () => ({}) } as never;
+  const scrub = new BrvrScrubService(prisma as never, auditWriter);
 
   await prisma.$connect();
   await scrub.ensureMockBrvrRules();

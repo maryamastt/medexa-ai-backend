@@ -20,6 +20,10 @@ import {
   DEMO_RUN_TENANT_ID,
 } from '../demo-run.constants';
 import { DEMO_PATIENT_PROFILES } from '../profiles/demo-patient-profiles';
+import {
+  DEMO_EXECUTABLE_RULE_DEFINITIONS,
+  stableDemoUuid,
+} from '../demo-rule-definitions';
 
 const databaseUrl =
   process.env.DATABASE_URL ?? 'postgresql://medexa:medexa@localhost:5432/medexa';
@@ -48,16 +52,23 @@ async function ensureTenant(): Promise<void> {
   `;
 }
 
-const ELIGIBILITY_SCOPES = JSON.stringify([
+const DEMO_RUN_LAB_SCOPES = JSON.stringify([
   'eligibility:read',
   'eligibility:run',
   'eligibility:bypass',
+  'preauth:read',
+  'preauth:write',
+  'preauth:submit',
+  'agent:run',
+  'claim:write',
+  'claim:submit',
+  'reconciliation:write',
+  'denial:write',
+  'clinical:write',
+  'document:write',
 ]);
 
-function stableUuid(seed: string): string {
-  const hex = seed.replace(/[^a-f0-9]/gi, '').padEnd(32, '0').slice(0, 32);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+const stableUuid = stableDemoUuid;
 
 async function ensureEligibilityRole(): Promise<string> {
   const existing = await prisma.$queryRawUnsafe<{ id: string }[]>(
@@ -65,7 +76,7 @@ async function ensureEligibilityRole(): Promise<string> {
   );
   if (existing[0]?.id) {
     await prisma.$executeRaw`
-      UPDATE role SET scopes = ${ELIGIBILITY_SCOPES}::jsonb, name = 'Demo Run Eligibility'
+      UPDATE role SET scopes = ${DEMO_RUN_LAB_SCOPES}::jsonb, name = 'Demo Run Eligibility'
       WHERE id = ${existing[0].id}::uuid
     `;
     return existing[0].id;
@@ -77,8 +88,8 @@ async function ensureEligibilityRole(): Promise<string> {
       ${DEMO_RUN_ELIGIBILITY_ROLE_ID}::uuid,
       'DEMO_RUN_ELIGIBILITY',
       'Demo Run Eligibility',
-      'Check-in and eligibility for demo-run tenant',
-      ${ELIGIBILITY_SCOPES}::jsonb,
+      'Demo Run Eligibility + Live Pipeline Lab',
+      ${DEMO_RUN_LAB_SCOPES}::jsonb,
       true
     )
   `;
@@ -239,6 +250,48 @@ async function ensureDictCodes(): Promise<void> {
   });
 }
 
+/** Demo CPT 99213 — without this, PreauthAgent returns RULE_NOT_AVAILABLE for all live-pipeline scenarios. */
+async function ensurePriorAuthPolicies(): Promise<void> {
+  const rows = [
+    {
+      payer: DEMO_RUN_PAYER_CODE,
+      policyRef: 'NEXTCARE-DEMO-99213',
+    },
+    {
+      payer: '',
+      policyRef: 'GLOBAL-DEMO-99213',
+    },
+  ] as const;
+
+  for (const row of rows) {
+    await prisma.priorAuthPolicy.upsert({
+      where: {
+        uniq_prior_auth_policy_payer_service: {
+          payer: row.payer,
+          serviceCode: '99213',
+        },
+      },
+      create: {
+        payer: row.payer,
+        serviceCode: '99213',
+        serviceLabel: 'Office visit, established patient',
+        requirement: 'Required',
+        requiredDocs: ['Clinical notes'],
+        policyRef: row.policyRef,
+        status: 'ACTIVE',
+      },
+      update: {
+        serviceLabel: 'Office visit, established patient',
+        requirement: 'Required',
+        requiredDocs: ['Clinical notes'],
+        policyRef: row.policyRef,
+        status: 'ACTIVE',
+        deletedAt: null,
+      },
+    });
+  }
+}
+
 async function seedPatient(
   profile: (typeof DEMO_PATIENT_PROFILES)[number],
   payerId: string,
@@ -375,15 +428,190 @@ async function ensureFacility(): Promise<void> {
   `;
 }
 
+async function ensureDemoRules(): Promise<{ eligRuleId: string; paRuleId: string }> {
+  const [eligibility, preauthorization] = DEMO_EXECUTABLE_RULE_DEFINITIONS;
+  const eligRuleId = eligibility.id;
+  const paRuleId = preauthorization.id;
+
+  await prisma.$executeRaw`
+    INSERT INTO rule (
+      id, tenant_id, code, source, payer, workflow_step, scope, condition, handling,
+      provenance, status, procedure_codes, effective_from, created_at, updated_at
+    )
+    VALUES (
+      ${eligRuleId}::uuid,
+      ${DEMO_RUN_TENANT_ID}::uuid,
+      ${eligibility.code},
+      ${eligibility.source},
+      ${eligibility.payer},
+      ${eligibility.workflowStep},
+      ${eligibility.scope},
+      ${eligibility.condition},
+      ${eligibility.handling},
+      ${eligibility.provenance},
+      ${eligibility.status},
+      ARRAY[${eligibility.procedureCodes[0]}]::text[],
+      ${eligibility.effectiveFrom}::date,
+      NOW(),
+      NOW()
+    )
+    ON CONFLICT (tenant_id, code) DO UPDATE SET
+      status = 'Active',
+      handling = EXCLUDED.handling,
+      updated_at = NOW()
+  `;
+
+  await prisma.$executeRaw`
+    INSERT INTO rule (
+      id, tenant_id, code, source, payer, workflow_step, scope, condition, handling,
+      provenance, status, procedure_codes, effective_from, created_at, updated_at
+    )
+    VALUES (
+      ${paRuleId}::uuid,
+      ${DEMO_RUN_TENANT_ID}::uuid,
+      ${preauthorization.code},
+      ${preauthorization.source},
+      ${preauthorization.payer},
+      ${preauthorization.workflowStep},
+      ${preauthorization.scope},
+      ${preauthorization.condition},
+      ${preauthorization.handling},
+      ${preauthorization.provenance},
+      ${preauthorization.status},
+      ARRAY[${preauthorization.procedureCodes[0]}]::text[],
+      ${preauthorization.effectiveFrom}::date,
+      NOW(),
+      NOW()
+    )
+    ON CONFLICT (tenant_id, code) DO UPDATE SET
+      status = 'Active',
+      handling = EXCLUDED.handling,
+      updated_at = NOW()
+  `;
+
+  return { eligRuleId, paRuleId };
+}
+
+async function ensureDemoRuleVersions(eligRuleId: string, paRuleId: string): Promise<void> {
+  const [eligibility, preauthorization] = DEMO_EXECUTABLE_RULE_DEFINITIONS;
+  const eligVersionId = eligibility.version.id;
+  const paVersionId = preauthorization.version.id;
+
+  await prisma.$executeRaw`
+    INSERT INTO rule_version (
+      id, rule_id, version, ruleset_version, effective_date, condition, outcome,
+      reason_code, text, created_at
+    )
+    VALUES (
+      ${eligVersionId}::uuid,
+      ${eligRuleId}::uuid,
+      ${eligibility.version.version},
+      ${eligibility.version.rulesetVersion},
+      ${eligibility.version.effectiveDate}::date,
+      ${eligibility.version.condition},
+      ${eligibility.version.outcome},
+      ${eligibility.version.reasonCode},
+      ${eligibility.version.text},
+      NOW()
+    )
+    ON CONFLICT (rule_id, version) DO UPDATE SET
+      outcome = EXCLUDED.outcome,
+      reason_code = EXCLUDED.reason_code,
+      text = EXCLUDED.text
+  `;
+
+  await prisma.$executeRaw`
+    INSERT INTO rule_version (
+      id, rule_id, version, ruleset_version, effective_date, condition, outcome,
+      reason_code, text, created_at
+    )
+    VALUES (
+      ${paVersionId}::uuid,
+      ${paRuleId}::uuid,
+      ${preauthorization.version.version},
+      ${preauthorization.version.rulesetVersion},
+      ${preauthorization.version.effectiveDate}::date,
+      ${preauthorization.version.condition},
+      ${preauthorization.version.outcome},
+      ${preauthorization.version.reasonCode},
+      ${preauthorization.version.text},
+      NOW()
+    )
+    ON CONFLICT (rule_id, version) DO UPDATE SET
+      outcome = EXCLUDED.outcome,
+      reason_code = EXCLUDED.reason_code,
+      text = EXCLUDED.text
+  `;
+}
+
+async function ensureDemoBrvrRules(): Promise<void> {
+  const brvrRules = [
+    {
+      eclVrId: 'ECL-VR-017',
+      object: 'Diagnosis',
+      element: 'Type',
+      rule: 'A claim must have exactly one Principal Diagnosis.',
+      transactions: JSON.stringify(['Claim.Submission']),
+      local: true,
+    },
+    {
+      eclVrId: 'ECL-VR-014',
+      object: 'Claim',
+      element: 'Gross',
+      rule: 'Gross amount must be greater than or equal to PatientShare + Net.',
+      transactions: JSON.stringify(['Claim.Submission']),
+      local: true,
+    },
+    {
+      eclVrId: 'ECL-VR-043',
+      object: 'Activity',
+      element: 'Clinician',
+      rule: 'Clinician ID must be a valid DHA license format.',
+      transactions: JSON.stringify(['Claim.Submission']),
+      local: true,
+    },
+  ];
+
+  for (const r of brvrRules) {
+    const id = stableUuid(`demo-brvr-${r.eclVrId}`);
+    await prisma.$executeRaw`
+      INSERT INTO brvr_rule (id, ecl_vr_id, object, element, rule, transactions, local, created_at, updated_at)
+      VALUES (
+        ${id}::uuid,
+        ${r.eclVrId},
+        ${r.object},
+        ${r.element},
+        ${r.rule},
+        ${r.transactions}::jsonb,
+        ${r.local},
+        NOW(),
+        NOW()
+      )
+      ON CONFLICT (ecl_vr_id) DO UPDATE SET
+        object = EXCLUDED.object,
+        element = EXCLUDED.element,
+        rule = EXCLUDED.rule,
+        transactions = EXCLUDED.transactions,
+        local = EXCLUDED.local,
+        updated_at = NOW()
+    `;
+  }
+}
+
 async function main(): Promise<void> {
-  console.log('Demo-run seed (patients + coverage only)');
+  console.log('Demo-run seed (patients + coverage + rules catalog)');
   await ensureTenant();
   await ensureFacility();
   const roleId = await ensureEligibilityRole();
   await ensureCheckInReviewer(roleId);
   await ensureAppUser(roleId);
   await ensureDictCodes();
+  await ensurePriorAuthPolicies();
   const payerId = await ensurePayer();
+
+  const { eligRuleId, paRuleId } = await ensureDemoRules();
+  await ensureDemoRuleVersions(eligRuleId, paRuleId);
+  await ensureDemoBrvrRules();
 
   for (const profile of DEMO_PATIENT_PROFILES) {
     const patientId = stableUuid(`demo-patient-${profile.key}`);

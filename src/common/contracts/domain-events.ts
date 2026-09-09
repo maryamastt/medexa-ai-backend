@@ -17,9 +17,20 @@ export type DomainEventName =
   | 'rules.learned.activated'
   | 'case.status.changed'
   | 'case.created'
+  | 'case.ready_for_rcm'
   | 'encounter.attested'
   | 'scribe.note.generated'
-  | 'scribe.failed';
+  | 'scribe.failed'
+  | 'reconciliation.remittance.ingested'
+  | 'reconciliation.payment.posted'
+  | 'reconciliation.variance.flagged'
+  | 'reconciliation.variance.resolved'
+  | 'reconciliation.exception.resolved'
+  | 'reconciliation.adjustment.matched'
+  | 'reconciliation.data_issue.flagged'
+  | 'variance.investigation_opened'
+  | 'variance.routed_to_appeal'
+  | 'variance.written_off'
 
 export interface DomainEventEnvelope<TPayload = Record<string, unknown>> {
   eventId: string;
@@ -80,6 +91,18 @@ export interface ScribeFailedPayload {
   encounterId?: string;
   stage: 'soap_generation';
   reason: string;
+}
+
+/** WP-31 — PHI-free Case-ready orchestration event (EventBridge only). */
+export interface CaseReadyForRcmPayload {
+  schemaVersion: '1';
+  caseId: string;
+  consultationNoteId: string;
+  visitId: string;
+  encounterId: string;
+  workflowStep: string;
+  signedAt: string;
+  contentHashHex: string;
 }
 
 export function makeDomainEvent<T>(

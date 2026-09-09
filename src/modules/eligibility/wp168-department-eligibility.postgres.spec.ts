@@ -206,7 +206,10 @@ databaseTest('WP-168 PostgreSQL department-scoped Eligibility', () => {
     expect(ambiguous.outcome).toBe(EligibilityOutcome.AMBIGUOUS);
     const inbox = await eligibility.reviewerInbox(owned.tenantId);
     expect(inbox.some((row) => row.visitId === owned.visitOrthoId && row.department === 'Orthopaedics')).toBe(true);
-    await eligibility.resolve(owned.tenantId, owned.visitOrthoId, ambiguous.candidates[0].id, actor, 'Ortho match');
+    await eligibility.resolve(
+      owned.tenantId, owned.visitOrthoId, ambiguous.candidates[0].id,
+      actor, 'Ortho match', ambiguous.id,
+    );
     const physioAfterResolve = await eligibility.current(owned.tenantId, owned.visitPhysioId);
     expect(physioAfterResolve.id).toBe(owned.checkPhysioId);
     expect(physioAfterResolve.department).toBe('Physiotherapy');

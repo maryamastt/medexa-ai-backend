@@ -6,6 +6,7 @@ import {
   ResubmissionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { DocumentState } from '../../rules/constants/rule-enums';
 import { isDemoRunEnabled, mergeDemoRunState, parseDemoRunState } from '../demo-run.constants';
 
 @Injectable()
@@ -69,14 +70,33 @@ export class DemoAppealLoopService {
     if (!kase) return;
 
     await this.prisma.$transaction(async (tx) => {
-      const authIds = kase.serviceLines
-        .map((l) => l.priorAuthorizationId)
-        .filter((id): id is string => Boolean(id));
+      const authIds = new Set(
+        kase.serviceLines
+          .map((l) => l.priorAuthorizationId)
+          .filter((id): id is string => Boolean(id)),
+      );
 
-      if (authIds.length) {
+      if (kase.visitId) {
+        const orders = await tx.serviceOrder.findMany({
+          where: { visitId: kase.visitId, tenantId },
+          select: { id: true },
+        });
+        if (orders.length) {
+          const authRows = await tx.authorizationRequest.findMany({
+            where: {
+              tenantId,
+              serviceOrderId: { in: orders.map((o) => o.id) },
+            },
+            select: { id: true },
+          });
+          for (const row of authRows) authIds.add(row.id);
+        }
+      }
+
+      if (authIds.size) {
         await tx.documentRequirement.updateMany({
-          where: { authorizationRequestId: { in: authIds }, state: 'MISSING' },
-          data: { state: 'SATISFIED', updatedBy: 'demo_run' },
+          where: { authorizationRequestId: { in: [...authIds] } },
+          data: { state: DocumentState.PROVIDED, updatedBy: 'demo_run' },
         });
       }
 

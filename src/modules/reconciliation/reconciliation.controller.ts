@@ -6,9 +6,10 @@ import {
   Param,
   Post,
   Query,
+  UseFilters,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { currentTenantId } from '../../common/tenancy/tenant-context';
+import { ApiTags } from '@nestjs/swagger';
+import { currentTenantId, isUuid } from '../../common/tenancy/tenant-context';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
 import { FlagVarianceDto } from './dto/flag-variance.dto';
 import { RemittanceIngestDto } from './dto/ingest-remittance.dto';
@@ -17,7 +18,9 @@ import { RemittanceWorklistQueryDto } from './dto/remittance-worklist.dto';
 import { ResolveExceptionDto } from './dto/resolve-exception.dto';
 import { ResolveVarianceDto } from './dto/resolve-variance.dto';
 import { ReviewAgentDecisionDto } from './dto/review-agent-decision.dto';
+import { ReviewCrossEraSuggestionDto } from './dto/review-cross-era.dto';
 import { ReconciliationService } from './reconciliation.service';
+import { ReconciliationExceptionFilter } from './filters/recon-exception.filter';
 
 /**
  * Reconciliation HTTP surface — worklist + remittance ingest + claim-scoped
@@ -25,18 +28,18 @@ import { ReconciliationService } from './reconciliation.service';
  * Spec aliases: remittances, cases/:id/reconciliation, variances, trust, divergences, learning.
  */
 @ApiTags('reconciliation')
-@ApiBearerAuth()
 @Controller()
+@UseFilters(ReconciliationExceptionFilter)
 export class ReconciliationController {
   constructor(
     private readonly service: ReconciliationService,
     private readonly tenancy: TenancyService,
   ) {}
 
-  /** P0 Aurora: always a UUID tenant (maps non-UUID → DEV_TENANT_UUID in non-prod). */
+  /** Strictly requires a valid UUID tenant header; throws ForbiddenException if missing or non-UUID. */
   private tenant(header?: string): string {
     const fromAls = currentTenantId();
-    if (fromAls) return fromAls;
+    if (fromAls && isUuid(fromAls)) return fromAls;
     return this.tenancy.resolveForRequest({ headerTenant: header?.trim() || null });
   }
   @Get(['reconciliation/status', 'api/reconciliation/status'])
@@ -58,7 +61,22 @@ export class ReconciliationController {
     return this.service.getRemittanceWorklist(this.tenant(tenantHeader), query);
   }
 
+  @Get([
+    'remittances/:remittanceId',
+    'reconciliation/remittances/:remittanceId',
+    'api/remittances/:remittanceId',
+  ])
+  getRemittance(
+    @Param('remittanceId') remittanceId: string,
+    @Headers('x-tenant-id') tenantHeader?: string,
+  ) {
+    return this.service.getRemittanceDetail(remittanceId, this.tenant(tenantHeader));
+  }
+
   @Post([
+    'reconciliation/remittances/ingest',
+    'remittances/ingest',
+    'api/remittances/ingest',
     'reconciliation/remittances',
     'remittances',
     'api/reconciliation/remittances',
@@ -77,6 +95,25 @@ export class ReconciliationController {
   ])
   listVariances(@Headers('x-tenant-id') tenantHeader?: string) {
     return this.service.listVariances(this.tenant(tenantHeader));
+  }
+
+  @Post([
+    'variances/:varianceId/resolve',
+    'reconciliation/variances/:varianceId/resolve',
+    'api/variances/:varianceId/resolve',
+  ])
+  resolveVarianceById(
+    @Param('varianceId') varianceId: string,
+    @Body() dto: ResolveVarianceDto,
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-user-sub') userSub?: string,
+  ) {
+    return this.service.resolveVariance(
+      varianceId,
+      dto,
+      this.tenant(tenantHeader),
+      userSub ?? 'user-reviewer',
+    );
   }
 
   @Get([
@@ -244,6 +281,24 @@ export class ReconciliationController {
     @Headers('x-user-sub') userSub?: string,
   ) {
     return this.service.reviewAgentDecision(
+      claimId,
+      dto,
+      this.tenant(tenantHeader),
+      userSub ?? 'user-reviewer',
+    );
+  }
+
+  @Post([
+    'claim/:claimId/reconciliation/review-cross-era',
+    'api/claim/:claimId/reconciliation/review-cross-era',
+  ])
+  reviewCrossEra(
+    @Param('claimId') claimId: string,
+    @Body() dto: ReviewCrossEraSuggestionDto,
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-user-sub') userSub?: string,
+  ) {
+    return this.service.reviewCrossEraSuggestion(
       claimId,
       dto,
       this.tenant(tenantHeader),

@@ -1,30 +1,36 @@
-import { DecisionOutcome } from '../../../common/enums';
-import type { RuleEvaluationResult } from '../../../infrastructure/rules-engine/rules.evaluator';
+import {
+  demoCaseDecisionFromCode,
+  readinessFromDecisionCode,
+} from './demo-agent-orchestrator.service';
 
-function preauthDecisionLabel(evaluation: RuleEvaluationResult, authRequired: boolean): string {
-  if (!authRequired && evaluation.outcome === DecisionOutcome.APPROVED) return 'NOT_REQUIRED';
-  if (evaluation.outcome === DecisionOutcome.APPROVED) return 'APPROVED';
-  if (evaluation.outcome === DecisionOutcome.DENIED) return 'DENIED';
-  if (evaluation.outcome === DecisionOutcome.REVIEW) return 'REVIEW';
-  return String(evaluation.outcome);
-}
-
-describe('demo preauth decision labels', () => {
-  it('maps optional auth to NOT_REQUIRED when rules pass', () => {
-    expect(
-      preauthDecisionLabel(
-        { outcome: DecisionOutcome.APPROVED, reasons: [], matchedRuleIds: [], layerOutcome: 'Pass', asOf: '2026-01-01', evaluation: {} as never, deterministic: true },
-        false,
-      ),
-    ).toBe('NOT_REQUIRED');
+describe('demo preauth decision mapping (PreauthDecisionCode)', () => {
+  it('maps NOT_REQUIRED to demo NOT_REQUIRED', () => {
+    expect(demoCaseDecisionFromCode('NOT_REQUIRED')).toBe('NOT_REQUIRED');
   });
 
-  it('maps required auth approval to APPROVED', () => {
-    expect(
-      preauthDecisionLabel(
-        { outcome: DecisionOutcome.APPROVED, reasons: [], matchedRuleIds: [], layerOutcome: 'Pass', asOf: '2026-01-01', evaluation: {} as never, deterministic: true },
-        true,
-      ),
-    ).toBe('APPROVED');
+  it('maps READY_FOR_HUMAN_REVIEW to APPROVED', () => {
+    expect(demoCaseDecisionFromCode('READY_FOR_HUMAN_REVIEW')).toBe('APPROVED');
+  });
+
+  it('maps BLOCKED_MISSING_INFORMATION to REVIEW', () => {
+    expect(demoCaseDecisionFromCode('BLOCKED_MISSING_INFORMATION')).toBe('REVIEW');
+  });
+
+  it('maps BLOCKED_RULE_VIOLATION to DENIED', () => {
+    expect(demoCaseDecisionFromCode('BLOCKED_RULE_VIOLATION')).toBe('DENIED');
+  });
+
+  it('maps RULE_NOT_AVAILABLE to REVIEW', () => {
+    expect(demoCaseDecisionFromCode('RULE_NOT_AVAILABLE')).toBe('REVIEW');
+  });
+});
+
+describe('readinessFromDecisionCode', () => {
+  it('scores clear paths high', () => {
+    expect(readinessFromDecisionCode('READY_FOR_HUMAN_REVIEW')).toBe(90);
+  });
+
+  it('scores doc gate mid', () => {
+    expect(readinessFromDecisionCode('BLOCKED_MISSING_INFORMATION')).toBe(55);
   });
 });

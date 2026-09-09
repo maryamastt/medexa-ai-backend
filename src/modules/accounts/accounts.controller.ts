@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Post, Patch } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Patch,
+  Query,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CreateRoleDto } from './dto/role.dto';
 import { CreateUserDto } from './dto/user.dto';
@@ -9,6 +19,7 @@ import { RequirePermission } from '../../common/decorators/permissions.decorator
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { Audit } from '../../common/decorators/audit.decorator';
+import { Public } from '../../common/decorators/public.decorator';
 import { UpdateUserDto } from './dto/update-user.dto';
 
 
@@ -24,6 +35,19 @@ export class AccountsController {
   @Get('status')
   status(){
     return this.service.status();
+  }
+
+  @Public()
+  @Get('by-email')
+  async getByEmail(@Query('email') email: string) {
+    if (!email) {
+      throw new BadRequestException('Email query parameter is required');
+    }
+    const account = await this.service.findByEmail(email);
+    if (!account) {
+      throw new NotFoundException('Account not found');
+    }
+    return account;
   }
 
 

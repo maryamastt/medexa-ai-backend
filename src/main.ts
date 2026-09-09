@@ -1,9 +1,19 @@
+import { execSync } from 'child_process';
+import { join } from 'path';
 import { NestFactory } from '@nestjs/core';
 import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 import { assertSecurityConfiguration } from './common/auth/security.bootstrap';
+
+/** Dev-only: nest --watch on Windows orphans the previous listener on :PORT. */
+function freeDevPort(port: number): void {
+  if (process.env.NODE_ENV === 'production') return;
+  execSync(`node "${join(__dirname, '..', 'scripts', 'free-port.js')}" ${port}`, {
+    stdio: 'inherit',
+  });
+}
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -27,6 +37,13 @@ async function bootstrap() {
       { path: '/', method: RequestMethod.GET },
       { path: 'ops', method: RequestMethod.GET },
     ],
+  });
+
+  app.use((req: { url?: string }, _res: unknown, next: () => void) => {
+    if (typeof req.url === 'string' && req.url.startsWith('/v1/')) {
+      req.url = '/api' + req.url;
+    }
+    next();
   });
 
   app.useGlobalPipes(
@@ -88,13 +105,13 @@ async function bootstrap() {
         'AI path: Amazon Bedrock (Claude) only — PHI must be tokenized first.',
     )
     .setVersion('0.1.0')
-    .addBearerAuth()
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
 
   app.enableShutdownHooks();
 
-  const port = config.get<number>('port') ?? config.get<number>('PORT', 3000);
+const port = config.get<number>('port') ?? config.get<number>('PORT', 8000);
+  freeDevPort(port);
   await app.listen(port);
   // eslint-disable-next-line no-console
   console.log(`Medexa API listening on http://localhost:${port}/${prefix}`);

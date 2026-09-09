@@ -7,8 +7,8 @@ import { EligibilityQaIngressMiddleware } from './common/tenancy/eligibility-qa-
 import { TenantContextMiddleware } from './common/tenancy/tenant-context.middleware';
 import { AuthGuard } from './common/guards/auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
-import { PermissionGuard } from './common/guards/permission.guard';
 import { ScopeGuard } from './common/guards/scope.guard';
+import { PermissionGuard } from './common/guards/permission.guard';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { HealthModule } from './modules/health/health.module';
@@ -32,6 +32,10 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
 import { OpsModule } from './modules/ops/ops.module';
 import { DemoRunModule } from './modules/demo_run/demo-run.module';
+import { LivePipelineModule } from './modules/live_pipeline/live-pipeline.module';
+import { ClinicalDocumentationModule } from './modules/clinical-documentation/clinical-documentation.module';
+import { ServiceOrdersModule } from './modules/service-orders/service-orders.module';
+import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
 
 @Module({
   imports: [
@@ -57,9 +61,13 @@ import { DemoRunModule } from './modules/demo_run/demo-run.module';
     AuditModule,
     AnalyticsModule,
     AmbientListeningModule,
+    ClinicalDocumentationModule,
+    ServiceOrdersModule,
+    RcmPipelineModule,
     IntegrationsModule,
     OpsModule,
     DemoRunModule,
+    LivePipelineModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

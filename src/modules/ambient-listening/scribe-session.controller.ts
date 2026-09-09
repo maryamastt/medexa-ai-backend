@@ -12,6 +12,7 @@ import {
 import { ApiBody, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
+import { currentTenantId, getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 import { AttestSoapNoteDto } from './dto/attest-soap-note.dto';
 import { CompleteTranscriptionDto } from './dto/complete-transcription.dto';
 import { StartScribeSessionDto } from './dto/start-scribe-session.dto';
@@ -47,7 +48,10 @@ export class ScribeSessionController {
     @Body() body: StartScribeSessionDto,
     @Headers() headers: Record<string, string | string[] | undefined>,
   ) {
-    const tenantId = this.tenancy.resolveTenantId(headers);
+    const tenantId =
+      currentTenantId() ??
+      this.tenancy.resolveTenantId(headers) ??
+      getProductionFallbackTenantId();
     return this.transcription.initializeStreamingSession({
       tenantId: tenantId || '',
       encounterId,

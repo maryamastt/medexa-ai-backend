@@ -12,16 +12,33 @@ function baseMocks() {
     update: jest.fn(),
   };
   const outboxEvent = { create: jest.fn() };
+
+  /*
+    One update mock, reachable through both handles.
+
+    The service used to create the AuthorizationRequest on `prisma.db` and then
+    update it inside a second transaction from `withTenantTx`, and this fixture
+    mirrored that by giving each handle its own mocks. That split is exactly
+    what made a first assessment fail against a real database — the second
+    transaction could not see a create the first had not committed — so the
+    service now does both on the ambient transaction.
+
+    `tx` is kept as an alias onto the same jest functions rather than deleted,
+    so the existing assertions still address the calls they were written for and
+    a future reader can see that the two handles are deliberately the same
+    thing now, not accidentally duplicated.
+  */
+  const authUpdate = jest.fn().mockResolvedValue({
+    id: AUTH_ID,
+    version: 2,
+    documentRequirements: [],
+    ruleLayerResults: [],
+    serviceOrder: { id: ORDER },
+  });
+  authorizationRequest.update = authUpdate;
+
   const tx = {
-    authorizationRequest: {
-      update: jest.fn().mockResolvedValue({
-        id: AUTH_ID,
-        version: 2,
-        documentRequirements: [],
-        ruleLayerResults: [],
-        serviceOrder: { id: ORDER },
-      }),
-    },
+    authorizationRequest: { update: authUpdate },
     outboxEvent,
   };
 
@@ -29,6 +46,7 @@ function baseMocks() {
     enabled: true,
     db: {
       authorizationRequest,
+      outboxEvent,
       documentRequirement: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn() },
       ruleLayerResult: { deleteMany: jest.fn(), create: jest.fn() },
     },
@@ -181,6 +199,7 @@ describe('AssessmentService — re-assess upsert', () => {
       expect.any(Array),
       'tester',
       AUTH_ID,
+      'Blocked',
     );
     expect(result.event?.name).toBe('preauth.reassessed');
     expect(mocks.tx.outboxEvent.create).toHaveBeenCalledWith(

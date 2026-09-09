@@ -107,7 +107,9 @@ function checkEclVr043(
 
 @Injectable()
 export class BrvrScrubService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+  ) {}
 
   /** Seed mock BRVR rules (ledger item #2). Official `local=false` rows are never overwritten. */
   async ensureMockBrvrRules(): Promise<void> {

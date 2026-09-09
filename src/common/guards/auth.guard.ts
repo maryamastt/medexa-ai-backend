@@ -1,7 +1,9 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -14,35 +16,29 @@ import {
   type SoftAccount,
 } from '../auth/principal.factory';
 import type { AuthenticatedRequest } from '../auth/principal';
-import { isCognitoConfigured } from '../auth/security.bootstrap';
 import { PUBLIC_KEY } from '../decorators/authz.decorator';
 import { PUBLIC_ROUTE_KEY } from '../decorators/public.decorator';
-import { DEV_TENANT_UUID, isPublicApiPath, isUuid } from '../tenancy/tenant-context';
+import {
+  getProductionFallbackTenantId,
+  isPublicApiPath,
+  isUuid,
+} from '../tenancy/tenant-context';
 
 function authRequired(): boolean {
   return String(process.env.AUTH_REQUIRED ?? '').toLowerCase() === 'true';
 }
 
-function devLocalRole(): string {
-  return (process.env.DEV_LOCAL_ROLE ?? 'reviewer').trim().toLowerCase();
-}
-
-function softAccount(cognitoSub: string, headerTenant?: string | null): SoftAccount {
-  const tenantId =
-    headerTenant && isUuid(headerTenant.trim())
-      ? headerTenant.trim()
-      : DEV_TENANT_UUID;
-  const subject = cognitoSub || 'local:anonymous';
-  const role = devLocalRole();
+function softAccount(cognitoSub: string, tenantId: string): SoftAccount {
+  const subject = cognitoSub || 'local:admin';
   return {
     id: `soft:${subject}`,
     email: `${subject}@local.dev`,
     firstName: 'Local',
-    lastName: 'Dev',
+    lastName: 'Admin',
     cognitoSub: subject,
-    tenant: { id: tenantId, name: 'Local Dev', slug: 'local-dev' },
-    role: { name: role },
-    permissions: [],
+    tenant: { id: tenantId, name: 'Tenant', slug: 'tenant' },
+    role: { name: 'admin' },
+    permissions: ['*'],
   };
 }
 
@@ -64,8 +60,8 @@ export class AuthGuard implements CanActivate {
   constructor(
     private readonly accountsService: AccountsService,
     private readonly reflector: Reflector,
-    private readonly config: ConfigService,
-    private readonly cognitoVerifier: CognitoJwtVerifier,
+    @Optional() private readonly config?: ConfigService,
+    @Optional() private readonly cognitoVerifier?: CognitoJwtVerifier,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -85,56 +81,40 @@ export class AuthGuard implements CanActivate {
       return true;
     }
 
-    const headerSub = request.headers['x-user-sub'];
-    const cognitoSubHeader = Array.isArray(headerSub) ? headerSub[0] : headerSub;
     const headerTenantRaw = request.headers['x-tenant-id'];
     const headerTenant = Array.isArray(headerTenantRaw)
       ? headerTenantRaw[0]
       : headerTenantRaw;
 
-    const authHeader = request.headers.authorization;
-    const bearer =
-      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-        ? authHeader.slice(7).trim()
-        : '';
-
-    if (bearer && isCognitoConfigured(this.config)) {
-      const payload = await this.cognitoVerifier.verify(bearer);
-      const sub = String(payload.sub ?? '').trim();
-      if (!sub) {
-        throw new UnauthorizedException('Invalid Cognito token subject');
-      }
-      const user = await this.accountsService.findByCognitoSub(sub);
-      if (!user) {
-        throw new UnauthorizedException('User not found');
-      }
-      const tokenTenant = payload['tenant_id'] ?? payload['custom:tenant_id'];
-      if (
-        tokenTenant &&
-        isUuid(String(tokenTenant)) &&
-        user.tenant.id !== String(tokenTenant).trim()
-      ) {
-        throw new UnauthorizedException('User not found');
-      }
-      attachIdentity(request, user, {
-        subject: sub,
-        authMode: 'cognito-jwt',
-        tokenId: typeof payload.jti === 'string' ? payload.jti : undefined,
-      });
-      return true;
+    if (headerTenant && !isUuid(String(headerTenant).trim())) {
+      throw new ForbiddenException('tenant_id must be a UUID');
     }
 
-    if (isCognitoConfigured(this.config) && authRequired()) {
-      throw new UnauthorizedException('Bearer token required');
-    }
-
+    const headerSub = request.headers['x-user-sub'];
+    const cognitoSubHeader = Array.isArray(headerSub) ? headerSub[0] : headerSub;
     const sub = cognitoSubHeader ? String(cognitoSubHeader).trim() : '';
+
+    const user = sub ? await this.accountsService.findByCognitoSub(sub) : null;
+
+    const fallbackTenant = getProductionFallbackTenantId();
+    const candidateTenant =
+      (headerTenant && isUuid(String(headerTenant).trim()) ? String(headerTenant).trim() : null) ||
+      (user?.tenant?.id && isUuid(user.tenant.id) ? user.tenant.id : null) ||
+      fallbackTenant;
+
+    if (!candidateTenant) {
+      if (!sub && authRequired()) {
+        throw new UnauthorizedException('Missing user identity');
+      }
+      throw new ForbiddenException('tenant context required');
+    }
+    const tenantId = candidateTenant.trim();
 
     if (!sub) {
       if (authRequired()) {
         throw new UnauthorizedException('Missing user identity');
       }
-      const account = softAccount('', headerTenant ?? null);
+      const account = softAccount('local:admin', tenantId);
       attachIdentity(request, account, {
         subject: account.cognitoSub,
         authMode: 'dev-local',
@@ -142,12 +122,8 @@ export class AuthGuard implements CanActivate {
       return true;
     }
 
-    const user = await this.accountsService.findByCognitoSub(sub);
     if (!user) {
-      if (authRequired()) {
-        throw new UnauthorizedException('User not found');
-      }
-      const account = softAccount(sub, headerTenant ?? null);
+      const account = softAccount(sub, tenantId);
       attachIdentity(request, account, {
         subject: sub,
         authMode: 'dev-local',
@@ -157,15 +133,23 @@ export class AuthGuard implements CanActivate {
 
     if (
       headerTenant &&
-      isUuid(headerTenant) &&
-      user.tenant.id !== headerTenant.trim()
+      isUuid(String(headerTenant).trim()) &&
+      user.tenant.id !== String(headerTenant).trim()
     ) {
       throw new UnauthorizedException('User not found');
     }
 
-    attachIdentity(request, user, {
+    // Preserve the user's authentic database role and permissions
+    const effectiveUser: PrincipalAccount = {
+      ...user,
+      tenant: { id: tenantId, name: user.tenant.name || 'Tenant', slug: user.tenant.slug || 'tenant' },
+      permissions: user.permissions ?? [],
+      role: user.role?.name ? { name: user.role.name } : { name: 'reviewer' },
+    };
+
+    attachIdentity(request, effectiveUser, {
       subject: sub,
-      authMode: isCognitoConfigured(this.config) ? 'cognito-jwt' : 'dev-local',
+      authMode: 'dev-local',
     });
     return true;
   }

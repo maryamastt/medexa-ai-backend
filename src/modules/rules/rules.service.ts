@@ -205,7 +205,7 @@ export class RulesService {
   }
 
   async evaluate(dto: EvaluateRulesDto, tenantId: string | null) {
-    const result = this.evaluator.evaluate({
+    const result = await this.evaluator.evaluate({
       workflowStep: dto.workflowStep,
       ruleSetKey: dto.ruleSetKey,
       tenantId,

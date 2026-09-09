@@ -54,6 +54,13 @@ export class LineMatchingService {
 
     const matchedLines = input.remitLines.map((line) => {
       const varianceAed = Math.round((line.netAed - line.paymentAmountAed) * 100) / 100;
+      if (line.serviceLineId) {
+        matchedCount++;
+        return {
+          ...line,
+          varianceAed,
+        };
+      }
       const match = serviceLineMap.get(String(line.activityId).trim());
       if (match) {
         matchedCount++;

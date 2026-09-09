@@ -9,6 +9,7 @@ import { PrismaModule } from '../../infrastructure/prisma/prisma.module';
 import { StorageModule } from '../../infrastructure/storage/storage.module';
 import { DeidentificationModule } from '../../infrastructure/deidentification/deidentification.module';
 import { PreauthController } from './preauth.controller';
+import { OrdersAuthorizationController } from './orders-authorization.controller';
 import { PreauthService } from './preauth.service';
 import { AgentRunService } from './services/agent-run.service';
 import { AssessmentService } from './services/assessment.service';
@@ -60,7 +61,10 @@ import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
     QueueModule,
     DeidentificationModule,
   ],
-  controllers: [PreauthController],
+  // OrdersAuthorizationController is the API-Spec §5.6 surface; PreauthController
+  // keeps the legacy /preauth/* paths as a deprecated alias. Both delegate to
+  // PreauthService, so there is one implementation behind two addresses.
+  controllers: [PreauthController, OrdersAuthorizationController],
   providers: [
     PreauthService,
     PreauthAgent,

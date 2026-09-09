@@ -3,6 +3,7 @@ import { AppealsAgent } from '../../denials/services/appeals-agent';
 import { DenialsService } from '../../denials/denials.service';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { isDemoRunEnabled } from '../demo-run.constants';
+import { upsertAgentDecision } from './agent-decision-recorder';
 
 /**
  * Demo-only HTTP bridges for denial/appeal steps that have no production routes yet.
@@ -63,9 +64,44 @@ export class DemoDenialOrchestratorService {
 
   async runAppealPipeline(denialCaseId: string, tenantId: string) {
     this.assertEnabled();
-    await this.requireDenial(denialCaseId, tenantId);
+    const existing = await this.requireDenial(denialCaseId, tenantId);
     const appeal = await this.appealsAgent.runPipeline(denialCaseId);
     const denial = await this.denials.getById(denialCaseId);
+
+    if (existing.caseId) {
+      try {
+        await upsertAgentDecision(this.prisma, {
+          seed: `demo-denials:${existing.caseId}:${denialCaseId}`,
+          tenantId,
+          caseId: existing.caseId,
+          agent: 'appeals',
+          decision: appeal.status ?? 'DRAFT',
+          explanation: `Denial appeal drafted for reason code ${existing.denialCodeId}. Urgency: ${appeal.urgencyScore ?? 70}, Winnability: ${appeal.winnabilityScore ?? 55}.`,
+          ruleCited: existing.denialCodeId,
+          readinessScore: appeal.winnabilityScore ? Number(appeal.winnabilityScore) : 80,
+          inputsRef: {
+            denialCaseId,
+            appealId: appeal.id,
+            status: appeal.status,
+            appealDraft: appeal.appealDraft,
+          },
+        });
+
+        await this.prisma.case.update({
+          where: { id: existing.caseId },
+          data: {
+            workflowStep: 'Denial Recovery',
+            agentDecision: 'APPEAL_DRAFTED',
+            paymentStatus: 'Denied',
+            agentExplanation: 'Denial Agent evaluated remittance and drafted clinical appeal.',
+            updatedBy: 'demo_run',
+          },
+        });
+      } catch {
+        // non-blocking
+      }
+    }
+
     return {
       appealId: appeal.id,
       status: appeal.status,
