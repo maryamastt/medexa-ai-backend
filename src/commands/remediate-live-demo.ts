@@ -7,6 +7,10 @@ import { InMemoryRulesStore } from '../infrastructure/rules-engine/catalog';
 import { RulesPrismaSync } from '../infrastructure/rules-engine/prisma-sync';
 import { DEMO_EXECUTABLE_RULE_DEFINITIONS } from '../modules/demo_run/demo-rule-definitions';
 import { DemoRulesBootstrap } from '../modules/demo_run/demo-rules.bootstrap';
+import {
+  LiveDemoDataBootstrap,
+  type LiveDemoDataBootstrapReport,
+} from '../modules/demo_run/live-demo-data.bootstrap';
 import { DEMO_RUN_TENANT_ID } from '../modules/demo_run/demo-run.constants';
 import {
   buildLiveDemoSchemaContract,
@@ -28,6 +32,10 @@ export type RemediationFailureCode =
   | 'SCHEMA_OBJECT_UNSAFE_TO_REPAIR'
   | 'SCHEMA_REPAIR_FAILED'
   | 'SCHEMA_POSTCHECK_FAILED'
+  | 'DEMO_DATA_PREFLIGHT_FAILED'
+  | 'DEMO_DATA_UNSAFE'
+  | 'DEMO_DATA_BOOTSTRAP_FAILED'
+  | 'DEMO_DATA_VERIFY_FAILED'
   | 'DEMO_RULE_BOOTSTRAP_FAILED'
   | 'DEMO_RULE_VERIFY_FAILED'
   | 'RULES_HYDRATION_FAILED'
@@ -56,6 +64,8 @@ export type RemediationReport = {
   schemaRepairApplied: boolean;
   repairedObjects: string[];
   schemaAfter: SchemaAudit | null;
+  dataBefore: LiveDemoDataBootstrapReport | null;
+  dataAfter: LiveDemoDataBootstrapReport | null;
   bootstrap: Awaited<ReturnType<DemoRulesBootstrap['run']>> | null;
   ruleVerification: DemoRuleVerification | null;
   hydration: HydrationVerification | null;
@@ -74,6 +84,7 @@ export interface RemediationDependencies {
   readConstraints: (tableNames: string[]) => Promise<SchemaConstraintRow[]>;
   readEnums: (enumNames: string[]) => Promise<SchemaEnumRow[]>;
   applyRepairs: (repairs: RepairPlanItem[]) => Promise<void>;
+  bootstrapData: (apply: boolean) => Promise<LiveDemoDataBootstrapReport>;
   bootstrapRules: (apply: boolean) => Promise<Awaited<ReturnType<DemoRulesBootstrap['run']>>>;
   verifyRules: () => Promise<DemoRuleVerification>;
   hydrateRules: () => Promise<HydrationVerification>;
@@ -116,6 +127,8 @@ function emptyReport(apply: boolean, runE2e: boolean): RemediationReport {
     schemaRepairApplied: false,
     repairedObjects: [],
     schemaAfter: null,
+    dataBefore: null,
+    dataAfter: null,
     bootstrap: null,
     ruleVerification: null,
     hydration: null,
@@ -155,10 +168,19 @@ export async function runLiveDemoRemediation(
     return fail('SCHEMA_AUDIT_FAILED', error);
   }
 
+  try {
+    report.dataBefore = await dependencies.bootstrapData(false);
+  } catch (error: unknown) {
+    return fail('DEMO_DATA_PREFLIGHT_FAILED', error);
+  }
+
   // Complete preflight happens before the first write. One unsafe required
   // object prevents every otherwise-safe repair from being attempted.
   if (report.schemaBefore.unsafeRepairs.length > 0) {
     return fail('SCHEMA_OBJECT_UNSAFE_TO_REPAIR');
+  }
+  if (report.dataBefore.unsafeItems.length > 0) {
+    return fail('DEMO_DATA_UNSAFE');
   }
 
   if (!report.schemaBefore.complete) {
@@ -179,6 +201,16 @@ export async function runLiveDemoRemediation(
     if (!report.schemaAfter.complete) return fail('SCHEMA_POSTCHECK_FAILED');
   } else {
     report.schemaAfter = report.schemaBefore;
+  }
+
+  if (apply) {
+    try {
+      report.dataAfter = await dependencies.bootstrapData(true);
+    } catch (error: unknown) {
+      return fail('DEMO_DATA_BOOTSTRAP_FAILED', error);
+    }
+    if (report.dataAfter.unsafeItems.length > 0) return fail('DEMO_DATA_UNSAFE');
+    if (!report.dataAfter.complete) return fail('DEMO_DATA_VERIFY_FAILED');
   }
 
   try {
@@ -247,6 +279,19 @@ function auditSummary(value: SchemaAudit | null): string {
   });
 }
 
+function dataSummary(value: LiveDemoDataBootstrapReport | null): string {
+  if (!value) return 'NOT_RUN';
+  return JSON.stringify({
+    required: value.requiredCount,
+    existing: value.existingCount,
+    missingBefore: value.missingBefore,
+    applied: value.appliedItems,
+    missingAfter: value.missingAfter,
+    unsafe: value.unsafeItems,
+    complete: value.complete,
+  });
+}
+
 export function formatRemediationReport(report: RemediationReport): string {
   const classification = report.schemaBefore;
   const lines = [
@@ -266,6 +311,7 @@ export function formatRemediationReport(report: RemediationReport): string {
     `AUTH_HISTORY_SAFE_ADDITIVE_REPAIRS=${JSON.stringify(classification?.authHistory.safeAdditiveRepairs ?? [])}`,
     `AUTH_HISTORY_UNSAFE_REPAIRS=${JSON.stringify(classification?.authHistory.unsafeRepairs ?? [])}`,
     `AUTH_HISTORY_UNSAFE_REPAIR_REASONS=${JSON.stringify(classification?.authHistory.unsafeRepairReasons ?? [])}`,
+    `DEMO_DATA_PREFLIGHT=${dataSummary(report.dataBefore)}`,
   ];
   for (const repair of report.schemaBefore?.safeRepairs ?? []) {
     lines.push(`OBJECT=${repair.object}`);
@@ -276,6 +322,7 @@ export function formatRemediationReport(report: RemediationReport): string {
     `SCHEMA_REPAIR_APPLIED=${report.schemaRepairApplied}`,
     `REPAIRED_OBJECTS=${JSON.stringify(report.repairedObjects)}`,
     `SCHEMA_AUDIT_AFTER=${auditSummary(report.schemaAfter)}`,
+    `DEMO_DATA_BOOTSTRAP=${dataSummary(report.dataAfter)}`,
     `DEMO_RULE_BOOTSTRAP=${report.bootstrap ? JSON.stringify(report.bootstrap) : 'NOT_RUN'}`,
     `DEMO_RULE_VERIFICATION=${report.ruleVerification ? JSON.stringify(report.ruleVerification) : 'NOT_RUN'}`,
     `RULES_HYDRATION=${report.hydration ? JSON.stringify(report.hydration) : 'NOT_RUN'}`,
@@ -478,6 +525,7 @@ async function main(): Promise<void> {
   Logger.overrideLogger(false);
   const options = parseArgs(process.argv.slice(2));
   const prisma = new PrismaService(new ConfigService());
+  const dataBootstrap = new LiveDemoDataBootstrap(prisma);
   const bootstrap = new DemoRulesBootstrap(prisma);
   try {
     const report = await runLiveDemoRemediation(
@@ -489,6 +537,7 @@ async function main(): Promise<void> {
         readConstraints: (tables) => readConstraints(prisma, tables),
         readEnums: (enums) => readEnums(prisma, enums),
         applyRepairs: (repairs) => applySchemaRepairs(prisma, repairs),
+        bootstrapData: (apply) => dataBootstrap.run({ apply }),
         bootstrapRules: (apply) => bootstrap.run({ apply }),
         verifyRules: () => verifyDemoRules(prisma),
         hydrateRules: () => hydrateDemoRules(prisma),

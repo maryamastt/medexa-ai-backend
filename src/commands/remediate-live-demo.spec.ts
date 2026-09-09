@@ -74,6 +74,7 @@ function fixture() {
     enums: expected.enums.map((name) => ({ type_name: name })),
     repairs: [] as string[],
     applyCalls: [] as boolean[],
+    dataApplyCalls: [] as boolean[],
   };
   const dependencies: RemediationDependencies = {
     schemaContract: () => expected,
@@ -90,6 +91,19 @@ function fixture() {
           state.columns.push(column(table, name));
         }
       }
+    }),
+    bootstrapData: jest.fn(async (apply: boolean) => {
+      state.dataApplyCalls.push(apply);
+      return {
+        mode: apply ? 'apply' as const : 'dry-run' as const,
+        requiredCount: 22,
+        existingCount: 22,
+        missingBefore: [],
+        appliedItems: [],
+        missingAfter: [],
+        unsafeItems: [],
+        complete: true,
+      };
     }),
     bootstrapRules: jest.fn(async (apply: boolean) => {
       state.applyCalls.push(apply);
@@ -172,6 +186,7 @@ describe('runLiveDemoRemediation', () => {
 
     expect(report).toMatchObject({ mode: 'dry-run', schemaRepairApplied: false, failureCode: null });
     expect(state.repairs).toEqual([]);
+    expect(state.dataApplyCalls).toEqual([false]);
     expect(state.applyCalls).toEqual([false]);
     expect(dependencies.verifyRules).not.toHaveBeenCalled();
     expect(dependencies.runE2e).not.toHaveBeenCalled();
@@ -194,6 +209,7 @@ describe('runLiveDemoRemediation', () => {
       hydration: { hydrated: true, executableRuleCount: 2, versionCount: 2, brvrCount: 3 },
     });
     expect(state.repairs).toEqual(['rule.procedure_codes']);
+    expect(state.dataApplyCalls).toEqual([false, true]);
     expect(state.applyCalls).toEqual([true]);
   });
 
@@ -267,6 +283,27 @@ describe('runLiveDemoRemediation', () => {
     expect(dependencies.bootstrapRules).not.toHaveBeenCalled();
   });
 
+  it('prevents schema and data writes when demo data preflight finds an identity conflict', async () => {
+    const { dependencies } = fixture();
+    dependencies.bootstrapData = jest.fn(async () => ({
+      mode: 'dry-run' as const,
+      requiredCount: 22,
+      existingCount: 21,
+      missingBefore: ['app_user:reviewer'],
+      appliedItems: [],
+      missingAfter: ['app_user:reviewer'],
+      unsafeItems: ['app_user:reviewer:identity_conflict'],
+      complete: false,
+    }));
+
+    const report = await runLiveDemoRemediation(dependencies, { apply: true });
+
+    expect(report.failureCode).toBe('DEMO_DATA_UNSAFE');
+    expect(dependencies.applyRepairs).not.toHaveBeenCalled();
+    expect(dependencies.bootstrapData).toHaveBeenCalledTimes(1);
+    expect(dependencies.bootstrapRules).not.toHaveBeenCalled();
+  });
+
   it('continues from a successful schema repair through bootstrap, hydration, and E2E', async () => {
     const { dependencies, state } = fixture();
     state.columns = state.columns.filter(
@@ -285,6 +322,9 @@ describe('runLiveDemoRemediation', () => {
       failureCode: null,
     });
     expect((dependencies.applyRepairs as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (dependencies.bootstrapData as jest.Mock).mock.invocationCallOrder[1],
+    );
+    expect((dependencies.bootstrapData as jest.Mock).mock.invocationCallOrder[1]).toBeLessThan(
       (dependencies.bootstrapRules as jest.Mock).mock.invocationCallOrder[0],
     );
     expect((dependencies.bootstrapRules as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(

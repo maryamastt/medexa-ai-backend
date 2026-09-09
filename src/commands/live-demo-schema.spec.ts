@@ -165,6 +165,65 @@ describe('live demo physical schema projection', () => {
     expect(definition.postcheck(generated)).toBe(true);
     expect(definition.postcheck({ ...generated, is_generated: 'NEVER' })).toBe(false);
   });
+
+  it.each([
+    {
+      object: 'consultation_note.scribe_session_id',
+      sourceMigration: '0_squashed_baseline',
+      row: row('consultation_note', 'scribe_session_id', {
+        data_type: 'uuid', udt_name: 'uuid', is_nullable: 'YES', column_default: null,
+      }),
+    },
+    {
+      object: 'service_order.measured_minutes',
+      sourceMigration: '20260907120000_wp_saif_ambient_reintegration',
+      row: row('service_order', 'measured_minutes', {
+        data_type: 'integer', udt_name: 'int4', is_nullable: 'YES', column_default: null,
+        is_generated: 'ALWAYS', generation_expression: 'floor(EXTRACT(epoch FROM (ended_at - started_at)) / 60)',
+      }),
+    },
+    {
+      object: 'app_user.dha_licence_id',
+      sourceMigration: '20260907120000_wp_saif_ambient_reintegration',
+      row: row('app_user', 'dha_licence_id', {
+        data_type: 'character varying', udt_name: 'varchar', is_nullable: 'YES',
+        column_default: null, character_maximum_length: 32,
+      }),
+    },
+    {
+      object: 'remittance.era_meta',
+      sourceMigration: '0_squashed_baseline',
+      row: row('remittance', 'era_meta', {
+        data_type: 'jsonb', udt_name: 'jsonb', is_nullable: 'NO', column_default: "'{}'::jsonb",
+      }),
+    },
+    {
+      object: 'prior_auth_policy.required_docs',
+      sourceMigration: '0_squashed_baseline',
+      row: row('prior_auth_policy', 'required_docs', {
+        data_type: 'jsonb', udt_name: 'jsonb', is_nullable: 'NO', column_default: "'[]'::jsonb",
+      }),
+    },
+  ])('classifies Aarib drift object $object as a canonical safe repair', ({
+    object, sourceMigration, row: actual,
+  }) => {
+    const [table, column] = object.split('.');
+    const contract: PhysicalSchemaContract = {
+      tables: [table],
+      columns: [{ table, column }],
+      indexes: [], constraints: [], enums: [], notRuntimeRequired: [],
+    };
+
+    const missing = classifyLiveDemoSchema(contract, [row(table, 'id')], [], [], []);
+    expect(missing.safeRepairs).toEqual([
+      expect.objectContaining({ object, sourceMigration }),
+    ]);
+    expect(missing.unsafeRepairs).toEqual([]);
+
+    const present = classifyLiveDemoSchema(contract, [actual], [], [], []);
+    expect(present.complete).toBe(true);
+    expect(present.safeRepairs).toEqual([]);
+  });
 });
 
 describe('live demo schema classification safety', () => {

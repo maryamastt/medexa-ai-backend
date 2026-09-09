@@ -26,6 +26,7 @@ import { EligibilityPreauthHandoffDto } from './dto/handoff.dto';
 import { ReviewDecisionDto } from './dto/review.dto';
 import { IngestDecisionDto, IngestDecisionXmlDto, SubmitPreauthDto } from './dto/submit.dto';
 import { PreauthService } from './preauth.service';
+import { actorOf } from './audit-actor';
 
 /**
  * Pre-Auth HTTP surface — API Spec §5.6 / §5.10, WP-173 (order-scoped).
@@ -399,11 +400,4 @@ export class PreauthController {
   }
 }
 
-/**
- * Audit actor of record. Prefers the provisioned user id, falls back to the
- * token subject. Never a client-supplied `x-actor` header — finding C8 noted
- * that the actor written into the audit trail was caller-chosen.
- */
-function actorOf(principal: Principal): string {
-  return principal.userId ?? principal.subject;
-}
+

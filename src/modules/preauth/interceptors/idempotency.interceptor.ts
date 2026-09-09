@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   CallHandler,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
 import { Observable, of } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -12,6 +13,8 @@ import { createHash } from 'crypto';
 
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
+  private readonly logger = new Logger(IdempotencyInterceptor.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async intercept(
@@ -86,30 +89,60 @@ export class IdempotencyInterceptor implements NestInterceptor {
       }
     }
 
+    /*
+      Settle the record after the handler resolves.
+
+      Two things here are deliberate, and the interceptor crashed the process
+      without either of them.
+
+      `prisma.raw`, not `prisma.db`. The tenant-scoped accessor returns the
+      request's ALS transaction, and that transaction has already committed by
+      the time this callback runs — the bookkeeping is *post*-response. Prisma
+      answers a query on a committed transaction with P2028, so every request
+      carrying an Idempotency-Key failed here. Dropping to the raw client is
+      safe for this table specifically: it carries no RLS policy, and both
+      statements already filter on `tenantId` explicitly rather than relying on
+      the session GUC to scope them.
+
+      And the callbacks swallow their own failures. `tap` does not await an
+      async callback, so a rejection inside one becomes an unhandled rejection
+      and takes the process down — a failure to *record* that a request
+      succeeded was killing the server that had just served it. Bookkeeping is
+      not worth the process; a lost record costs a duplicate-work window, which
+      is the lesser failure by a wide margin.
+    */
+    const settle = async (fn: () => Promise<unknown>): Promise<void> => {
+      try {
+        await fn();
+      } catch (err) {
+        this.logger.warn(
+          `Idempotency bookkeeping failed for key ${idempotencyKey}: ` +
+            `${(err as Error).message}`,
+        );
+      }
+    };
+
     return next.handle().pipe(
       tap({
-        next: async (data) => {
+        next: (data) => {
           const res = context.switchToHttp().getResponse();
-          await this.prisma.db.idempotencyRecord.updateMany({
-            where: {
-              tenantId,
-              key: idempotencyKey,
-            },
-            data: {
-              state: 'Completed',
-              responseStatus: res.statusCode,
-              responseBody: data ? (data as any) : {},
-            },
-          });
+          void settle(() =>
+            this.prisma.raw.idempotencyRecord.updateMany({
+              where: { tenantId, key: idempotencyKey },
+              data: {
+                state: 'Completed',
+                responseStatus: res.statusCode,
+                responseBody: data ? (data as any) : {},
+              },
+            }),
+          );
         },
-        error: async () => {
-          await this.prisma.db.idempotencyRecord.deleteMany({
-            where: {
-              tenantId,
-              key: idempotencyKey,
-              state: 'InProgress',
-            },
-          });
+        error: () => {
+          void settle(() =>
+            this.prisma.raw.idempotencyRecord.deleteMany({
+              where: { tenantId, key: idempotencyKey, state: 'InProgress' },
+            }),
+          );
         },
       }),
     );
