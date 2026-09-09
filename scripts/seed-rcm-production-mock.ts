@@ -160,7 +160,7 @@ const INSERT_ORDER: string[] = [
   'ComplaintCase',
 ];
 
-type ColMeta = { name: string; udt: string; isNullable: boolean };
+type ColMeta = { name: string; udt: string; isNullable: boolean; hasDefault: boolean };
 
 /** Explicit Prisma-field → DB-column when camelToSnake is wrong. */
 const FIELD_ALIASES: Record<string, string> = {
@@ -396,8 +396,9 @@ async function loadColumns(client: PoolClient): Promise<Map<string, ColMeta[]>> 
     column_name: string;
     udt_name: string;
     is_nullable: string;
+    column_default: string | null;
   }>(
-    `SELECT table_name, column_name, udt_name, is_nullable
+    `SELECT table_name, column_name, udt_name, is_nullable, column_default
      FROM information_schema.columns
      WHERE table_schema = 'public'
      ORDER BY table_name, ordinal_position`,
@@ -409,6 +410,7 @@ async function loadColumns(client: PoolClient): Promise<Map<string, ColMeta[]>> 
       name: row.column_name,
       udt: row.udt_name,
       isNullable: row.is_nullable === 'YES',
+      hasDefault: row.column_default !== null,
     });
     map.set(row.table_name, list);
   }
@@ -511,9 +513,25 @@ async function upsertRow(
     ensure('payment_status', 'NOT_DUE');
   }
 
-  // Fill remaining NOT NULL columns with safe defaults
+  /*
+    Fill remaining NOT NULL columns that have no database default.
+
+    ── Why `hasDefault` is checked ──────────────────────────────────────────
+    This loop used to fill *every* NOT NULL column the fixture omitted, writing
+    '' into any varchar. For a status column that is wrong in a way nothing
+    catches: `authorization_request.review_status` is NOT NULL VARCHAR(32)
+    DEFAULT 'Pending', so an omitted value should become 'Pending' — instead the
+    row was seeded with an empty string, which is not a member of any status
+    vocabulary and which no branch in the application handles. The row looks
+    populated and matches no filter.
+
+    Skipping columns that carry a default lets Postgres apply the value the
+    schema already declares, which is both correct and the only way a seeded row
+    satisfies the LLD §3.5 CHECK constraints on the pre-auth status axes.
+  */
   for (const meta of cols) {
     if (meta.isNullable) continue;
+    if (meta.hasDefault) continue;
     if (snakeEntries.some((e) => e.col === meta.name)) continue;
     if (meta.name === 'id') continue;
     let val: unknown = null;

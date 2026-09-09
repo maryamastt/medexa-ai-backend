@@ -214,8 +214,19 @@ export function assessNecessity(
     };
   }
 
+  /*
+    Nothing objected. That makes the request *ready to be reviewed*, which is not
+    the same as reviewed: LLD §3.5 `ReviewStatus` is the axis for what the human
+    did, and no human has done anything yet. So the review axis stays `Pending`
+    — the state the WP-69 SLA clock is measured against — while the submission
+    axis reports that the packet itself has no outstanding blockers.
+
+    `canSubmitPacket` still requires a persisted `preauth_review` row, so a
+    `Ready` submission status cannot become a send without a human. The SOW's
+    "no auto-approval" invariant is enforced there, not by withholding this label.
+  */
   return {
-    reviewStatus: ReviewStatus.READY,
+    reviewStatus: ReviewStatus.PENDING,
     submissionStatus: SubmissionStatus.READY,
     decisionCode: 'READY_FOR_HUMAN_REVIEW',
     needsEscalation: false,
@@ -274,7 +285,14 @@ export function mergeAssessment(input: MergeInput): MergeResult {
   } else if (determination.kind === 'NotRequired' && !necessity.needsEscalation && decisionCode !== 'BLOCKED_RULE_VIOLATION') {
     decisionCode = 'NOT_REQUIRED';
     if (!necessity.needsEscalation && !input.missingDocCount) {
-       reviewStatus = ReviewStatus.READY;
+       /*
+         No payer gates this service, so there is no authorization for a reviewer
+         to decide on. §3.5 has a value for precisely that — `NotRequired` — and
+         it is the one review state that is not "awaiting a human": leaving it
+         `Pending` would park a case in the WP-69 SLA queue that no reviewer ever
+         needs to touch, which is how a work queue stops being trustworthy.
+       */
+       reviewStatus = ReviewStatus.NOT_REQUIRED;
        submissionStatus = SubmissionStatus.READY;
     }
   }

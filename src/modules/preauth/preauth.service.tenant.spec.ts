@@ -31,7 +31,15 @@ function buildListQueueService() {
     ),
   };
 
+  /*
+    Positional construction: this suite exercises `listQueue` only, so every
+    collaborator except Prisma is a placeholder. The count must track
+    `PreauthService`'s constructor — a missing placeholder silently shifts
+    `prisma` into another slot and the service reports "Database is not
+    configured" rather than the leak this test exists to catch.
+  */
   const service = new PreauthService(
+    {} as never,
     {} as never,
     {} as never,
     {} as never,

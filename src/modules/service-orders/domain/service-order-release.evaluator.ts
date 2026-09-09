@@ -98,7 +98,7 @@ export function requiresPatientNotification(
     || gate.code === 'PAYER_APPROVED'
     || gate.code === 'PAYER_DENIED'
     || payerDecision === PayerDecision.APPROVED
-    || payerDecision === PayerDecision.PARTIAL
+    || payerDecision === PayerDecision.PARTIALLY_APPROVED
     || payerDecision === PayerDecision.DENIED;
 
   return (
@@ -120,7 +120,7 @@ function evaluateProceedSelfPay(
   const selfPayPath =
     authGate.code === 'PAYER_DENIED'
     || payerDecision === PayerDecision.DENIED
-    || payerDecision === PayerDecision.PARTIAL;
+    || payerDecision === PayerDecision.PARTIALLY_APPROVED;
 
   if (selfPayPath) {
     return release('NOT_REQUIRED_NO_GATE', 'Patient chose self-pay after payer outcome');

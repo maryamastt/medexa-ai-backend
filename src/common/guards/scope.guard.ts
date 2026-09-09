@@ -9,7 +9,11 @@ import { Reflector } from '@nestjs/core';
 import type { AuthenticatedRequest } from '../auth/principal';
 import { hasScope } from '../auth/principal';
 import { Scope } from '../auth/scopes';
-import { PUBLIC_KEY, SCOPES_KEY } from '../decorators/authz.decorator';
+import {
+  ANY_SCOPES_KEY,
+  PUBLIC_KEY,
+  SCOPES_KEY,
+} from '../decorators/authz.decorator';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 import { PUBLIC_ROUTE_KEY } from '../decorators/public.decorator';
 import { isPublicApiPath } from '../tenancy/tenant-context';
@@ -47,7 +51,17 @@ export class ScopeGuard implements CanActivate {
       SCOPES_KEY,
       [context.getHandler(), context.getClass()],
     );
-    if (!requiredScopes?.length) {
+    /*
+      Scopes of which any one suffices (`@RequireAnyScope`). Used where one
+      authority carries two names during a scope rename — see the decorator.
+      Read alongside `requiredScopes`, not instead of it: a route may legitimately
+      demand every scope in one set *and* one of another.
+    */
+    const anyOfScopes = this.reflector.getAllAndOverride<Scope[]>(
+      ANY_SCOPES_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (!requiredScopes?.length && !anyOfScopes?.length) {
       return true;
     }
 
@@ -77,7 +91,7 @@ export class ScopeGuard implements CanActivate {
       return true;
     }
 
-    for (const scope of requiredScopes) {
+    for (const scope of requiredScopes ?? []) {
       if (!hasScope(principal, scope)) {
         throw new ForbiddenException({
           code: 'INSUFFICIENT_SCOPE',
@@ -86,6 +100,19 @@ export class ScopeGuard implements CanActivate {
         });
       }
     }
+
+    if (anyOfScopes?.length) {
+      const holdsOne = anyOfScopes.some((scope) => hasScope(principal, scope));
+      if (!holdsOne) {
+        throw new ForbiddenException({
+          code: 'INSUFFICIENT_SCOPE',
+          message: `One of the following scopes is required: ${anyOfScopes.join(', ')}`,
+          requiredScope: anyOfScopes[0],
+          acceptedScopes: anyOfScopes,
+        });
+      }
+    }
+
     return true;
   }
 }

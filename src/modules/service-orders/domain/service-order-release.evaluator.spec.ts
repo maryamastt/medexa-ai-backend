@@ -82,7 +82,7 @@ describe('service-order-release.evaluator (WP-174)', () => {
     const input = {
       authRequirement: ServiceOrderAuthRequirement.Required,
       authorizationNumber: 'AUTH-123',
-      payerDecision: PayerDecision.PARTIAL,
+      payerDecision: PayerDecision.PARTIALLY_APPROVED,
       patientNotifiedAt: new Date(),
       patientDecision: PatientDecision.Deferred,
     };

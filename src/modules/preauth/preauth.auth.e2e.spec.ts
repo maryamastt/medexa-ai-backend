@@ -137,7 +137,9 @@ describe('Preauth auth + scopes (e2e)', () => {
     const response = await fetch(`${httpBaseUrl}/preauth/queue`);
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({
-      error: { code: 'AUTHENTICATION_REQUIRED' },
+      // §3.13 names the 401 code UNAUTHENTICATED. 'AUTHENTICATION_REQUIRED'
+      // was this filter's own invention and appears nowhere in the catalogue.
+      error: { code: 'UNAUTHENTICATED' },
     });
   });
 
@@ -145,7 +147,8 @@ describe('Preauth auth + scopes (e2e)', () => {
     const response = await request('/preauth/queue', 'GET', 'reader');
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({
-      error: { code: 'PERMISSION_DENIED' },
+      // §3.13: INSUFFICIENT_SCOPE — "Required scope not held by the principal".
+      error: { code: 'INSUFFICIENT_SCOPE' },
     });
     expect(preauth.listQueue).not.toHaveBeenCalled();
   });
