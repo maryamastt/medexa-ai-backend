@@ -1,3 +1,4 @@
+import { CommonModule } from '../../common/common.module';
 import { Module } from '@nestjs/common';
 import { AgentsModule } from '../agents/agents.module';
 import { CacheModule } from '../../infrastructure/cache/cache.module';
@@ -49,6 +50,7 @@ import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
  */
 @Module({
   imports: [
+    CommonModule,
     PrismaModule,
     RulesEngineModule,
     AgentsModule,

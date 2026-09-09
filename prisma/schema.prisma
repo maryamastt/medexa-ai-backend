@@ -2154,7 +2154,7 @@ model Appeal {
   recoveredAed         Decimal?   @map("recovered_aed") @db.Decimal(12, 2)
   tenantId             String     @map("tenant_id") @db.Uuid
   denialCaseId         String     @map("denial_case_id") @db.Uuid
-  appealDraft          String?    @map("appeal_draft")
+  appealDraft          Json?      @map("appeal_draft")
   eclaimPayloadId      String?    @map("eclaim_payload_id") @db.Uuid
   impactRoi            Decimal?   @map("impact_roi") @db.Decimal(5, 2)
   outcomeStatus        String?    @map("outcome_status") @db.VarChar(32)

@@ -13,6 +13,7 @@ import {
 } from '../denials.enums';
 import { categoryForCode, patientNameFromCase } from '../denials.helpers';
 import { DenialsService } from '../denials.service';
+import { SubmitAppealDto } from '../dto/submit-appeal.dto';
 
 const denialAgentInclude = {
   case: { include: { patient: true } },
@@ -168,7 +169,7 @@ export class AppealsAgent extends BaseAgent {
       `Denial code: ${this.denial.denialCodeId}.`,
       'Context (tokenized / de-identified):',
       tokenizedText,
-      'Keep the appeal concise, firm, and compliant in 2-3 paragraphs.',
+      'Return ONLY a valid JSON object with the following fields: "intro" (string), "closing" (string), "rebuttals" (array of objects with "point", "evidence", "onFile" boolean), "missingEvidence" (array of strings), "citation" (string). Do not wrap in markdown blocks.',
     ].join('\n');
 
     const bedrockResult = await this.bedrock.invoke({
@@ -179,28 +180,47 @@ export class AppealsAgent extends BaseAgent {
     });
 
     let letter = (bedrockResult.text || '').trim();
-    const looksStub =
-      bedrockResult.stub ||
-      !letter ||
-      letter.startsWith('[stub]');
+    if (letter.startsWith('```json')) {
+      letter = letter.replace(/^```json/, '').replace(/```$/, '').trim();
+    }
+    
+    let draftJson: any;
+    const looksStub = bedrockResult.stub || !letter || letter.startsWith('[stub]');
 
     if (looksStub) {
-      letter = this.templateAppealLetter(tokenizedText, tokenMap);
+      draftJson = {
+        intro: this.templateAppealLetter(tokenizedText, tokenMap),
+        rebuttals: [],
+        missingEvidence: [],
+        closing: 'Please reconsider based on the evidence provided.',
+        citation: ''
+      };
     } else {
-      letter = this.tokenization.reidentify(letter, tokenMap);
+      try {
+        letter = this.tokenization.reidentify(letter, tokenMap);
+        draftJson = JSON.parse(letter);
+      } catch (e) {
+        draftJson = {
+          intro: letter,
+          rebuttals: [],
+          missingEvidence: [],
+          closing: '',
+          citation: ''
+        };
+      }
     }
 
     this.appeal = await this.prisma.appeal.update({
       where: { id: this.appeal.id },
-      data: { appealDraft: letter.trim() },
+      data: { appealDraft: draftJson },
     });
 
     await this.prisma.denialCase.update({
       where: { id: this.denial.id },
-      data: { appealDraft: letter.trim() },
+      data: { appealDraft: JSON.stringify(draftJson) },
     });
 
-    return letter.trim();
+    return JSON.stringify(draftJson);
   }
 
   /** WP-90 */
@@ -327,55 +347,41 @@ export class AppealsAgent extends BaseAgent {
     }
   }
 
-  /** WP-91 — mock payer channel submit (no EDCH, no payer ACK). */
-  async submitAppealForCase(denialCaseId: string) {
+  /** WP-91 / WP-92 — Submit appeal for a specific denial case */
+  async submitAppealForCase(denialCaseId: string, input?: SubmitAppealDto) {
     await this.load(denialCaseId);
-    return this.submitAppeal();
+    return this.submitAppeal(input);
   }
 
-  /** WP-91 — mock EDCH/DHPO submit */
-  async submitAppeal(): Promise<{
+  /**
+   * WP-91 / WP-92 — Official eClaimLink XML dispatch via DHPO/EDCH adapter with Resubmission.Type.
+   */
+  async submitAppeal(input?: SubmitAppealDto): Promise<{
     transactionReference: string;
     eclaimPayloadId: string;
+    resubmissionType: string;
     status: string;
     message: string;
   }> {
-    const mockPayloadId = randomUUID();
-    const mockTxn = `TXN-APPEAL-${this.denial.id}-${new Date()
-      .toISOString()
-      .slice(0, 10)
-      .replace(/-/g, '')}`;
-
-    if (this.denial.status === AppealStatus.DRAFT) {
-      await this.denialsService.transitionState({
-        denialCaseId: this.denial.id,
-        newStatus: AppealStatus.SUBMITTED,
-        reason: 'Appeal package ready for payer submission.',
-      });
-      await this.refresh();
+    if (!this.denial) {
+      throw new NotFoundException('No denial case loaded in AppealsAgent.');
     }
 
-    this.appeal = await this.prisma.appeal.update({
-      where: { id: this.appeal.id },
-      data: {
-        eclaimPayloadId: mockPayloadId,
-        transactionReference: mockTxn,
-        submittedAt: new Date(),
-      },
-    });
+    const res = await this.denialsService.submitAppeal(
+      this.denial.id,
+      input,
+      'AppealsAgent',
+      this.denial.tenantId,
+    );
 
-    await this.denialsService.transitionState({
-      denialCaseId: this.denial.id,
-      newStatus: AppealStatus.PENDING,
-      reason: 'Submitted to payer via Group E',
-    });
     await this.refresh();
 
     return {
-      transactionReference: mockTxn,
-      eclaimPayloadId: mockPayloadId,
-      status: AppealStatus.PENDING,
-      message: 'Submitted to payer via Group E',
+      transactionReference: res.transactionReference,
+      eclaimPayloadId: res.eclaimPayloadId,
+      resubmissionType: res.resubmissionType,
+      status: res.status,
+      message: res.message,
     };
   }
 

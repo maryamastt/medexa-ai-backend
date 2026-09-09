@@ -2,9 +2,17 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
-import { Prisma } from '@prisma/client';
+import {
+  Prisma,
+  ClaimSubmissionStatus,
+  PreAuthDecision,
+  ResubmissionStatus,
+  ResubmissionType,
+  EclaimTransactionType,
+} from '@prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import {
   AppealAuthor,
@@ -16,8 +24,21 @@ import {
   categoryForCode,
   denialFePayload,
   DenialFePayload,
+  resolveResubmissionType,
 } from './denials.helpers';
 import { isUuid, uuidFromSeed } from '../../common/tenancy/tenant-context';
+import { SubmitAppealDto } from './dto/submit-appeal.dto';
+import { ClaimAssemblyService } from '../claim-submission/services/claim-assembly.service';
+import {
+  fmtDhpoDateTime,
+  renderClaimSubmissionXml,
+  submissionFieldsFromCase,
+} from '../claim-submission/services/claim-submission-xml.service';
+import {
+  ClaimSigningService,
+  signClaimSubmissionXml,
+} from '../claim-submission/services/claim-signing.service';
+import { uploadTransaction } from '../claim-submission/services/edch-transport';
 
 const denialListInclude = {
   case: { include: { patient: true } },
@@ -53,13 +74,17 @@ type DenialRow = {
   updatedAt: Date;
   appeals?: DenialAppealRow[];
   case?: { status?: string; patient?: { mrn?: string } };
-  payer?: { name?: string | null };
+  payer?: { name?: string | null; payerCode?: string | null };
   [key: string]: unknown;
 };
 
 @Injectable()
 export class DenialsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly assembly?: ClaimAssemblyService,
+    @Optional() private readonly signingService?: ClaimSigningService,
+  ) {}
 
   /** Underlying PrismaClient (throws if DB disabled). */
   private client(): any {
@@ -120,6 +145,26 @@ export class DenialsService {
       throw new NotFoundException('Not found.');
     }
     return denial;
+  }
+
+  async listHicalReports(tenantId?: string) {
+    const where: Record<string, unknown> = {
+      deletedAt: null,
+      ...(tenantId ? { tenantId } : {}),
+    };
+    const reports = await this.client().hicalReport.findMany({
+      where,
+      include: { denialCase: true, recoveryCase: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    return reports.map((r: any) => ({
+      id: r.id,
+      fwaType: r.status === 'Draft' ? 'Suspected FWA' : 'Confirmed FWA',
+      identifiedAt: r.createdAt.toISOString(),
+      investigationStatus: r.status,
+      outcome: r.status === 'Closed' ? 'Resolved' : 'Pending',
+      reportRef: r.reportRef
+    }));
   }
 
   /**
@@ -286,6 +331,7 @@ export class DenialsService {
           actorName: actorName || null,
           reason: reason || null,
           payload,
+          actionTimestamp: new Date(),
           previousHash: lastEvent?.eventHash ?? null,
           eventHash,
         },
@@ -620,4 +666,384 @@ export class DenialsService {
       payerName: input.payer,
     });
   }
+
+  /**
+   * Render standalone eClaimLink Claim.Submission XML when no Case model row exists.
+   */
+  private renderStandaloneAppealXml(opts: {
+    tenantLicense: string;
+    receiverId: string;
+    claimId: string;
+    amountAed: Prisma.Decimal | number;
+    resubmissionType: ResubmissionType;
+    comment: string;
+    attachmentS3Key?: string | null;
+  }): string {
+    const now = new Date();
+    const dt = fmtDhpoDateTime(now);
+    const amountStr = Number(opts.amountAed).toFixed(2);
+    const escapedComment = opts.comment
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    return (
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Claim.Submission xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ' +
+      'xsi:noNamespaceSchemaLocation="ClaimSubmission_Medexa_Draft.xsd">' +
+      '<Header>' +
+      `<SenderID>${opts.tenantLicense}</SenderID>` +
+      `<ReceiverID>${opts.receiverId}</ReceiverID>` +
+      `<TransactionDate>${dt}</TransactionDate>` +
+      '<RecordCount>1</RecordCount>' +
+      '<DispositionFlag>PRODUCTION</DispositionFlag>' +
+      '</Header>' +
+      '<Claim>' +
+      `<ID>${opts.claimId}</ID>` +
+      `<PayerID>${opts.receiverId}</PayerID>` +
+      `<ProviderID>${opts.tenantLicense}</ProviderID>` +
+      `<Gross>${amountStr}</Gross>` +
+      '<PatientShare>0.00</PatientShare>' +
+      `<Net>${amountStr}</Net>` +
+      '<Resubmission>' +
+      `<Type>${opts.resubmissionType}</Type>` +
+      `<Comment>${escapedComment}</Comment>` +
+      (opts.attachmentS3Key ? `<Attachment>${opts.attachmentS3Key}</Attachment>` : '') +
+      '</Resubmission>' +
+      '</Claim>' +
+      '</Claim.Submission>'
+    );
+  }
+
+  /**
+   * Append an immutable audit event to DenialCaseHistory with cryptographic SHA-256 hash chaining.
+   */
+  private async appendHistoryRecord(
+    tx: any,
+    params: {
+      tenantId: string;
+      denialCaseId: string;
+      eventType: string;
+      fromStatus?: string | null;
+      toStatus?: string | null;
+      actorId?: string | null;
+      actorName?: string | null;
+      reason?: string | null;
+      payload?: any;
+    },
+  ) {
+    const last = await tx.denialCaseHistory.findFirst({
+      where: { denialCaseId: params.denialCaseId },
+      orderBy: { actionTimestamp: 'desc' },
+    });
+
+    const previousHash = last?.eventHash ?? null;
+    const now = new Date();
+    const prevHashHex = previousHash ? Buffer.from(previousHash).toString('hex') : '';
+    const hashInput = `${params.denialCaseId}:${params.eventType}:${params.toStatus}:${now.toISOString()}:${prevHashHex}`;
+    const eventHash = createHash('sha256').update(hashInput).digest();
+
+    return tx.denialCaseHistory.create({
+      data: {
+        tenantId: params.tenantId,
+        denialCaseId: params.denialCaseId,
+        eventType: params.eventType,
+        fromStatus: params.fromStatus ?? null,
+        toStatus: params.toStatus ?? null,
+        actorId: params.actorId ?? null,
+        actorName: params.actorName ?? 'system',
+        actionTimestamp: now,
+        reason: params.reason ?? null,
+        payload: params.payload ?? {},
+        previousHash: previousHash ? Buffer.from(previousHash) : null,
+        eventHash: Buffer.from(eventHash),
+        createdBy: params.actorName ?? 'system',
+        updatedBy: params.actorName ?? 'system',
+      },
+    });
+  }
+
+  /**
+   * WP-91 / WP-92: Official eClaimLink XML dispatch via DHPO/EDCH adapter with Resubmission.Type.
+   * Signed and idempotent per LLD §12.J, §3.9.3, §8.4–8.7, and SOW WP-92.
+   */
+  async submitAppeal(
+    denialCaseId: string,
+    input?: SubmitAppealDto,
+    actor = 'system',
+    tenantId?: string,
+  ): Promise<{
+    transactionReference: string;
+    eclaimPayloadId: string;
+    resubmissionType: ResubmissionType;
+    status: string;
+    message: string;
+    appeal: any;
+    denial: any;
+  }> {
+    const denial = await this.client().denialCase.findFirst({
+      where: {
+        id: denialCaseId,
+        ...(tenantId ? { tenantId } : {}),
+        deletedAt: null,
+      },
+      include: {
+        case: {
+          include: {
+            patient: true,
+            tenant: true,
+            payer: true,
+            coverage: { include: { tpa: true } },
+            linkedEncounters: true,
+            diagnoses: true,
+            serviceLines: { include: { observations: true } },
+          },
+        },
+        payer: true,
+        appeals: { orderBy: { createdAt: 'desc' as const } },
+      },
+    });
+
+    if (!denial) {
+      throw new NotFoundException(`DenialCase ${denialCaseId} not found.`);
+    }
+
+    let appeal = denial.appeals?.[0];
+    if (!appeal) {
+      appeal = await this.client().appeal.create({
+        data: {
+          tenantId: denial.tenantId,
+          denialCaseId: denial.id,
+          status: AppealStatus.DRAFT,
+          draftedBy: AppealAuthor.HUMAN,
+          evidence: [],
+          appealDraft:
+            denial.appealDraft || `Appeal for claim ${denial.claimId}.`,
+        },
+      });
+    }
+
+    // Check terminal statuses
+    if (
+      appeal.status === AppealStatus.WON ||
+      appeal.status === AppealStatus.LOST
+    ) {
+      throw new BadRequestException(
+        `Appeal is already in terminal status ${appeal.status}.`,
+      );
+    }
+
+    // If already submitted and has transaction reference, return existing record (idempotency guard)
+    if (
+      (appeal.status === AppealStatus.SUBMITTED ||
+        appeal.status === AppealStatus.PENDING) &&
+      appeal.transactionReference
+    ) {
+      return {
+        transactionReference: appeal.transactionReference,
+        eclaimPayloadId: appeal.eclaimPayloadId || '',
+        resubmissionType:
+          (input?.resubmissionType as ResubmissionType) ||
+          resolveResubmissionType(denial.rootCause, denial.denialCodeId),
+        status: appeal.status,
+        message: 'Appeal is already submitted to payer via DHPO/EDCH.',
+        appeal,
+        denial: this.serializeDenial(denial),
+      };
+    }
+
+    // 1. Resolve Resubmission.Type per DHA eClaimLink regulations (Correction vs InternalComplaint)
+    const resubmissionType: ResubmissionType =
+      input?.resubmissionType ||
+      resolveResubmissionType(denial.rootCause, denial.denialCodeId);
+
+    // 2. Resolve Comment & Attachment
+    const comment =
+      input?.comment?.trim() ||
+      appeal.appealDraft?.trim() ||
+      denial.appealDraft?.trim() ||
+      `Formal appeal rebuttal for denial ${denial.denialCodeId} on claim ${denial.claimId}.`;
+
+    const attachmentS3Key = input?.attachmentDocumentId
+      ? `eclaim/${denial.tenantId}/appeals/${appeal.id}/attachment-${input.attachmentDocumentId}.pdf`
+      : null;
+
+    // 3. Render eClaimLink Claim.Submission XML
+    let xml: string;
+    let facilityLicense =
+      denial.case?.tenant?.facilityLicense || 'DHA-F-MEDEXA';
+    const payerCode = denial.payer?.payerCode || 'DAMAN';
+
+    if (denial.caseId && this.assembly) {
+      try {
+        const caseContext = await this.assembly.loadCaseContext(
+          denial.caseId,
+          denial.tenantId,
+        );
+        facilityLicense =
+          caseContext.tenant?.facilityLicense || facilityLicense;
+
+        const submission = await this.client().claimSubmission.findFirst({
+          where: { caseId: denial.caseId, tenantId: denial.tenantId },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        const submissionFields = submission
+          ? submissionFieldsFromCase(caseContext, submission)
+          : {
+              claimId: denial.claimId,
+              payer: caseContext.payer,
+              tpa: caseContext.coverage?.tpa ?? null,
+              grossAed: denial.amountAed,
+              patientShareAed: new Prisma.Decimal(0),
+              netAed: denial.amountAed,
+              dispositionFlag: 'PRODUCTION',
+            };
+
+        xml = renderClaimSubmissionXml(caseContext, submissionFields, {
+          resubmissionType,
+          comment,
+          attachmentS3Key,
+        });
+      } catch {
+        xml = this.renderStandaloneAppealXml({
+          tenantLicense: facilityLicense,
+          receiverId: payerCode,
+          claimId: denial.claimId,
+          amountAed: denial.amountAed,
+          resubmissionType,
+          comment,
+          attachmentS3Key,
+        });
+      }
+    } else {
+      xml = this.renderStandaloneAppealXml({
+        tenantLicense: facilityLicense,
+        receiverId: payerCode,
+        claimId: denial.claimId,
+        amountAed: denial.amountAed,
+        resubmissionType,
+        comment,
+        attachmentS3Key,
+      });
+    }
+
+    // 4. Sign the XML document
+    const signature = signClaimSubmissionXml(xml, facilityLicense);
+
+    // 5. Transmit via EDCH / DHPO gateway adapter
+    const uploadResult = uploadTransaction(xml);
+    const transactionReference = uploadResult.transactionReference;
+
+    // 6. Database atomic persistence
+    const now = new Date();
+    const result = await this.client().$transaction(async (tx: any) => {
+      // Ensure or link ClaimSubmission
+      let claimSub = await tx.claimSubmission.findFirst({
+        where: { tenantId: denial.tenantId, claimId: denial.claimId },
+      });
+
+      if (!claimSub && denial.caseId) {
+        claimSub = await tx.claimSubmission.create({
+          data: {
+            tenantId: denial.tenantId,
+            caseId: denial.caseId,
+            claimId: denial.claimId,
+            payerId: denial.payerId,
+            grossAed: denial.amountAed,
+            netAed: denial.amountAed,
+            status: ClaimSubmissionStatus.Rejected,
+          },
+        });
+      }
+
+      // Persist EclaimPayload
+      let eclaimPayloadId: string = randomUUID();
+      if (claimSub) {
+        const payload = await tx.eclaimPayload.create({
+          data: {
+            tenantId: denial.tenantId,
+            claimSubmissionId: claimSub.id,
+            transactionType: EclaimTransactionType.Claim_Submission,
+            senderId: facilityLicense,
+            receiverId: payerCode,
+            payerId: payerCode,
+            xmlS3Key: `eclaim/${denial.tenantId}/appeals/${appeal.id}/payload-${randomUUID()}.xml`,
+            signatureRef: signature.reference,
+          },
+        });
+        eclaimPayloadId = payload.id;
+
+        // Record lineage in resubmission table
+        await tx.resubmission.create({
+          data: {
+            tenantId: denial.tenantId,
+            caseId: denial.caseId || claimSub.caseId,
+            claimSubmissionId: claimSub.id,
+            status: ResubmissionStatus.Submitted,
+            correctedDecision: PreAuthDecision.Approve,
+            resubmissionType,
+            comment,
+            attachmentS3Key,
+            notes: `Appeal submitted via Group J for denial ${denial.denialCodeId}`,
+            submittedAt: now,
+          },
+        });
+      }
+
+      // Update Appeal to SUBMITTED
+      const updatedAppeal = await tx.appeal.update({
+        where: { id: appeal.id },
+        data: {
+          status: AppealStatus.SUBMITTED,
+          transactionReference,
+          eclaimPayloadId,
+          submittedAt: now,
+          appealDraft: comment,
+        },
+      });
+
+      // Update DenialCase to PENDING
+      const updatedDenial = await tx.denialCase.update({
+        where: { id: denial.id },
+        data: {
+          status: AppealStatus.PENDING,
+          transactionReference,
+          eclaimPayloadId,
+          submittedAt: now,
+          appealStatusUpdatedAt: now,
+        },
+        include: denialListInclude,
+      });
+
+      // Record audit history event with cryptographic hash chaining
+      await this.appendHistoryRecord(tx, {
+        tenantId: denial.tenantId,
+        denialCaseId: denial.id,
+        eventType: 'SUBMISSION_DISPATCHED',
+        fromStatus: denial.status,
+        toStatus: AppealStatus.PENDING,
+        actorName: actor,
+        reason: `Appeal transmitted to DHPO/EDCH via eClaimLink XML (${resubmissionType})`,
+        payload: {
+          transactionReference,
+          eclaimPayloadId,
+          resubmissionType,
+        },
+      });
+
+      return {
+        transactionReference,
+        eclaimPayloadId,
+        resubmissionType,
+        status: AppealStatus.PENDING,
+        message: `Appeal submitted to payer via eClaimLink XML (${resubmissionType})`,
+        appeal: updatedAppeal,
+        denial: this.serializeDenial(updatedDenial),
+      };
+    });
+
+    return result;
+  }
 }
+

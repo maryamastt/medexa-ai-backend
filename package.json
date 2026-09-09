@@ -33,6 +33,7 @@
     "seed:rcm-mock": "ts-node --transpile-only scripts/seed-rcm-production-mock.ts",
     "seed:demo-run": "ts-node --transpile-only src/modules/demo_run/seed/demo-patient.seed.ts",
     "seed:preauth-demo": "ts-node --transpile-only scripts/seed-preauth-demo.ts",
+    "seed:group-j": "ts-node --transpile-only scripts/seed-group-j-denials.ts",
     "preauth:e2e": "ts-node --transpile-only scripts/preauth-workflow-e2e.ts",
     "demo-run:e2e": "ts-node --transpile-only scripts/demo-run-e2e.ts",
     "db:reset-local": "ts-node --transpile-only scripts/reset-local-db.ts",

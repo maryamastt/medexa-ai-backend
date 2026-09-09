@@ -1,0 +1,39 @@
+### 1. Module Status
+GET http://localhost:3000/api/v1/denials/status
+Content-Type: application/json
+
+### 2. List Denial Cases
+GET http://localhost:3000/api/v1/denials
+Content-Type: application/json
+x-tenant-id: 11111111-1111-4111-8111-111111111111
+
+### 3. List HICAL Reports
+GET http://localhost:3000/api/v1/denials/hical-reports
+Content-Type: application/json
+x-tenant-id: 11111111-1111-4111-8111-111111111111
+
+### 4. Get Denial Case by ID
+GET http://localhost:3000/api/v1/denials/10000000-0000-0000-0000-000000000001
+Content-Type: application/json
+x-tenant-id: 11111111-1111-4111-8111-111111111111
+
+### 5. Draft Appeal via Agent AI
+POST http://localhost:3000/api/v1/denials/10000000-0000-0000-0000-000000000001/draft
+Content-Type: application/json
+x-tenant-id: 11111111-1111-4111-8111-111111111111
+
+### 6. Submit Appeal
+POST http://localhost:3000/api/v1/denials/10000000-0000-0000-0000-000000000001/submit-appeal
+Content-Type: application/json
+x-tenant-id: 11111111-1111-4111-8111-111111111111
+x-actor-id: 33333333-3333-4333-8333-333333333333
+
+### 7. Resolve Denial Outcome (WON)
+POST http://localhost:3000/api/v1/denials/10000000-0000-0000-0000-000000000001/resolve
+Content-Type: application/json
+x-tenant-id: 11111111-1111-4111-8111-111111111111
+x-actor-id: 33333333-3333-4333-8333-333333333333
+
+{
+  "outcome": "won"
+}
