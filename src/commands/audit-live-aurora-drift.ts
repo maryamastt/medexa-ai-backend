@@ -26,10 +26,14 @@ function quotedIdentifier(value: string): string {
   return `"${value}"`;
 }
 
-async function readSnapshot(prisma: PrismaService): Promise<LiveAuroraCatalogSnapshot> {
+type CatalogClient = Pick<Prisma.TransactionClient, '$queryRaw'>;
+
+export async function readLiveAuroraCatalogSnapshot(
+  prisma: CatalogClient,
+): Promise<LiveAuroraCatalogSnapshot> {
   const objects = [...LIVE_AURORA_COLUMN_OBJECTS, MEASURED_MINUTES_OBJECT];
   const tables = [...new Set(objects.map((object) => object.split('.')[0]))].sort();
-  const tableRows = await prisma.raw.$queryRaw<Array<{ table_name: string }>>(Prisma.sql`
+  const tableRows = await prisma.$queryRaw<Array<{ table_name: string }>>(Prisma.sql`
     SELECT table_name
     FROM information_schema.tables
     WHERE table_schema = 'public'
@@ -37,14 +41,14 @@ async function readSnapshot(prisma: PrismaService): Promise<LiveAuroraCatalogSna
       AND table_name IN (${Prisma.join(tables)})
   `);
   const actualTables = tableRows.map((row) => row.table_name);
-  const columns = await prisma.raw.$queryRaw<SchemaColumnRow[]>(Prisma.sql`
+  const columns = await prisma.$queryRaw<SchemaColumnRow[]>(Prisma.sql`
     SELECT table_name, column_name, data_type, udt_name, is_nullable, column_default,
            character_maximum_length, datetime_precision, is_generated, generation_expression
     FROM information_schema.columns
     WHERE table_schema = 'public'
       AND table_name IN (${Prisma.join(tables)})
   `);
-  const indexes = await prisma.raw.$queryRaw<SemanticIndexRow[]>(Prisma.sql`
+  const indexes = await prisma.$queryRaw<SemanticIndexRow[]>(Prisma.sql`
     SELECT tbl.relname AS table_name,
            idx.relname AS index_name,
            pi.indisunique AS is_unique,
@@ -68,7 +72,7 @@ async function readSnapshot(prisma: PrismaService): Promise<LiveAuroraCatalogSna
              pi.indpred, pi.indrelid, pi.indexprs
   `);
 
-  const visibility = await prisma.raw.$queryRaw<Array<{
+  const visibility = await prisma.$queryRaw<Array<{
     table_name: string;
     visibility_authoritative: boolean;
   }>>(Prisma.sql`
@@ -86,7 +90,7 @@ async function readSnapshot(prisma: PrismaService): Promise<LiveAuroraCatalogSna
   `);
   const tableSafety: TableSafetyProbe[] = [];
   for (const table of actualTables) {
-    const [count] = await prisma.raw.$queryRaw<Array<{ row_count: bigint }>>(
+    const [count] = await prisma.$queryRaw<Array<{ row_count: bigint }>>(
       Prisma.raw(`SELECT count(*)::bigint AS row_count FROM public.${quotedIdentifier(table)}`),
     );
     tableSafety.push({
@@ -104,7 +108,7 @@ async function readSnapshot(prisma: PrismaService): Promise<LiveAuroraCatalogSna
     const nonNullSql = expected.columns
       .map((column) => `${quotedIdentifier(column)} IS NOT NULL`)
       .join(' AND ');
-    const [duplicates] = await prisma.raw.$queryRaw<Array<{ duplicate_group_count: bigint }>>(
+    const [duplicates] = await prisma.$queryRaw<Array<{ duplicate_group_count: bigint }>>(
       Prisma.raw(
         `SELECT count(*)::bigint AS duplicate_group_count FROM (`
         + `SELECT ${columnsSql} FROM public.${quotedIdentifier(expected.table)} `
@@ -125,7 +129,7 @@ async function readSnapshot(prisma: PrismaService): Promise<LiveAuroraCatalogSna
     (row) => row.table_name === 'service_order' && row.column_name === 'measured_minutes',
   );
   if (measured) {
-    const [mismatches] = await prisma.raw.$queryRaw<Array<{ mismatch_count: bigint }>>(Prisma.sql`
+    const [mismatches] = await prisma.$queryRaw<Array<{ mismatch_count: bigint }>>(Prisma.sql`
       SELECT count(*) FILTER (
         WHERE measured_minutes IS DISTINCT FROM CASE
           WHEN started_at IS NULL OR ended_at IS NULL THEN NULL
@@ -134,7 +138,7 @@ async function readSnapshot(prisma: PrismaService): Promise<LiveAuroraCatalogSna
       )::bigint AS mismatch_count
       FROM service_order
     `);
-    const dependencies = await prisma.raw.$queryRaw<Array<{ dependency_name: string }>>(Prisma.sql`
+    const dependencies = await prisma.$queryRaw<Array<{ dependency_name: string }>>(Prisma.sql`
       SELECT COALESCE(
         con.conname,
         dependent.relname,
@@ -194,7 +198,7 @@ async function main(): Promise<void> {
   const prisma = new PrismaService(new ConfigService());
   try {
     if (!(await prisma.ensureConnected())) throw new Error('Database connection unavailable');
-    const snapshot = await readSnapshot(prisma);
+    const snapshot = await readLiveAuroraCatalogSnapshot(prisma.raw);
     const report = classifyLiveAuroraDrift(
       snapshot,
       authority.canonicalMeasuredMinutesExpression,

@@ -14,13 +14,13 @@ import {
 import { stableDemoUuid } from './demo-rule-definitions';
 import { DEMO_PATIENT_PROFILES } from './profiles/demo-patient-profiles';
 
-const DEMO_ROLE_KEY = 'DEMO_RUN_ELIGIBILITY';
-const DEMO_OPERATOR_SUB = 'demo-run-seed-user';
-const DEMO_CPT = '99213';
-const DEMO_ICD = 'J02.9';
-const DEMO_BRVR_IDS = ['ECL-VR-017', 'ECL-VR-014', 'ECL-VR-043'] as const;
+export const DEMO_ROLE_KEY = 'DEMO_RUN_ELIGIBILITY';
+export const DEMO_OPERATOR_SUB = 'demo-run-seed-user';
+export const DEMO_CPT = '99213';
+export const DEMO_ICD = 'J02.9';
+export const DEMO_BRVR_IDS = ['ECL-VR-017', 'ECL-VR-014', 'ECL-VR-043'] as const;
 
-const DEMO_SCOPES = [
+export const DEMO_SCOPES = [
   'eligibility:read',
   'eligibility:run',
   'eligibility:bypass',
@@ -122,11 +122,16 @@ export class LiveDemoDataBootstrap {
   async run(options: { apply: boolean }): Promise<LiveDemoDataBootstrapReport> {
     return this.prisma.runWithTenant(
       { tenantId: DEMO_RUN_TENANT_ID, role: 'service' },
-      () => runControlledLiveDemoDataBootstrap({
-        inspect: () => this.inspect(),
-        applyMissing: (items) => this.applyMissing(new Set(items)),
-      }, options.apply),
+      () => this.runInCurrentTransaction(options),
     );
+  }
+
+  /** Used by the production remediation's encompassing serializable transaction. */
+  async runInCurrentTransaction(options: { apply: boolean }): Promise<LiveDemoDataBootstrapReport> {
+    return runControlledLiveDemoDataBootstrap({
+      inspect: () => this.inspect(),
+      applyMissing: (items) => this.applyMissing(new Set(items)),
+    }, options.apply);
   }
 
   private async inspect(): Promise<LiveDemoDataInspection> {
@@ -193,11 +198,14 @@ export class LiveDemoDataBootstrap {
       unsafe.add('tenant:slug_conflict');
     }
     if (facility?.active) existing.add('facility');
+    else if (facility) unsafe.add('facility:state_conflict');
     if (role) {
       const scopes = Array.isArray(role.scopes)
         ? role.scopes.filter((scope): scope is string => typeof scope === 'string')
         : [];
-      if (DEMO_SCOPES.every((scope) => scopes.includes(scope))) existing.add('role');
+      if (scopes.length === DEMO_SCOPES.length &&
+          DEMO_SCOPES.every((scope) => scopes.includes(scope))) existing.add('role');
+      else unsafe.add('role:scopes_conflict');
     }
     this.classifyUser(
       'app_user:reviewer', DEMO_RUN_CHECKIN_USER_ID, DEMO_RUN_CHECKIN_USER_SUB,
@@ -208,6 +216,7 @@ export class LiveDemoDataBootstrap {
       operatorById, operatorBySub, existing, unsafe,
     );
     if (payer?.active) existing.add(`payer:${DEMO_RUN_PAYER_CODE}`);
+    else if (payer) unsafe.add(`payer:${DEMO_RUN_PAYER_CODE}:state_conflict`);
     if (cpt?.active) existing.add(`dict_cpt:${DEMO_CPT}`);
     else if (cpt) unsafe.add(`dict_cpt:${DEMO_CPT}:inactive`);
     if (icd?.active) existing.add(`dict_icd10cm:${DEMO_ICD}`);
@@ -216,7 +225,7 @@ export class LiveDemoDataBootstrap {
     if (policy?.status === 'ACTIVE' && !policy.deletedAt &&
         requiredDocs.includes('Clinical notes')) {
       existing.add(`prior_auth_policy:${DEMO_RUN_PAYER_CODE}:${DEMO_CPT}`);
-    }
+    } else if (policy) unsafe.add(`prior_auth_policy:${DEMO_RUN_PAYER_CODE}:${DEMO_CPT}:data_conflict`);
     for (const row of brvr) existing.add(`brvr_rule:${row.eclVrId}`);
 
     if (role && reviewerById) {
@@ -254,6 +263,7 @@ export class LiveDemoDataBootstrap {
         continue;
       }
       if (!patient.deletedAt) existing.add(`patient:${profile.key}`);
+      else unsafe.add(`patient:${profile.key}:state_conflict`);
       if (!payer) {
         if (coverageById) unsafe.add(`coverage:${profile.key}:id_conflict`);
         continue;
@@ -272,6 +282,8 @@ export class LiveDemoDataBootstrap {
         unsafe.add(`coverage:${profile.key}:patient_conflict`);
       } else if (coverage?.status === 'ACTIVE' && !coverage.deletedAt) {
         existing.add(`coverage:${profile.key}`);
+      } else if (coverage) {
+        unsafe.add(`coverage:${profile.key}:state_conflict`);
       }
     }
 
@@ -302,6 +314,7 @@ export class LiveDemoDataBootstrap {
       return;
     }
     if (byId && bySub && byId.status === 'ACTIVE' && !byId.deletedAt) existing.add(key);
+    else if (byId || bySub) unsafe.add(`${key}:state_conflict`);
   }
 
   private async applyMissing(missing: Set<string>): Promise<void> {
@@ -318,67 +331,33 @@ export class LiveDemoDataBootstrap {
       } });
     }
     if (missing.has('facility')) {
-      await db.facility.upsert({
-        where: { uniq_facility_tenant_code: {
-          tenantId: DEMO_RUN_TENANT_ID, code: DEMO_RUN_FACILITY_ID,
-        } },
-        create: {
-          id: stableDemoUuid('demo-run-facility'), tenantId: DEMO_RUN_TENANT_ID,
-          code: DEMO_RUN_FACILITY_ID, name: 'Demo Run Clinic', active: true,
-        },
-        update: { name: 'Demo Run Clinic', active: true },
-      });
+      await db.facility.create({ data: {
+        id: stableDemoUuid('demo-run-facility'), tenantId: DEMO_RUN_TENANT_ID,
+        code: DEMO_RUN_FACILITY_ID, name: 'Demo Run Clinic', active: true,
+      } });
     }
     if (missing.has('role')) {
-      const existingRole = await db.role.findUnique({ where: { key: DEMO_ROLE_KEY } });
-      if (existingRole) {
-        const scopes = Array.isArray(existingRole.scopes)
-          ? existingRole.scopes.filter((scope): scope is string => typeof scope === 'string')
-          : [];
-        await db.role.update({
-          where: { id: existingRole.id },
-          data: {
-            name: 'Demo Run Eligibility',
-            scopes: [...new Set([...scopes, ...DEMO_SCOPES])],
-          },
-        });
-      } else {
-        await db.role.create({ data: {
-          id: DEMO_RUN_ELIGIBILITY_ROLE_ID, key: DEMO_ROLE_KEY,
-          name: 'Demo Run Eligibility', description: 'Demo Run Eligibility + Live Pipeline Lab',
-          scopes: [...DEMO_SCOPES], isSystem: true,
-        } });
-      }
+      await db.role.create({ data: {
+        id: DEMO_RUN_ELIGIBILITY_ROLE_ID, key: DEMO_ROLE_KEY,
+        name: 'Demo Run Eligibility', description: 'Demo Run Eligibility + Live Pipeline Lab',
+        scopes: [...DEMO_SCOPES], isSystem: true,
+      } });
     }
     if (missing.has('app_user:reviewer')) {
-      await db.appUser.upsert({
-        where: { id: DEMO_RUN_CHECKIN_USER_ID },
-        create: {
-          id: DEMO_RUN_CHECKIN_USER_ID, tenantId: DEMO_RUN_TENANT_ID,
-          cognitoSub: DEMO_RUN_CHECKIN_USER_SUB, email: 'eligibility.qa@medexa.local',
-          displayName: 'Eligibility Reviewer', status: 'ACTIVE', mfaEnabled: false,
-          createdBy: 'remediate:live-demo', updatedBy: 'remediate:live-demo',
-        },
-        update: {
-          email: 'eligibility.qa@medexa.local', displayName: 'Eligibility Reviewer',
-          status: 'ACTIVE', deletedAt: null, updatedBy: 'remediate:live-demo',
-        },
-      });
+      await db.appUser.create({ data: {
+        id: DEMO_RUN_CHECKIN_USER_ID, tenantId: DEMO_RUN_TENANT_ID,
+        cognitoSub: DEMO_RUN_CHECKIN_USER_SUB, email: 'eligibility.qa@medexa.local',
+        displayName: 'Eligibility Reviewer', status: 'ACTIVE', mfaEnabled: false,
+        createdBy: 'remediate:live-demo', updatedBy: 'remediate:live-demo',
+      } });
     }
     if (missing.has('app_user:operator')) {
-      await db.appUser.upsert({
-        where: { id: DEMO_RUN_APP_USER_ID },
-        create: {
-          id: DEMO_RUN_APP_USER_ID, tenantId: DEMO_RUN_TENANT_ID,
-          cognitoSub: DEMO_OPERATOR_SUB, email: 'demo-run@medexa.local',
-          displayName: 'Demo Run Operator', status: 'ACTIVE', mfaEnabled: false,
-          createdBy: 'remediate:live-demo', updatedBy: 'remediate:live-demo',
-        },
-        update: {
-          email: 'demo-run@medexa.local', displayName: 'Demo Run Operator',
-          status: 'ACTIVE', deletedAt: null, updatedBy: 'remediate:live-demo',
-        },
-      });
+      await db.appUser.create({ data: {
+        id: DEMO_RUN_APP_USER_ID, tenantId: DEMO_RUN_TENANT_ID,
+        cognitoSub: DEMO_OPERATOR_SUB, email: 'demo-run@medexa.local',
+        displayName: 'Demo Run Operator', status: 'ACTIVE', mfaEnabled: false,
+        createdBy: 'remediate:live-demo', updatedBy: 'remediate:live-demo',
+      } });
     }
     const role = await db.role.findUniqueOrThrow({ where: { key: DEMO_ROLE_KEY } });
     if (missing.has('user_role:reviewer')) {
@@ -404,27 +383,17 @@ export class LiveDemoDataBootstrap {
       } });
     }
     if (missing.has(`payer:${DEMO_RUN_PAYER_CODE}`)) {
-      await db.payer.upsert({
-        where: { payerCode: DEMO_RUN_PAYER_CODE },
-        create: {
-          payerCode: DEMO_RUN_PAYER_CODE, name: 'NextCare Demo',
-          license: 'INS-NC-DEMO', type: 'INSURANCE', active: true,
-        },
-        update: { active: true, deletedAt: null },
-      });
+      await db.payer.create({ data: {
+        payerCode: DEMO_RUN_PAYER_CODE, name: 'NextCare Demo',
+        license: 'INS-NC-DEMO', type: 'INSURANCE', active: true,
+      } });
     }
     if (missing.has(`prior_auth_policy:${DEMO_RUN_PAYER_CODE}:${DEMO_CPT}`)) {
-      await db.priorAuthPolicy.upsert({
-        where: { uniq_prior_auth_policy_payer_service: {
-          payer: DEMO_RUN_PAYER_CODE, serviceCode: DEMO_CPT,
-        } },
-        create: {
-          payer: DEMO_RUN_PAYER_CODE, serviceCode: DEMO_CPT,
-          serviceLabel: 'Office visit, established patient', requirement: 'Required',
-          requiredDocs: ['Clinical notes'], policyRef: 'NEXTCARE-DEMO-99213', status: 'ACTIVE',
-        },
-        update: { requiredDocs: ['Clinical notes'], status: 'ACTIVE', deletedAt: null },
-      });
+      await db.priorAuthPolicy.create({ data: {
+        payer: DEMO_RUN_PAYER_CODE, serviceCode: DEMO_CPT,
+        serviceLabel: 'Office visit, established patient', requirement: 'Required',
+        requiredDocs: ['Clinical notes'], policyRef: 'NEXTCARE-DEMO-99213', status: 'ACTIVE',
+      } });
     }
 
     const brvrDefinitions = [
@@ -459,19 +428,13 @@ export class LiveDemoDataBootstrap {
           updatedBy: 'remediate:live-demo',
           deletedAt: null,
         };
-        await db.patient.upsert({
-          where: { uniq_patient_tenant_emirates_id_hash: {
-            tenantId: DEMO_RUN_TENANT_ID, emiratesIdHash,
-          } },
-          create: {
-            ...canonical,
-            id: stableDemoUuid(`demo-patient-${profile.key}`),
-            tenantId: DEMO_RUN_TENANT_ID,
-            emiratesIdHash,
-            createdBy: 'remediate:live-demo',
-          },
-          update: canonical,
-        });
+        await db.patient.create({ data: {
+          ...canonical,
+          id: stableDemoUuid(`demo-patient-${profile.key}`),
+          tenantId: DEMO_RUN_TENANT_ID,
+          emiratesIdHash,
+          createdBy: 'remediate:live-demo',
+        } });
       }
       if (!missing.has(`coverage:${profile.key}`)) continue;
       const patient = await db.patient.findUniqueOrThrow({
@@ -492,20 +455,14 @@ export class LiveDemoDataBootstrap {
         updatedBy: 'remediate:live-demo',
         deletedAt: null,
       };
-      await db.coverage.upsert({
-        where: { uniq_coverage_tenant_payer_member_hash: {
-          tenantId: DEMO_RUN_TENANT_ID, payerId: payer.id, memberIdHash,
-        } },
-        create: {
-          ...canonical,
-          id: stableDemoUuid(`demo-coverage-${profile.key}`),
-          tenantId: DEMO_RUN_TENANT_ID,
-          payerId: payer.id,
-          memberIdHash,
-          createdBy: 'remediate:live-demo',
-        },
-        update: canonical,
-      });
+      await db.coverage.create({ data: {
+        ...canonical,
+        id: stableDemoUuid(`demo-coverage-${profile.key}`),
+        tenantId: DEMO_RUN_TENANT_ID,
+        payerId: payer.id,
+        memberIdHash,
+        createdBy: 'remediate:live-demo',
+      } });
     }
   }
 }

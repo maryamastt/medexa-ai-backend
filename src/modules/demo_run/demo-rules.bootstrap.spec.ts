@@ -42,19 +42,15 @@ function fakePrisma(initial: {
         const key = args.where.uniq_rule_tenant_code;
         return state.rules.find((row) => row.tenantId === key.tenantId && row.code === key.code) ?? null;
       }),
-      upsert: jest.fn(async (args: {
-        where: { uniq_rule_tenant_code: { tenantId: string; code: string } };
-        create: StoredRule;
-        update: Record<string, never>;
+      create: jest.fn(async (args: {
+        data: StoredRule;
       }) => {
         assertTenantContext();
-        expect(args.update).toEqual({});
-        const key = args.where.uniq_rule_tenant_code;
-        const existing = state.rules.find(
-          (row) => row.tenantId === key.tenantId && row.code === key.code,
-        );
-        if (existing) return existing;
-        const created = structuredClone(args.create);
+        const created = {
+          ...structuredClone(args.data),
+          effectiveFrom: args.data.effectiveFrom,
+          deletedAt: null,
+        };
         state.rules.push(created);
         return created;
       }),
@@ -73,19 +69,14 @@ function fakePrisma(initial: {
           (row) => row.ruleId === args.where.ruleId && row.version === args.where.version,
         ) ?? null;
       }),
-      upsert: jest.fn(async (args: {
-        where: { uniq_rule_version: { ruleId: string; version: number } };
-        create: StoredVersion;
-        update: Record<string, never>;
+      create: jest.fn(async (args: {
+        data: StoredVersion;
       }) => {
         assertTenantContext();
-        expect(args.update).toEqual({});
-        const key = args.where.uniq_rule_version;
-        const existing = state.versions.find(
-          (row) => row.ruleId === key.ruleId && row.version === key.version,
-        );
-        if (existing) return existing;
-        const created = structuredClone(args.create);
+        const created = {
+          ...structuredClone(args.data),
+          effectiveDate: args.data.effectiveDate,
+        };
         state.versions.push(created);
         return created;
       }),
@@ -167,7 +158,7 @@ describe('DemoRulesBootstrap', () => {
     expect(state.versions).toHaveLength(2);
   });
 
-  it('does not destructively overwrite existing matching rows', async () => {
+  it('fails closed and does not overwrite existing conflicting rows', async () => {
     const definition = DEMO_EXECUTABLE_RULE_DEFINITIONS[0];
     const existingRule: StoredRule = {
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -186,7 +177,8 @@ describe('DemoRulesBootstrap', () => {
       versions: [existingVersion],
     });
 
-    await new DemoRulesBootstrap(prisma as never).run({ apply: true });
+    await expect(new DemoRulesBootstrap(prisma as never).run({ apply: true }))
+      .rejects.toThrow('Demo rule identity conflict: DEMO-ELIG-001');
 
     expect(state.rules.find((row) => row.id === existingRule.id)).toEqual(existingRule);
     expect(state.versions.find((row) => row.id === existingVersion.id)).toEqual(existingVersion);
@@ -216,9 +208,8 @@ describe('DemoRulesBootstrap', () => {
     expect(result.items.every((item) => item.rule === 'missing' && item.version === 'missing')).toBe(true);
     expect(state.rules).toHaveLength(0);
     expect(state.versions).toHaveLength(0);
-    expect(db.rule.upsert).not.toHaveBeenCalled();
-    expect(db.ruleVersion.upsert).not.toHaveBeenCalled();
+    expect(db.rule.create).not.toHaveBeenCalled();
+    expect(db.ruleVersion.create).not.toHaveBeenCalled();
     expect(scopes).toEqual([{ tenantId: DEMO_RUN_TENANT_ID, role: 'service' }]);
   });
 });
-
