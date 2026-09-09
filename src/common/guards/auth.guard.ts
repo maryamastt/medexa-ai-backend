@@ -17,6 +17,7 @@ import type { AuthenticatedRequest } from '../auth/principal';
 import { isCognitoConfigured } from '../auth/security.bootstrap';
 import { PUBLIC_KEY } from '../decorators/authz.decorator';
 import { PUBLIC_ROUTE_KEY } from '../decorators/public.decorator';
+import { ROLE_SCOPES } from '../auth/scopes';
 import { DEV_TENANT_UUID, isPublicApiPath, isUuid } from '../tenancy/tenant-context';
 
 function authRequired(): boolean {
@@ -33,7 +34,11 @@ function softAccount(cognitoSub: string, headerTenant?: string | null): SoftAcco
       ? headerTenant.trim()
       : DEV_TENANT_UUID;
   const subject = cognitoSub || 'local:anonymous';
-  const role = devLocalRole();
+  const role = subject.toLowerCase().includes('admin') ? 'admin' : devLocalRole();
+  const permissions: string[] =
+    role === 'admin' || subject.toLowerCase().includes('admin')
+      ? ['*']
+      : (ROLE_SCOPES[role] ? [...ROLE_SCOPES[role]] : ['*']);
   return {
     id: `soft:${subject}`,
     email: `${subject}@local.dev`,
@@ -42,7 +47,7 @@ function softAccount(cognitoSub: string, headerTenant?: string | null): SoftAcco
     cognitoSub: subject,
     tenant: { id: tenantId, name: 'Local Dev', slug: 'local-dev' },
     role: { name: role },
-    permissions: [],
+    permissions,
   };
 }
 

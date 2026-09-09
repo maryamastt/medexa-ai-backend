@@ -17,6 +17,17 @@ export enum RemitLineStatus {
 export const ReconStatus = RemitLineStatus;
 export type ReconStatus = RemitLineStatus;
 
+/**
+ * API wire-format status for the Reconciliation record (recon-arch.txt §4.10 / WP-82).
+ * Distinct from RemitLineStatus (per-line) and PaymentStatus (Axis-5 case lifecycle).
+ */
+export enum ReconciliationPaymentStatus {
+  AWAITING = 'AWAITING',
+  RECONCILED = 'RECONCILED',
+  UNDERPAID = 'UNDERPAID',
+  RECONCILIATION_FAILED = 'RECONCILIATION_FAILED',
+}
+
 export enum InvestigationStatus {
   NONE = 'NONE',
   OPEN = 'OPEN',

@@ -219,7 +219,7 @@ describe('assembly-gates (WP-71)', () => {
       status: QueryStatus.Open,
       createdAt: new Date(),
       updatedAt: new Date(),
-    };
+};
     expect(
       openDocumentationQueryBlockers(
         baseCase({

@@ -33,7 +33,7 @@ export class CitationPersistenceService {
                 { tenantId: null, code: match.code },
               ],
             },
-            select: { id: true },
+            select: { id: true, code: true, source: true },
           })) ??
           (await this.prisma.db.rule.create({
             data: {
@@ -49,7 +49,7 @@ export class CitationPersistenceService {
               createdBy: actor,
               updatedBy: actor,
             },
-            select: { id: true },
+            select: { id: true, code: true, source: true },
           }));
 
         await this.prisma.db.ruleLayerResult.create({
@@ -58,10 +58,10 @@ export class CitationPersistenceService {
             authorizationRequestId,
             layer: layer.layer,
             outcome: match.outcome,
+            sourceRegister: match.source ?? rule.source ?? 'Medexa-Agent',
+            ruleKey: rule.code,
             reason: `${match.source ?? ''}:${match.code} — ${match.handling}`,
             ruleId: rule.id,
-            sourceRegister: match.source ?? 'Medexa-Agent',
-            ruleKey: match.code,
             createdBy: actor,
             updatedBy: actor,
           },

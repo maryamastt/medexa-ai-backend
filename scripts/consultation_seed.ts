@@ -1,8 +1,13 @@
 /**
- * Ensures the consultation note -> scribe session schema exists.
+ * consultation_seed.ts
  *
- * Run:
+ * Ensures the `consultation_note.scribe_session_id` column, `scribe_session` table,
+ * index, and foreign key constraints exist in the target PostgreSQL database.
+ *
+ * Usage:
  *   npx ts-node --transpile-only scripts/consultation_seed.ts
+ *   or:
+ *   npm run seed:consultation
  */
 import 'dotenv/config';
 import { Pool } from 'pg';
@@ -19,9 +24,7 @@ function getDatabaseUrl(): string {
   const password = process.env.DB_PASSWORD || '';
 
   if (host) {
-    const auth = password
-      ? `${encodeURIComponent(user)}:${encodeURIComponent(password)}@`
-      : `${encodeURIComponent(user)}@`;
+    const auth = password ? `${encodeURIComponent(user)}:${encodeURIComponent(password)}@` : `${encodeURIComponent(user)}@`;
     return `postgresql://${auth}${host}:${port}/${name}?sslmode=require`;
   }
 
@@ -30,9 +33,7 @@ function getDatabaseUrl(): string {
 
 async function main() {
   const url = getDatabaseUrl();
-  console.log(
-    `[consultation_seed] Connecting to database (${url.replace(/:[^:@]+@/, ':****@')})...`,
-  );
+  console.log(`[consultation_seed] Connecting to database (${url.replace(/:[^:@]+@/, ':****@')})...`);
 
   const isLocal = url.includes('localhost') || url.includes('127.0.0.1');
   const pool = new Pool({
@@ -58,6 +59,7 @@ async function main() {
       );
     `);
 
+    // Enable RLS if tenant_id column is present
     await client.query(`
       DO $$
       BEGIN
@@ -77,17 +79,13 @@ async function main() {
       END $$;
     `);
 
-    console.log(
-      '[consultation_seed] 2. Ensuring column "consultation_note.scribe_session_id" exists...',
-    );
+    console.log('[consultation_seed] 2. Ensuring column "consultation_note.scribe_session_id" exists...');
     await client.query(`
       ALTER TABLE "consultation_note"
       ADD COLUMN IF NOT EXISTS "scribe_session_id" UUID;
     `);
 
-    console.log(
-      '[consultation_seed] 3. Ensuring index "consultation_note_scribe_session_id_idx" exists...',
-    );
+    console.log('[consultation_seed] 3. Ensuring index "consultation_note_scribe_session_id_idx" exists...');
     await client.query(`
       CREATE INDEX IF NOT EXISTS "consultation_note_scribe_session_id_idx"
       ON "consultation_note"("scribe_session_id");
@@ -108,6 +106,7 @@ async function main() {
       END $$;
     `);
 
+    // Verify
     const verifyRes = await client.query(`
       SELECT column_name, data_type, is_nullable
       FROM information_schema.columns
@@ -115,14 +114,9 @@ async function main() {
     `);
 
     if (verifyRes.rows.length > 0) {
-      console.log(
-        '[consultation_seed] VERIFIED: consultation_note.scribe_session_id is present in schema:',
-        verifyRes.rows[0],
-      );
+      console.log('[consultation_seed] VERIFIED: consultation_note.scribe_session_id is present in schema:', verifyRes.rows[0]);
     } else {
-      throw new Error(
-        'Verification failed: consultation_note.scribe_session_id was not found after migration.',
-      );
+      throw new Error('Verification failed: consultation_note.scribe_session_id was not found after migration.');
     }
 
     console.log('[consultation_seed] Seed completed successfully!');
@@ -133,9 +127,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(
-    '[consultation_seed] Error applying seed:',
-    err instanceof Error ? err.message : err,
-  );
+  console.error('[consultation_seed] Error applying seed:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

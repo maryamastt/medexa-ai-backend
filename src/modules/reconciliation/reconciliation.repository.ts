@@ -790,10 +790,11 @@ export class ReconciliationRepository {
       });
 
       for (const ex of exceptions) {
+        const exDbId = isUuid(ex.id) ? ex.id : uuidFromSeed(`recon-ex:${reconciliation.id}:${ex.id}`);
         await db.reconException.upsert({
-          where: { id: ex.id },
+          where: { id: exDbId },
           create: {
-            id: ex.id,
+            id: exDbId,
             tenantId,
             reconciliationId: reconciliation.id,
             kind: ex.kind,
@@ -970,11 +971,14 @@ export class ReconciliationRepository {
     tenantId: string,
     exception: ReconExceptionEntity,
   ): Promise<void> {
+    const exDbId = isUuid(exception.id)
+      ? exception.id
+      : uuidFromSeed(`recon-ex:${exception.reconciliationId}:${exception.id}`);
     await this.withTenantDb(tenantId, async (db) => {
       await db.reconException.upsert({
-        where: { id: exception.id },
+        where: { id: exDbId },
         create: {
-          id: exception.id,
+          id: exDbId,
           tenantId,
           reconciliationId: exception.reconciliationId,
           kind: exception.kind,
@@ -1111,7 +1115,7 @@ export class ReconciliationRepository {
         .filter((r) => r.case)
         .map((r) => this.mapCase(r.case!, r.payer.payerCode));
       const variances = reconRows.flatMap((r) =>
-        r.variances.map((v) => this.mapVariance(v)),
+        (r.variances ?? []).map((v) => this.mapVariance(v)),
       );
       const exceptions = reconRows.flatMap((r) =>
         r.exceptions.map((e) => this.mapException(e)),

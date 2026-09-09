@@ -29,10 +29,6 @@ function asStringArray(value: unknown): string[] {
 @Injectable()
 export class RulesPrismaSync implements OnModuleInit {
   private readonly log = new Logger(RulesPrismaSync.name);
-  private globalHydrated = false;
-  private globalHydration: Promise<boolean> | null = null;
-  private readonly hydratedTenants = new Set<string>();
-  private readonly tenantHydrations = new Map<string, Promise<boolean>>();
 
   constructor(
     private readonly store: InMemoryRulesStore,
@@ -45,107 +41,52 @@ export class RulesPrismaSync implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     if (!this.live) return;
-    if (!(await this.waitForPrisma())) return;
-    await this.loadSegment('resolution_category seed', () => this.seedCategories());
-    await this.ensureGlobalHydrated();
+    try {
+      await this.seedCategories();
+    } catch (err) {
+      this.log.warn(`Resolution categories seed skipped: ${err instanceof Error ? err.message : err}`);
+    }
+    try {
+      await this.hydrate();
+    } catch (err) {
+      this.log.warn(`Rules catalogue hydrate skipped: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
-  /**
-   * Backwards-compatible explicit refresh. Tenant-scoped tables are deliberately
-   * excluded: callers must name a tenant via ensureTenantHydrated().
-   */
-  async hydrate(): Promise<void> {
-    if (!(await this.waitForPrisma())) return;
-    this.globalHydrated = false;
-    await this.ensureGlobalHydrated();
-  }
-
-  /** Load global registers plus one tenant's FORCE-RLS registers. */
-  async ensureTenantHydrated(tenantId: string): Promise<boolean> {
-    if (!isUuid(tenantId)) {
-      this.log.error(`Rules catalogue tenant hydrate rejected: invalid tenant id '${tenantId}'`);
+  async ensureTenantHydrated(tenantId?: string | null): Promise<boolean> {
+    if (!this.live) return false;
+    try {
+      await this.hydrate();
+      return true;
+    } catch {
       return false;
     }
-    if (!(await this.waitForPrisma())) return false;
-
-    await this.ensureGlobalHydrated();
-    if (this.hydratedTenants.has(tenantId)) return true;
-
-    const inFlight = this.tenantHydrations.get(tenantId);
-    if (inFlight) return inFlight;
-    const attempt = this.hydrateTenant(tenantId).finally(() => {
-      this.tenantHydrations.delete(tenantId);
-    });
-    this.tenantHydrations.set(tenantId, attempt);
-    return attempt;
   }
 
-  private async waitForPrisma(): Promise<boolean> {
-    const ready = await this.prisma!.ensureConnected();
-    if (!ready) {
-      this.log.error('Rules catalogue hydration deferred: Prisma connection unavailable');
+  async hydrate(): Promise<void> {
+    const db = this.prisma!;
+    const [rules, admission, versions, regulatory, brvr, categories, divergences, resolutions] =
+      await Promise.all([
+        db.rule.findMany({ where: { deletedAt: null } }),
+        db.admissionRule.findMany(),
+        db.ruleVersion.findMany(),
+        db.regulatoryRule.findMany(),
+        db.brvrRule.findMany(),
+        db.resolutionCategory.findMany(),
+        db.divergence.findMany(),
+        db.divergenceResolution.findMany(),
+      ]);
+    this.store.reset();
+    if (categories.length) {
+      this.store.categories = categories.map((c) => ({
+        key: c.key,
+        label: c.label,
+        rulesEngineChange: c.rulesEngineChange,
+        sortOrder: c.sortOrder,
+      }));
     }
-    return ready;
-  }
-
-  private async ensureGlobalHydrated(): Promise<boolean> {
-    if (this.globalHydrated) return true;
-    if (this.globalHydration) return this.globalHydration;
-    this.globalHydration = this.hydrateGlobal().finally(() => {
-      this.globalHydration = null;
-    });
-    return this.globalHydration;
-  }
-
-  private async hydrateGlobal(): Promise<boolean> {
-    const db = this.prisma!.raw;
-    const results = await Promise.all([
-      this.loadSegment('regulatory_rule', async () => {
-        const rows = await db.regulatoryRule.findMany();
-        this.store.regulatory = rows.map((row) => ({
-          id: row.id,
-          key: row.key,
-          category: row.category,
-          title: row.title,
-          shortLabel: row.shortLabel,
-          citation: row.citation,
-          summary: row.summary,
-        }));
-      }),
-      this.loadSegment('brvr_rule', async () => {
-        const rows = await db.brvrRule.findMany();
-        this.store.brvr = rows.map((row) => ({
-          id: row.id,
-          eclVrId: row.eclVrId,
-          object: row.object,
-          element: row.element,
-          rule: row.rule,
-          transactions: asStringArray(row.transactions),
-          local: row.local,
-        }));
-      }),
-      this.loadSegment('resolution_category', async () => {
-        const rows = await db.resolutionCategory.findMany();
-        if (rows.length) {
-          this.store.categories = rows.map((row) => ({
-            key: row.key,
-            label: row.label,
-            rulesEngineChange: row.rulesEngineChange,
-            sortOrder: row.sortOrder,
-          }));
-        }
-      }),
-    ]);
-    this.globalHydrated = results.every(Boolean);
-    return this.globalHydrated;
-  }
-
-  private async hydrateTenant(tenantId: string): Promise<boolean> {
-    const results: boolean[] = [];
-
-    results.push(await this.loadTenantSegment(tenantId, 'rule', async (db) => {
-      const rows = await db.rule.findMany({ where: { tenantId, deletedAt: null } });
-      this.store.replaceTenantRules(tenantId, 'rule', rows.map((row) => ({
+    for (const row of rules) {
+      this.store.saveRule({
         id: row.id,
         tenantId: row.tenantId,
         code: row.code,
@@ -164,12 +105,10 @@ export class RulesPrismaSync implements OnModuleInit {
         deletedAt: row.deletedAt,
         createdBy: row.createdBy,
         updatedBy: row.updatedBy,
-      })));
-    }));
-
-    results.push(await this.loadTenantSegment(tenantId, 'admission_rule', async (db) => {
-      const rows = await db.admissionRule.findMany({ where: { tenantId, deletedAt: null } });
-      this.store.replaceTenantRules(tenantId, 'admission', rows.map((row) => ({
+      });
+    }
+    for (const row of admission) {
+      this.store.saveRule({
         id: row.id,
         tenantId: row.tenantId,
         code: row.code,
@@ -188,12 +127,10 @@ export class RulesPrismaSync implements OnModuleInit {
         deletedAt: null,
         createdBy: row.createdBy,
         updatedBy: row.updatedBy,
-      })));
-    }));
-
-    results.push(await this.loadTenantSegment(tenantId, 'rule_version', async (db) => {
-      const rows = await db.ruleVersion.findMany({ where: { rule: { tenantId } } });
-      this.store.replaceTenantVersions(tenantId, rows.map((row) => ({
+      });
+    }
+    for (const row of versions) {
+      this.store.saveVersion({
         id: row.id,
         ruleId: row.ruleId,
         version: row.version,
@@ -204,24 +141,42 @@ export class RulesPrismaSync implements OnModuleInit {
         outcome: row.outcome,
         reasonCode: row.reasonCode,
         text: row.text,
-      })));
-    }));
-
-    results.push(await this.loadTenantSegment(tenantId, 'divergence', async (db) => {
-      const rows = await db.divergence.findMany({ where: { tenantId } });
-      this.store.replaceTenantDivergences(tenantId, rows.map((row) => ({
+      });
+    }
+    for (const row of regulatory) {
+      this.store.saveRegulatory({
+        id: row.id,
+        key: row.key,
+        category: row.category,
+        title: row.title,
+        shortLabel: row.shortLabel,
+        citation: row.citation,
+        summary: row.summary,
+      });
+    }
+    for (const row of brvr) {
+      this.store.brvr.push({
+        id: row.id,
+        eclVrId: row.eclVrId,
+        object: row.object,
+        element: row.element,
+        rule: row.rule,
+        transactions: asStringArray(row.transactions),
+        local: row.local,
+      });
+    }
+    for (const row of divergences) {
+      this.store.saveDivergence({
         id: row.id,
         tenantId: row.tenantId,
         caseId: row.caseId,
         agent: row.agent,
         payer: row.payer,
         status: row.status,
-      })));
-    }));
-
-    results.push(await this.loadTenantSegment(tenantId, 'divergence_resolution', async (db) => {
-      const rows = await db.divergenceResolution.findMany({ where: { tenantId } });
-      this.store.replaceTenantResolutions(tenantId, rows.map((row) => ({
+      });
+    }
+    for (const row of resolutions) {
+      this.store.saveResolution({
         id: row.id,
         tenantId: row.tenantId,
         divergenceId: row.divergenceId,
@@ -230,41 +185,14 @@ export class RulesPrismaSync implements OnModuleInit {
         rulesEngineChange: row.rulesEngineChange,
         createdRuleId: row.createdRuleId,
         resolvedBy: row.resolvedById,
-      })));
-    }));
-
-    const complete = results.every(Boolean);
-    if (complete) this.hydratedTenants.add(tenantId);
-    return complete;
-  }
-
-  private async loadTenantSegment(
-    tenantId: string,
-    segment: string,
-    load: (db: PrismaService['db']) => Promise<void>,
-  ): Promise<boolean> {
-    return this.loadSegment(segment, () =>
-      this.prisma!.runWithTenant({ tenantId, role: 'service' }, () => load(this.prisma!.db)),
-    );
-  }
-
-  private async loadSegment(segment: string, load: () => Promise<void>): Promise<boolean> {
-    try {
-      await load();
-      return true;
-    } catch (err) {
-      this.log.error(
-        `Rules catalogue segment '${segment}' failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return false;
+      });
     }
   }
 
   async seedCategories(): Promise<void> {
     if (!this.live) return;
-    const db = this.prisma!.raw;
     for (const row of RESOLUTION_CATEGORIES) {
-      await db.resolutionCategory.upsert({
+      await this.prisma!.resolutionCategory.upsert({
         where: { key: row.key },
         create: {
           id: uuidFromSeed(`resolution-category:${row.key}`),

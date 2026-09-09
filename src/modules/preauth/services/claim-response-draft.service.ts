@@ -99,7 +99,7 @@ export class ClaimResponseDraftService {
       payerDecision: auth.payerDecision,
       readinessScore: auth.readinessScore ?? auth.approvalLikelihood,
       necessityNarrative: auth.necessityNarrative || undefined,
-      citedRule: topRule?.ruleKey ?? topRule?.ruleId ?? null,
+      citedRule: (topRule as { ruleKey?: string } | undefined)?.ruleKey ?? topRule?.ruleId ?? null,
       lines: lineSource.map((line, idx) => ({
         sequence: idx + 1,
         code: line.code,
