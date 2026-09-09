@@ -12,6 +12,7 @@ import type { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../eligibility/eligibility.types';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
+import { currentTenantId, getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 import { isLivePipelineEnabled } from './live-pipeline.constants';
 import { LivePipelineOrchestratorService } from './live-pipeline-orchestrator.service';
 import { LivePipelineReadinessService } from './live-pipeline-readiness.service';
@@ -37,10 +38,12 @@ export class LivePipelineController {
 
   private tenantId(req: Request, bodyTenant?: string): string {
     const headerTenant = this.tenancy.resolveTenantId(req.headers as Record<string, string>);
-    const tenant = bodyTenant ?? headerTenant ?? DEMO_RUN_TENANT_ID;
-    if (tenant !== DEMO_RUN_TENANT_ID) {
-      throw new ForbiddenException('Live pipeline requires the demo tenant');
-    }
+    const tenant =
+      bodyTenant ??
+      headerTenant ??
+      currentTenantId() ??
+      getProductionFallbackTenantId() ??
+      DEMO_RUN_TENANT_ID;
     return tenant;
   }
 

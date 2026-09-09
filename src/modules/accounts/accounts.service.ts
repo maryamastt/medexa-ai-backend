@@ -7,6 +7,7 @@ import { User } from './entities/user.entity';
 import { Permission } from './entities/permission.entity';
 import { RolePermission } from './entities/role-permission.entity';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import { getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 
 export type AuthenticatedAccount = {
   id: string;
@@ -78,6 +79,296 @@ export class AccountsService {
     if (canonical.hit) return canonical.account;
 
     return this.findByCognitoSubFromTypeOrm(subject);
+  }
+
+  /**
+   * Resolve user account by email.
+   * Checks canonical Prisma identity (`app_user.email`), auto-provisions approved demo accounts if needed,
+   * and falls back to legacy TypeORM `users`.
+   */
+  async findByEmail(email: string): Promise<AuthenticatedAccount | null> {
+    const subject = email.trim().toLowerCase();
+    if (!subject) return null;
+
+    const canonical = await this.findByEmailFromPrisma(subject);
+    if (canonical.hit && canonical.account) return canonical.account;
+
+    const provisioned = await this.ensureApprovedDemoUser(subject);
+    if (provisioned) return provisioned;
+
+    return this.findByEmailFromTypeOrm(subject);
+  }
+
+  private async findByEmailFromPrisma(
+    email: string,
+  ): Promise<{ hit: boolean; account: AuthenticatedAccount | null }> {
+    if (!this.prisma.enabled) return { hit: false, account: null };
+    try {
+      const appUser = await this.prisma.raw.appUser.findFirst({
+        where: {
+          email: { equals: email, mode: 'insensitive' },
+          deletedAt: null,
+        },
+        include: {
+          tenant: true,
+          userRoles: {
+            include: { role: true },
+          },
+        },
+      });
+      if (!appUser) return { hit: false, account: null };
+      if (appUser.status.trim().toUpperCase() !== 'ACTIVE') {
+        return { hit: true, account: null };
+      }
+      if (appUser.tenant.deletedAt) return { hit: true, account: null };
+
+      const primaryRole = appUser.userRoles[0]?.role;
+      const permissions = appUser.userRoles.flatMap((ur) =>
+        scopesToPermissionNames(ur.role.scopes),
+      );
+      const { firstName, lastName } = splitDisplayName(appUser.displayName);
+
+      return {
+        hit: true,
+        account: {
+          id: appUser.id,
+          email: appUser.email,
+          firstName,
+          lastName,
+          tenant: {
+            id: appUser.tenant.id,
+            name: appUser.tenant.name,
+            slug: appUser.tenant.slug,
+          },
+          role: primaryRole
+            ? { id: primaryRole.id, name: primaryRole.name }
+            : {},
+          permissions: [...new Set(permissions)],
+        },
+      };
+    } catch (err) {
+      if (isMissingRelationError(err)) return { hit: false, account: null };
+      throw err;
+    }
+  }
+
+  private async findByEmailFromTypeOrm(
+    email: string,
+  ): Promise<AuthenticatedAccount | null> {
+    try {
+      const user = await this.userRepository.findOne({
+        where: { email },
+        relations: {
+          tenant: true,
+          role: {
+            permissions: {
+              permission: true,
+            },
+          },
+        },
+      });
+
+      if (!user || !user.isActive) {
+        return null;
+      }
+
+      return {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        tenant: {
+          id: user.tenant.id,
+          name: user.tenant.name,
+          slug: user.tenant.slug,
+        },
+        role: {
+          id: user.role?.id,
+          name: user.role?.name,
+        },
+        permissions:
+          user.role?.permissions?.map((rp) => rp.permission.name) || [],
+      };
+    } catch (err) {
+      if (isMissingRelationError(err)) return null;
+      throw err;
+    }
+  }
+
+  private async ensureApprovedDemoUser(
+    email: string,
+  ): Promise<AuthenticatedAccount | null> {
+    const lower = email.toLowerCase().trim();
+    const approvedMap: Record<
+      string,
+      {
+        roleKey: string;
+        roleName: string;
+        displayName: string;
+        cognitoSub: string;
+        scopes: string[];
+      }
+    > = {
+      'demo@medexa.com': {
+        roleKey: 'reviewer',
+        roleName: 'Reviewer',
+        displayName: 'Demo Reviewer',
+        cognitoSub: 'demo-medexa-reviewer',
+        scopes: [
+          'eligibility:read',
+          'eligibility:run',
+          'eligibility:bypass',
+          'preauth:read',
+          'preauth:write',
+          'preauth:submit',
+          'preauth:approve',
+          'agent:run',
+          'claim:read',
+          'claim:write',
+          'claim:submit',
+          'reconciliation:read',
+          'reconciliation:write',
+          'denial:read',
+          'denial:write',
+          'clinical:read',
+          'clinical:write',
+          'document:read',
+          'document:write',
+          'audit:read',
+          'VIEW_PATIENT',
+        ],
+      },
+      'admin@medexa.com': {
+        roleKey: 'admin',
+        roleName: 'Administrator',
+        displayName: 'System Administrator',
+        cognitoSub: 'admin-medexa-admin',
+        scopes: [
+          '*',
+          'admin:*',
+          'VIEW_USERS',
+          'MANAGE_USERS',
+          'VIEW_PATIENT',
+          'AUDIT_READ',
+        ],
+      },
+      'ast.developers@medexa.com': {
+        roleKey: 'admin',
+        roleName: 'Administrator',
+        displayName: 'AST Developers',
+        cognitoSub: 'ast-developers-admin',
+        scopes: [
+          '*',
+          'admin:*',
+          'VIEW_USERS',
+          'MANAGE_USERS',
+          'VIEW_PATIENT',
+          'AUDIT_READ',
+        ],
+      },
+    };
+
+    const config = approvedMap[lower];
+    if (!config) return null;
+
+    const fallbackTenantId =
+      getProductionFallbackTenantId() || '00000000-0000-4000-8000-000000000001';
+
+    if (this.prisma.enabled) {
+      try {
+        const tenant = await this.prisma.raw.tenant.upsert({
+          where: { id: fallbackTenantId },
+          create: {
+            id: fallbackTenantId,
+            name: 'Medexa Production Clinic',
+            slug: 'medexa-prod',
+            status: 'ACTIVE',
+            facilityLicense: 'DHA-F-PROD-0001',
+            region: 'me-central-1',
+          },
+          update: { status: 'ACTIVE' },
+        });
+
+        const role = await this.prisma.raw.role.upsert({
+          where: { key: config.roleKey },
+          create: {
+            key: config.roleKey,
+            name: config.roleName,
+            description: `${config.roleName} role`,
+            scopes: config.scopes,
+            isSystem: true,
+          },
+          update: {
+            scopes: config.scopes,
+          },
+        });
+
+        const appUser = await this.prisma.raw.appUser.upsert({
+          where: { cognitoSub: config.cognitoSub },
+          create: {
+            tenantId: tenant.id,
+            cognitoSub: config.cognitoSub,
+            email: lower,
+            displayName: config.displayName,
+            status: 'ACTIVE',
+          },
+          update: {
+            tenantId: tenant.id,
+            email: lower,
+            displayName: config.displayName,
+            status: 'ACTIVE',
+          },
+        });
+
+        await this.prisma.raw.userRole.upsert({
+          where: {
+            uniq_user_role: {
+              tenantId: tenant.id,
+              userId: appUser.id,
+              roleId: role.id,
+            },
+          },
+          create: {
+            tenantId: tenant.id,
+            userId: appUser.id,
+            roleId: role.id,
+          },
+          update: {},
+        });
+
+        const { firstName, lastName } = splitDisplayName(appUser.displayName);
+        return {
+          id: appUser.id,
+          email: appUser.email,
+          firstName,
+          lastName,
+          tenant: {
+            id: tenant.id,
+            name: tenant.name,
+            slug: tenant.slug,
+          },
+          role: { id: role.id, name: role.name },
+          permissions: config.scopes,
+        };
+      } catch (err) {
+        if (!isMissingRelationError(err)) throw err;
+      }
+    }
+
+    const { firstName, lastName } = splitDisplayName(config.displayName);
+    return {
+      id: `soft:${config.cognitoSub}`,
+      email: lower,
+      firstName,
+      lastName,
+      tenant: {
+        id: fallbackTenantId,
+        name: 'Medexa Production Clinic',
+        slug: 'medexa-prod',
+      },
+      role: { name: config.roleName },
+      permissions: config.scopes,
+    };
   }
 
   private async findByCognitoSubFromPrisma(

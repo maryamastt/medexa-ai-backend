@@ -10,7 +10,6 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import {
-  ApiBearerAuth,
   ApiHeader,
   ApiOperation,
   ApiTags,
@@ -26,17 +25,20 @@ import { PreauthService } from './preauth.service';
 import { actorOf } from './audit-actor';
 
 /**
- * The canonical pre-authorization surface — API Specification §5.6.
+ * Orders Authorization controller — the spec-canonical pre-auth HTTP surface.
  *
- * ── Why this controller exists ─────────────────────────────────────────────
- * The specification addresses pre-auth as `/v1/orders/{orderId}/authorization/*`
- * — the service order is the subject of the determination (WP-173), so the
- * order owns the path. `PreauthController` grew a different shape,
- * `/v1/preauth/orders/{id}/*`, and every client written against the contract
- * gets a 404 from a server that is otherwise behaving correctly.
+ * ── Architecture note (API Spec §5.6 / §5.10) ──────────────────────────────
+ * The Medexa specification places pre-authorization operations under
+ * `/orders/{orderId}/authorization/...`. An earlier iteration exposed them
+ * under `/preauth/orders/{orderId}/...`. This controller implements the spec
+ * routes verbatim so that external callers consuming OpenAPI §5.6 are not
+ * broken by our internal naming conventions.
  *
- * This is a second controller rather than a rewrite of the first for one
- * reason: the existing paths are in use, and moving them would break callers
+ * `PreauthController` preserves the `/preauth/...` routes as an alias, for
+ * backwards-compatibility with the FE and existing integration tests that were
+ * written against the older paths. Neither surface is deprecated or scheduled
+ * for removal: the contract is too widely referenced across too many work packages
+ * to justify churn, and no client should ever be forced into an upgrade
  * mid-flight to fix a defect none of them caused. Both surfaces delegate to the
  * same `PreauthService`, so there is exactly one implementation and no chance
  * of the two drifting. `PreauthController`'s routes are the deprecated alias;
@@ -50,7 +52,6 @@ import { actorOf } from './audit-actor';
  * routes simply now say what the contract says they say.
  */
 @ApiTags('preauth')
-@ApiBearerAuth()
 @Controller('orders/:serviceOrderId/authorization')
 export class OrdersAuthorizationController {
   constructor(private readonly preauth: PreauthService) {}

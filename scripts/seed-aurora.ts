@@ -148,6 +148,137 @@ async function enableTenantRowLevelSecurity(pool: Pool): Promise<void> {
   }
 }
 
+async function seedCoreTenancyAndUsers(pool: Pool): Promise<void> {
+  console.log('\n[Step 4a/5] Seeding core tenant, RBAC roles, and authorized users (demo@medexa.com, admin@medexa.com)...');
+  const client = await pool.connect();
+  try {
+    const tenantId = process.env.PRODUCTION_FALLBACK_TENANT_ID || '00000000-0000-4000-8000-000000000001';
+
+    // 1. Ensure production tenant
+    await client.query(`
+      INSERT INTO tenant (id, name, slug, facility_license, status, region, settings, created_at, updated_at)
+      VALUES ($1, 'Medexa Production Clinic', 'medexa-prod', 'DHA-F-PROD-0001', 'ACTIVE', 'me-central-1', '{}'::jsonb, NOW(), NOW())
+      ON CONFLICT (id) DO UPDATE SET status = 'ACTIVE', updated_at = NOW();
+    `, [tenantId]);
+    console.log(`  + Seeded Tenant: ${tenantId}`);
+
+    // 2. Ensure facility
+    const facilityId = '22222222-2222-4222-8222-222222222222';
+    await client.query(`
+      INSERT INTO facility (id, tenant_id, code, name, active, created_at, updated_at)
+      VALUES ($1, $2, 'PROD-CLINIC-001', 'Medexa Production Outpatient Facility', true, NOW(), NOW())
+      ON CONFLICT (tenant_id, code) DO UPDATE SET active = true, updated_at = NOW();
+    `, [facilityId, tenantId]);
+    console.log(`  + Seeded Facility: PROD-CLINIC-001`);
+
+    // 3. Ensure roles
+    const roles = [
+      {
+        key: 'admin',
+        name: 'Administrator',
+        desc: 'Full system and operational access',
+        scopes: JSON.stringify(['*', 'admin:*', 'VIEW_USERS', 'MANAGE_USERS', 'VIEW_PATIENT', 'AUDIT_READ']),
+      },
+      {
+        key: 'reviewer',
+        name: 'Reviewer',
+        desc: 'Operational reviewer for claims, preauth, and reconciliation',
+        scopes: JSON.stringify([
+          'eligibility:read', 'eligibility:run', 'eligibility:bypass',
+          'preauth:read', 'preauth:write', 'preauth:submit', 'preauth:approve',
+          'agent:run', 'claim:read', 'claim:write', 'claim:submit',
+          'reconciliation:read', 'reconciliation:write', 'denial:read', 'denial:write',
+          'clinical:read', 'clinical:write', 'document:read', 'document:write',
+          'audit:read', 'VIEW_PATIENT',
+        ]),
+      },
+      {
+        key: 'clinician',
+        name: 'Clinician',
+        desc: 'Clinician documentation and pre-auth access',
+        scopes: JSON.stringify([
+          'clinical:read', 'clinical:write', 'clinical:sign',
+          'preauth:read', 'preauth:write', 'document:read', 'document:write',
+          'eligibility:read', 'eligibility:run', 'VIEW_PATIENT',
+        ]),
+      },
+      {
+        key: 'auditor',
+        name: 'Auditor',
+        desc: 'Read-only audit and reporting access',
+        scopes: JSON.stringify([
+          'audit:read', 'analytics:read', 'claim:read', 'preauth:read',
+          'reconciliation:read', 'denial:read', 'eligibility:read',
+        ]),
+      },
+    ];
+
+    const roleMap: Record<string, string> = {};
+    for (const r of roles) {
+      const res = await client.query(`
+        INSERT INTO role (id, key, name, description, scopes, is_system)
+        VALUES (gen_random_uuid(), $1, $2, $3, $4::jsonb, true)
+        ON CONFLICT (key) DO UPDATE SET
+          name = EXCLUDED.name,
+          description = EXCLUDED.description,
+          scopes = EXCLUDED.scopes
+        RETURNING id;
+      `, [r.key, r.name, r.desc, r.scopes]);
+      roleMap[r.key] = res.rows[0].id;
+      console.log(`  + Seeded Role: ${r.key} (${res.rows[0].id})`);
+    }
+
+    // 4. Ensure authorized users
+    const users = [
+      {
+        email: 'demo@medexa.com',
+        displayName: 'Demo Reviewer',
+        cognitoSub: 'demo-medexa-reviewer',
+        roleKey: 'reviewer',
+      },
+      {
+        email: 'admin@medexa.com',
+        displayName: 'System Administrator',
+        cognitoSub: 'admin-medexa-admin',
+        roleKey: 'admin',
+      },
+      {
+        email: 'ast.developers@medexa.com',
+        displayName: 'AST Developers',
+        cognitoSub: 'ast-developers-admin',
+        roleKey: 'admin',
+      },
+    ];
+
+    for (const u of users) {
+      const userRes = await client.query(`
+        INSERT INTO app_user (id, tenant_id, cognito_sub, email, display_name, status, created_at, updated_at)
+        VALUES (gen_random_uuid(), $1, $2, $3, $4, 'ACTIVE', NOW(), NOW())
+        ON CONFLICT (cognito_sub) DO UPDATE SET
+          tenant_id = EXCLUDED.tenant_id,
+          email = EXCLUDED.email,
+          display_name = EXCLUDED.display_name,
+          status = 'ACTIVE',
+          updated_at = NOW()
+        RETURNING id;
+      `, [tenantId, u.cognitoSub, u.email, u.displayName]);
+      const userId = userRes.rows[0].id;
+
+      const roleId = roleMap[u.roleKey];
+      if (roleId) {
+        await client.query(`
+          INSERT INTO user_role (id, tenant_id, user_id, role_id, assigned_at)
+          VALUES (gen_random_uuid(), $1, $2, $3, NOW())
+          ON CONFLICT (tenant_id, user_id, role_id) DO NOTHING;
+        `, [tenantId, userId, roleId]);
+      }
+      console.log(`  + Seeded User: ${u.email} -> ${u.roleKey} (sub=${u.cognitoSub})`);
+    }
+  } finally {
+    client.release();
+  }
+}
+
 function seedBaselineData(auroraUrl: string): void {
   console.log('\n[Step 4/5] Seeding baseline demo patients, coverage, rules, and facilities...');
   const env = {
@@ -248,6 +379,7 @@ async function main() {
 
     const skipData = process.argv.includes('--skip-data');
     if (!skipData) {
+      await seedCoreTenancyAndUsers(pool);
       seedBaselineData(auroraUrl);
     } else {
       console.log('\n[Step 4/5] Skipped data seeding (--skip-data flag present).');

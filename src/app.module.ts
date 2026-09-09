@@ -7,8 +7,8 @@ import { EligibilityQaIngressMiddleware } from './common/tenancy/eligibility-qa-
 import { TenantContextMiddleware } from './common/tenancy/tenant-context.middleware';
 import { AuthGuard } from './common/guards/auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
-import { PermissionGuard } from './common/guards/permission.guard';
 import { ScopeGuard } from './common/guards/scope.guard';
+import { PermissionGuard } from './common/guards/permission.guard';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { HealthModule } from './modules/health/health.module';

@@ -105,7 +105,6 @@ async function bootstrap() {
         'AI path: Amazon Bedrock (Claude) only — PHI must be tokenized first.',
     )
     .setVersion('0.1.0')
-    .addBearerAuth()
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
 

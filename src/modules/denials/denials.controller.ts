@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ApiBody, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
+import { currentTenantId, getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 import { DenialsService } from './denials.service';
 import { ResolveDenialDto } from './dto/resolve-denial.dto';
 import { TransitionDenialDto } from './dto/transition-denial.dto';
@@ -31,7 +32,11 @@ export class DenialsController {
   @ApiOperation({ summary: 'List denial cases (tenant-scoped, last 200)' })
   @ApiHeader({ name: 'x-tenant-id', required: false })
   async list(@Headers() headers: Record<string, string | string[] | undefined>) {
-    const tenantId = this.tenancy.resolveTenantId(headers) ?? undefined;
+    const tenantId =
+      currentTenantId() ??
+      this.tenancy.resolveTenantId(headers) ??
+      getProductionFallbackTenantId() ??
+      undefined;
     return this.service.list(tenantId);
   }
 

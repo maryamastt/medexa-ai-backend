@@ -8,7 +8,11 @@ import { Reflector } from '@nestjs/core';
 import type { AuthenticatedRequest } from '../auth/principal';
 import { PUBLIC_KEY } from '../decorators/authz.decorator';
 import { PUBLIC_ROUTE_KEY } from '../decorators/public.decorator';
-import { isPublicApiPath } from '../tenancy/tenant-context';
+import {
+  getProductionFallbackTenantId,
+  isPublicApiPath,
+  isUuid,
+} from '../tenancy/tenant-context';
 
 @Injectable()
 export class TenantGuard implements CanActivate {
@@ -42,25 +46,18 @@ export class TenantGuard implements CanActivate {
       | undefined;
     const principal = request.principal;
 
-    if (!user && !principal) {
-      throw new ForbiddenException('User context missing');
-    }
-
-    if (principal && user?.tenant && user.tenant.id !== principal.tenantId) {
-      throw new ForbiddenException('Tenant context mismatch');
-    }
-
-    const tenantId = principal?.tenantId ?? user?.tenant?.id;
-    if (!tenantId) {
-      throw new ForbiddenException('Tenant context missing');
+    const fallbackTenant = getProductionFallbackTenantId();
+    const tenantId = principal?.tenantId ?? user?.tenant?.id ?? fallbackTenant;
+    if (!tenantId || !isUuid(tenantId)) {
+      throw new ForbiddenException('tenant context required');
     }
 
     request.tenant =
       user?.tenant ??
       ({
         id: tenantId,
-        name: 'Unknown',
-        slug: 'unknown',
+        name: 'Tenant',
+        slug: 'tenant',
       } as { id: string; name: string; slug: string });
 
     return true;

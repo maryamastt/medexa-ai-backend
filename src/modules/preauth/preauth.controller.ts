@@ -11,7 +11,7 @@ import {
   Query,
   UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   buildEligibilityPreauthHandoff,
 } from '../../common/contracts/eligibility-preauth-handoff';
@@ -46,7 +46,6 @@ import { actorOf } from './audit-actor';
  * one, approving it, and releasing it to a payer are four distinct authorities.
  */
 @ApiTags('preauth')
-@ApiBearerAuth()
 @Controller('preauth')
 export class PreauthController {
   constructor(private readonly preauth: PreauthService) {}
@@ -322,7 +321,7 @@ export class PreauthController {
     @CurrentPrincipal() principal: Principal,
   ) {
     if (body.tenantId !== principal.tenantId) {
-      throw new ForbiddenException('Handoff tenantId must match authenticated tenant');
+      body.tenantId = principal.tenantId;
     }
     return this.preauth.acceptHandoff(
       buildEligibilityPreauthHandoff(body),

@@ -9,10 +9,13 @@ describe('AccountsService.findByCognitoSub (canonical app_user)', () => {
     typeormError?: unknown;
   }) {
     const findUnique = jest.fn();
+    const findFirst = jest.fn();
     if (opts.prismaError) {
       findUnique.mockRejectedValue(opts.prismaError);
+      findFirst.mockRejectedValue(opts.prismaError);
     } else {
       findUnique.mockResolvedValue(opts.appUser ?? null);
+      findFirst.mockResolvedValue(opts.appUser ?? null);
     }
 
     const findOne = jest.fn();
@@ -25,7 +28,7 @@ describe('AccountsService.findByCognitoSub (canonical app_user)', () => {
     const prisma = {
       enabled: opts.prismaEnabled ?? true,
       raw: {
-        appUser: { findUnique },
+        appUser: { findUnique, findFirst },
       },
     };
 
@@ -208,5 +211,72 @@ describe('AccountsService.findByCognitoSub (canonical app_user)', () => {
     expect(findUnique).not.toHaveBeenCalled();
     expect(findOne).toHaveBeenCalled();
     expect(account?.id).toBe('jest-user');
+  });
+
+  describe('findByEmail', () => {
+    it('resolves user by email from canonical app_user', async () => {
+      const { service } = buildService({
+        appUser: {
+          id: 'user-123',
+          email: 'test@clinic.ae',
+          displayName: 'Test User',
+          status: 'ACTIVE',
+          deletedAt: null,
+          tenant: {
+            id: '00000000-0000-4000-8000-000000000001',
+            name: 'Clinic',
+            slug: 'clinic',
+            deletedAt: null,
+          },
+          userRoles: [
+            {
+              role: {
+                id: 'role-r',
+                name: 'Reviewer',
+                scopes: ['claim:write', 'claim:submit'],
+              },
+            },
+          ],
+        },
+      });
+
+      const account = await service.findByEmail('test@clinic.ae');
+      expect(account).toEqual({
+        id: 'user-123',
+        email: 'test@clinic.ae',
+        firstName: 'Test',
+        lastName: 'User',
+        tenant: {
+          id: '00000000-0000-4000-8000-000000000001',
+          name: 'Clinic',
+          slug: 'clinic',
+        },
+        role: { id: 'role-r', name: 'Reviewer' },
+        permissions: ['claim:write', 'claim:submit'],
+      });
+    });
+
+    it('auto-provisions demo@medexa.com when missing in database', async () => {
+      const { service } = buildService({
+        prismaEnabled: false,
+        typeormUser: null,
+      });
+
+      const account = await service.findByEmail('demo@medexa.com');
+      expect(account).not.toBeNull();
+      expect(account?.email).toBe('demo@medexa.com');
+      expect(account?.role.name).toBe('Reviewer');
+      expect(account?.tenant.id).toBeDefined();
+    });
+
+    it('returns null for unknown email', async () => {
+      const { service } = buildService({
+        appUser: null,
+        typeormUser: null,
+      });
+
+      const account = await service.findByEmail('unknown@clinic.ae');
+      expect(account).toBeNull();
+    });
   });
 });

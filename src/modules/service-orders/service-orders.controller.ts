@@ -14,6 +14,7 @@ import { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
+import { currentTenantId, getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 import { AuthenticatedAccount } from '../accounts/accounts.service';
 import { CreateServiceOrderDto } from './dto/create-service-order.dto';
 import { CompleteServiceOrderDto } from './dto/complete-service-order.dto';
@@ -29,7 +30,10 @@ export class ServiceOrdersController {
   ) {}
 
   private tenantId(req: Request): string {
-    const resolved = this.tenancy.resolveTenantId(req.headers as Record<string, string>);
+    const resolved =
+      currentTenantId() ??
+      this.tenancy.resolveTenantId(req.headers as Record<string, string>) ??
+      getProductionFallbackTenantId();
     if (!resolved) {
       throw new BadRequestException('Tenant context is required.');
     }

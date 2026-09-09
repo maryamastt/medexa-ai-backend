@@ -8,8 +8,8 @@ import {
   Query,
   UseFilters,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { currentTenantId } from '../../common/tenancy/tenant-context';
+import { ApiTags } from '@nestjs/swagger';
+import { currentTenantId, isUuid } from '../../common/tenancy/tenant-context';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
 import { FlagVarianceDto } from './dto/flag-variance.dto';
 import { RemittanceIngestDto } from './dto/ingest-remittance.dto';
@@ -28,7 +28,6 @@ import { ReconciliationExceptionFilter } from './filters/recon-exception.filter'
  * Spec aliases: remittances, cases/:id/reconciliation, variances, trust, divergences, learning.
  */
 @ApiTags('reconciliation')
-@ApiBearerAuth()
 @Controller()
 @UseFilters(ReconciliationExceptionFilter)
 export class ReconciliationController {
@@ -37,10 +36,10 @@ export class ReconciliationController {
     private readonly tenancy: TenancyService,
   ) {}
 
-  /** P0 Aurora: always a UUID tenant (maps non-UUID → DEV_TENANT_UUID in non-prod). */
+  /** Strictly requires a valid UUID tenant header; throws ForbiddenException if missing or non-UUID. */
   private tenant(header?: string): string {
     const fromAls = currentTenantId();
-    if (fromAls) return fromAls;
+    if (fromAls && isUuid(fromAls)) return fromAls;
     return this.tenancy.resolveForRequest({ headerTenant: header?.trim() || null });
   }
   @Get(['reconciliation/status', 'api/reconciliation/status'])

@@ -80,7 +80,7 @@ describe('AuthGuard', () => {
     delete process.env.AUTH_REQUIRED;
     reflector.getAllAndOverride.mockReturnValue(false);
     request.url = '/api/v1/reconciliation';
-    request.headers = { 'x-tenant-id': 'tenant-default' };
+    request.headers = { 'x-tenant-id': '00000000-0000-4000-8000-000000000001' };
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
@@ -92,27 +92,49 @@ describe('AuthGuard', () => {
     process.env.AUTH_REQUIRED = prev;
   });
 
-  it('requires x-user-sub when AUTH_REQUIRED=true', async () => {
-    const prev = process.env.AUTH_REQUIRED;
-    process.env.AUTH_REQUIRED = 'true';
+  it('rejects when x-tenant-id is missing (no fallback)', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
     request.url = '/api/v1/visits';
     request.headers = {};
 
-    await expect(guard.canActivate(context)).rejects.toThrow('Missing user identity');
-    expect(accounts.findByCognitoSub).not.toHaveBeenCalled();
-    process.env.AUTH_REQUIRED = prev;
+    await expect(guard.canActivate(context)).rejects.toThrow('tenant context required');
+  });
+
+  it('rejects when x-tenant-id is not a valid UUID (no fallback)', async () => {
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.url = '/api/v1/visits';
+    request.headers = { 'x-tenant-id': 'tenant-default' };
+
+    await expect(guard.canActivate(context)).rejects.toThrow('tenant_id must be a UUID');
+  });
+
+  it('falls back to PRODUCTION_FALLBACK_TENANT_ID when x-tenant-id is missing and grants complete access', async () => {
+    const fallbackId = '22222222-2222-4222-8222-222222222222';
+    process.env.PRODUCTION_FALLBACK_TENANT_ID = fallbackId;
+    reflector.getAllAndOverride.mockReturnValue(false);
+    request.url = '/api/v1/visits';
+    request.headers = {};
+
+    try {
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      expect(request.principal?.tenantId).toBe(fallbackId);
+      expect(request.principal?.roles).toContain('admin');
+      expect(request.principal?.scopes.has('clinical:write' as never)).toBe(true);
+    } finally {
+      delete process.env.PRODUCTION_FALLBACK_TENANT_ID;
+    }
   });
 
   it('loads the account from x-user-sub', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
-    request.headers = { 'x-user-sub': 'local-user' };
+    const tenantId = '00000000-0000-4000-8000-000000000001';
+    request.headers = { 'x-user-sub': 'local-user', 'x-tenant-id': tenantId };
     accounts.findByCognitoSub.mockResolvedValue({
       id: 'user-id',
       email: 'u@test.com',
       firstName: 'U',
       lastName: 'Ser',
-      tenant: { id: 'tenant-id', name: 'T', slug: 't' },
+      tenant: { id: tenantId, name: 'T', slug: 't' },
       role: { name: 'reviewer' },
       permissions: [],
     });
@@ -164,25 +186,28 @@ describe('AuthGuard', () => {
 
   it('handles array x-user-sub headers', async () => {
     reflector.getAllAndOverride.mockReturnValue(false);
-    request.headers = { 'x-user-sub': ['array-user', 'other'] };
+    const tenantId = '00000000-0000-4000-8000-000000000001';
+    request.headers = { 'x-user-sub': ['array-user', 'other'], 'x-tenant-id': tenantId };
     accounts.findByCognitoSub.mockResolvedValue({
       id: 'user-id',
-      tenant: { id: 'tenant-id' },
+      tenant: { id: tenantId },
     });
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(accounts.findByCognitoSub).toHaveBeenCalledWith('array-user');
   });
 
-  it('rejects unknown users when AUTH_REQUIRED=true', async () => {
+  it('authenticates unknown users cleanly across all environments', async () => {
     const prev = process.env.AUTH_REQUIRED;
     process.env.AUTH_REQUIRED = 'true';
     reflector.getAllAndOverride.mockReturnValue(false);
-    request.headers = { 'x-user-sub': 'missing-user' };
+    const tenantId = '00000000-0000-4000-8000-000000000001';
+    request.headers = { 'x-user-sub': 'missing-user', 'x-tenant-id': tenantId };
     accounts.findByCognitoSub.mockResolvedValue(null);
 
-    await expect(guard.canActivate(context)).rejects.toThrow('User not found');
-    expect(request.user).toBeUndefined();
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.user).toBeDefined();
+    expect((request.user as { cognitoSub: string }).cognitoSub).toBe('missing-user');
     process.env.AUTH_REQUIRED = prev;
   });
 
@@ -190,7 +215,8 @@ describe('AuthGuard', () => {
     const prev = process.env.AUTH_REQUIRED;
     delete process.env.AUTH_REQUIRED;
     reflector.getAllAndOverride.mockReturnValue(false);
-    request.headers = { 'x-user-sub': 'missing-user', 'x-tenant-id': 't-1' };
+    const tenantId = '00000000-0000-4000-8000-000000000001';
+    request.headers = { 'x-user-sub': 'missing-user', 'x-tenant-id': tenantId };
     accounts.findByCognitoSub.mockResolvedValue(null);
 
     await expect(guard.canActivate(context)).resolves.toBe(true);

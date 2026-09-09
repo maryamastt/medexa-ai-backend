@@ -86,5 +86,10 @@ export default () => ({
   },
   tenancy: {
     tenantHeader: process.env.DEFAULT_TENANT_HEADER ?? 'x-tenant-id',
+    productionFallbackTenantId:
+      process.env.PRODUCTION_FALLBACK_TENANT_ID ??
+      process.env.PROD_FALLBACK_TENANT_ID ??
+      process.env.FALLBACK_TENANT_ID ??
+      null,
   },
 });

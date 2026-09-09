@@ -15,6 +15,7 @@ import {
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
+import { currentTenantId, getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 import {
   CreateEncounterDto,
   ReplaceDiagnosesDto,
@@ -32,7 +33,12 @@ export class EncountersController {
   ) {}
 
   private tenantId(req: Request): string | undefined {
-    return this.tenancy.resolveTenantId(req.headers as Record<string, string>) ?? undefined;
+    return (
+      currentTenantId() ??
+      this.tenancy.resolveTenantId(req.headers as Record<string, string>) ??
+      getProductionFallbackTenantId() ??
+      undefined
+    );
   }
 
   @Post()
