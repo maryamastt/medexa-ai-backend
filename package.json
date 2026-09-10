@@ -30,6 +30,8 @@
     "seed": "ts-node --transpile-only prisma/seed.ts",
     "prisma:seed": "ts-node --transpile-only prisma/seed.ts",
     "seed:fe-demo": "ts-node --transpile-only scripts/seed-fe-demo.ts",
+    "seed:rcm-mock-data": "node dist/commands/seed-rcm-mock-data.js",
+    "seed:rcm-mock-data:dry-run": "node dist/commands/seed-rcm-mock-data.js --dry-run",
     "seed:rcm-mock": "ts-node --transpile-only scripts/seed-rcm-production-mock.ts",
     "seed:demo-run": "ts-node --transpile-only src/modules/demo_run/seed/demo-patient.seed.ts",
     "bootstrap:demo-rules": "node dist/commands/bootstrap-demo-rules.js",

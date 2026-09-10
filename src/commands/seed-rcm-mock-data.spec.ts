@@ -1,4 +1,6 @@
+import { Pool } from 'pg';
 import {
+  runSeedCli,
   buildSeedManifest,
   isCompatibleSeedRow,
   LEGAL_ELIGIBILITY_TYPES,
@@ -15,7 +17,7 @@ import {
   insertSeedRow,
   assertSeededScenarios,
   EXTENSION_TABLE_COUNTS,
-} from '../../scripts/seed-rcm-mock-data';
+} from './seed-rcm-mock-data';
 import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
@@ -383,5 +385,25 @@ describe('RCM extension fixtures and real SQL adapter (offline)', () => {
     await insertSeedRow(client as unknown as SqlClient, provenance);
     const arrayArgs = (client.query.mock.calls as unknown as [string, unknown[]][])[1][1];
     expect(arrayArgs[Object.keys(provenance.values).indexOf('rule_ids')]).toEqual([]);
+  });
+});
+
+describe('packaged seeder CLI', () => {
+  it('returns help before database setup, including when --apply is supplied', async () => {
+    const connect = jest.spyOn(Pool.prototype, 'connect').mockImplementation(() => {
+      throw new Error('Help must never connect to a database');
+    });
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const previousExitCode = process.exitCode;
+    try {
+      await runSeedCli(['--help', '--apply', '--url=invalid-url']);
+      expect(connect).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('Usage: seed-rcm-mock-data'));
+      expect(process.exitCode).toBe(previousExitCode);
+    } finally {
+      connect.mockRestore();
+      log.mockRestore();
+      process.exitCode = previousExitCode;
+    }
   });
 });
