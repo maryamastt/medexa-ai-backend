@@ -1,15 +1,22 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 
+export const APPEAL_DRAFT_MIGRATION = '20260909150000_structured_appeal_draft';
+export const APPEAL_DRAFT_CONVERSION_DDL = 'ALTER TABLE "appeal" ALTER COLUMN "appeal_draft" TYPE jsonb USING "appeal_draft"::jsonb;';
+
 export type SchemaColumnRow = {
   table_name: string;
   column_name: string;
   data_type: string;
   udt_name: string;
+  udt_schema?: string;
+  domain_name?: string | null;
   is_nullable: string;
   column_default: string | null;
   character_maximum_length?: number | bigint | null;
   datetime_precision?: number | bigint | null;
+  numeric_precision?: number | bigint | null;
+  numeric_scale?: number | bigint | null;
   is_generated?: string;
   generation_expression?: string | null;
 };
@@ -434,9 +441,10 @@ export const LIVE_DEMO_REPAIR_REGISTRY: readonly RepairDefinition[] = [
   repair('audit_event.sequence', AUDIT_PROVENANCE,
     'ALTER TABLE "audit_event" ADD COLUMN IF NOT EXISTS "sequence" INTEGER NOT NULL DEFAULT 0',
     shape({ udt: 'int4', nullable: false, defaultIncludes: '0' })),
-  repair('appeal.appeal_draft', BASELINE,
-    'ALTER TABLE "appeal" ADD COLUMN IF NOT EXISTS "appeal_draft" TEXT',
-    shape({ udt: 'text', nullable: true, defaultAbsent: true })),
+  repair('appeal.appeal_draft', APPEAL_DRAFT_MIGRATION,
+    'ALTER TABLE "appeal" ADD COLUMN IF NOT EXISTS "appeal_draft" JSONB',
+    (row) => row.udt_name === 'jsonb' && row.udt_schema === 'pg_catalog' && row.domain_name === null
+      && row.is_nullable === 'YES' && row.column_default === null && row.is_generated === 'NEVER'),
   repair('consultation_note.scribe_session_id', BASELINE,
     'ALTER TABLE "consultation_note" ADD COLUMN IF NOT EXISTS "scribe_session_id" UUID',
     shape({ udt: 'uuid', nullable: true, defaultAbsent: true })),

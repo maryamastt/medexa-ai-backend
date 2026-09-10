@@ -22,7 +22,7 @@ import { readLiveAuroraCatalogSnapshot } from './audit-live-aurora-drift';
 import {
   buildLiveAuroraRepairPlan,
   classifyLiveAuroraDrift,
-  repairStatementsForDriftObject,
+  compileLiveAuroraRepairStatements,
   verifyLiveAuroraAuthoritativeSources,
   type DriftObjectResult,
   type LiveAuroraDriftReport,
@@ -134,6 +134,16 @@ function emptyReport(apply: boolean, runE2e: boolean): RemediationReport {
 function postcheckAcceptable(report: LiveAuroraDriftReport): boolean {
   const plan = buildLiveAuroraRepairPlan(report);
   return plan.repairs.length === 0 && plan.unexpectedUnsafe.length === 0;
+}
+
+/** Called only after transaction-local schema/data/rule preflights complete. */
+export async function executeLiveAuroraSchemaRepairs(
+  tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
+  repairs: readonly DriftObjectResult[],
+): Promise<void> {
+  const statements = compileLiveAuroraRepairStatements(repairs);
+  if (statements.length > 0) await tx.$executeRaw(Prisma.sql`SET LOCAL search_path = public`);
+  for (const statement of statements) await tx.$executeRaw(Prisma.raw(statement));
 }
 
 export async function runLiveDemoRemediation(
@@ -413,11 +423,7 @@ async function main(): Promise<void> {
             requested.has(item.object) && item.classification === 'UNSAFE_REQUIRES_DATA_ACTION');
           if (requestedBecameUnsafe) throw new Error('Requested repair became unsafe before apply');
           const currentRepairs = planAtApply.repairs.filter((item) => requested.has(item.object));
-          for (const repair of currentRepairs) {
-            for (const statement of repairStatementsForDriftObject(repair)) {
-              await tx.$executeRaw(Prisma.raw(statement));
-            }
-          }
+          await executeLiveAuroraSchemaRepairs(tx, currentRepairs);
           const schemaAfter = classifyLiveAuroraDrift(
             await readLiveAuroraCatalogSnapshot(tx),
             authority.canonicalMeasuredMinutesExpression,

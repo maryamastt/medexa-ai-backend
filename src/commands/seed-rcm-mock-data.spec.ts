@@ -10,7 +10,15 @@ import {
   SeedRow,
   SqlClient,
   withTransaction,
+  validateSeedManifest,
+  preflightSeed,
+  insertSeedRow,
+  assertSeededScenarios,
+  EXTENSION_TABLE_COUNTS,
 } from '../../scripts/seed-rcm-mock-data';
+import { createHash } from 'crypto';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 import { ConsultationNoteStatus } from '../modules/ambient-listening/ambient-listening.enums';
 import { LEGAL_NOTE_SECTIONS } from '../modules/clinical-documentation/consultation-note.constants';
 import { EligibilityCheckResult, EligibilityOutcome } from '../modules/eligibility/eligibility.types';
@@ -175,9 +183,9 @@ describe('RCM scenario manifest invariants', () => {
   });
 
   it('seeds all five canonical legal sections and leaves only PAT-015 unsigned', () => {
-    const notes = manifest.filter((row) => row.table === 'consultation_note');
+    const notes = manifest.filter((row) => row.table === 'consultation_note' && row.values.note_kind === 'CONSULTATION');
     for (const note of notes) {
-      const sections = forScenario(manifest, note.scenario, 'note_section');
+      const sections = manifest.filter((row) => row.table === 'note_section' && row.values.note_id === note.values.id);
       expect(sections).toHaveLength(5);
       expect(new Set(sections.map((row) => row.values.section)))
         .toEqual(new Set(LEGAL_NOTE_SECTIONS));
@@ -194,5 +202,186 @@ describe('RCM scenario manifest invariants', () => {
   it('never includes generated measured_minutes in a mutation', () => {
     expect(manifest.some((row) => Object.prototype.hasOwnProperty.call(row.values, 'measured_minutes')))
       .toBe(false);
+  });
+});
+
+describe('RCM extension fixtures and real SQL adapter (offline)', () => {
+  const manifest = buildSeedManifest();
+  const adapter: SeedAdapter<SqlClient> = {
+    preflight: preflightSeed, insert: insertSeedRow, assert: assertSeededScenarios, transaction: withTransaction,
+  };
+
+  // SQL boundary double: no pg Pool, socket, or database operation is used.
+  function database() {
+    const stored = new Map<string, Record<string, unknown>>();
+    const commands: string[] = [];
+    let snapshot = new Map(stored);
+    let hiddenTable = '';
+    let incompatibleType = '';
+    const client = { query: jest.fn(async (sql: string, params: unknown[] = []) => {
+      commands.push(sql);
+      const result = (rows: unknown[], rowCount: number | null = rows.length) => ({ rows, rowCount });
+      if (sql === 'BEGIN') { snapshot = new Map(stored); return result([]); }
+      if (sql === 'ROLLBACK') { stored.clear(); snapshot.forEach((v, k) => stored.set(k, v)); return result([]); }
+      if (sql === 'COMMIT' || sql.startsWith('SET TRANSACTION')) return result([]);
+      if (sql.includes('SELECT table_name, column_name')) {
+        const fields = new Map<string, { table_name: string; column_name: string; udt_name: string }>();
+        for (const row of manifest) for (const column of new Set([...Object.keys(row.values), ...row.identities.flatMap(Object.keys)])) {
+          const udt = column === 'appeal_draft' ? row.table === 'appeal' ? 'jsonb' : 'text'
+            : column === 'rule_ids' ? '_text' : column === 'model_invocation_id' ? 'uuid' : 'text';
+          fields.set(`${row.table}.${column}`, { table_name: row.table, column_name: column,
+            udt_name: incompatibleType === `${row.table}.${column}` ? 'int4' : udt });
+        }
+        fields.set('service_order.measured_minutes', { table_name: 'service_order', column_name: 'measured_minutes', udt_name: 'int4' });
+        return result([...fields.values()]);
+      }
+      if (sql.includes('SELECT data_type, udt_name')) return result([{
+        data_type: 'integer', udt_name: 'int4', is_nullable: 'YES', is_generated: 'ALWAYS',
+        generation_expression: 'CASE WHEN started_at IS NULL OR ended_at IS NULL THEN NULL ELSE floor(EXTRACT(EPOCH FROM (ended_at - started_at)) / 60)::integer END',
+      }]);
+      if (sql.includes('AS visibility_authoritative')) return result([...new Set(manifest.map((r) => r.table))]
+        .map((table_name) => ({ table_name, visibility_authoritative: table_name !== hiddenTable })));
+      if (sql.startsWith('SELECT to_jsonb(t)')) {
+        const table = sql.match(/FROM "([a-z0-9_]+)"/)![1];
+        const clauses = [...sql.matchAll(/t\."([a-z0-9_]+)" IS NOT DISTINCT FROM \$(\d+)/g)];
+        const groups = sql.split(' WHERE ')[1].split(' OR ');
+        const matches = [...stored.entries()].filter(([key, actual]) => key.startsWith(`${table}:`) && groups.some((group) =>
+          clauses.filter((m) => group.includes(m[0])).every((m) => (actual[m[1]] ?? null) === (params[Number(m[2]) - 1] ?? null))));
+        return result(matches.map(([, data]) => ({ data })));
+      }
+      if (sql.startsWith('INSERT INTO')) {
+        const match = sql.match(/INSERT INTO "([a-z0-9_]+)" \((.*?)\) VALUES/)!;
+        const columns = [...match[2].matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
+        const row = Object.fromEntries(columns.map((column, i) => {
+          const expected = manifest.find((r) => r.table === match[1] && r.values.id === params[columns.indexOf('id')])!.values[column];
+          const value = expected && typeof expected === 'object' && !(expected instanceof Date) && !Buffer.isBuffer(expected)
+            && column !== 'rule_ids' ? JSON.parse(String(params[i])) : params[i];
+          return [column, value];
+        }));
+        stored.set(`${match[1]}:${row.id ?? JSON.stringify(row)}`, row);
+        return result([], 1);
+      }
+      if (sql.includes('AS pat029_invalid')) return result([{ pat029_invalid: 0 }]);
+      if (sql.startsWith('SELECT id, note_id, section')) return result([...stored.entries()]
+        .filter(([k, v]) => k.startsWith('note_section:') && (params[0] as unknown[]).includes(v.note_id)).map(([, v]) => v));
+      if (sql.startsWith('SELECT id, eligibility_check_id, check_type')) return result([...stored.entries()]
+        .filter(([k, v]) => k.startsWith('eligibility_check_item:') && (params[0] as unknown[]).includes(v.eligibility_check_id)).map(([, v]) => v));
+      if (sql.startsWith('SELECT id, remittance_id, activity_id')) return result([...stored.entries()]
+        .filter(([k, v]) => k.startsWith('remit_line:') && (params[0] as unknown[]).includes(v.remittance_id)).map(([, v]) => v));
+      if (sql.includes("SELECT 'appeal'::text")) return result([]);
+      throw new Error(`Unexpected SQL in offline test: ${sql}`);
+    }) } as unknown as SqlClient;
+    return { client, stored, commands, hide: (table: string) => { hiddenTable = table; },
+      badType: (field: string) => { incompatibleType = field; } };
+  }
+
+  it('runs full preflight with zero dry-run writes, inserts missing rows, and reruns with zero mutations', async () => {
+    const db = database();
+    const dry = await runSeedWorkflow(parseSeedMode([]), manifest, adapter, db.client);
+    expect(dry.plannedInserts).toBe(manifest.length);
+    expect(db.commands.every((sql) => sql.trimStart().startsWith('SELECT'))).toBe(true);
+    expect(db.stored.size).toBe(0);
+    const applied = await runSeedWorkflow('apply', manifest, adapter, db.client);
+    expect(applied.inserted).toBe(manifest.length);
+    for (const [table, count] of Object.entries(EXTENSION_TABLE_COUNTS)) {
+      expect(applied.tables[table]).toEqual({ expected: count, verified: count });
+    }
+    expect(applied.scenarios['PAT-001-WP175'].verified).toBe(applied.scenarios['PAT-001-WP175'].expected);
+    const before = [...db.stored.entries()];
+    db.commands.length = 0;
+    const rerun = await runSeedWorkflow('apply', buildSeedManifest(), adapter, db.client);
+    expect(rerun.inserted).toBe(0);
+    expect(rerun.unchanged).toBe(manifest.length);
+    expect(db.commands.some((sql) => /^(INSERT|UPDATE|DELETE)/.test(sql))).toBe(false);
+    expect([...db.stored.entries()]).toEqual(before);
+  });
+
+  it.each(Object.keys(EXTENSION_TABLE_COUNTS))('fails closed on conflicting %s rows before any transaction', async (table) => {
+    const db = database();
+    const row = manifest.find((r) => r.table === table)!;
+    db.stored.set(`${table}:${row.values.id}`, { ...row.values, tenant_id: 'wrong-tenant' });
+    await expect(runSeedWorkflow('apply', manifest, adapter, db.client)).rejects.toBeInstanceOf(SeedConflictError);
+    expect(db.commands.every((sql) => sql.trimStart().startsWith('SELECT'))).toBe(true);
+  });
+
+  it.each(['appeal.appeal_draft', 'denial_case.appeal_draft', 'provenance.rule_ids', 'provenance.model_invocation_id'])('rejects unsupported storage for %s', async (field) => {
+    const db = database(); db.badType(field);
+    await expect(runSeedWorkflow('apply', manifest, adapter, db.client)).rejects.toBeInstanceOf(SeedConflictError);
+    expect(db.commands.some((sql) => sql === 'BEGIN' || sql.startsWith('INSERT'))).toBe(false);
+  });
+
+  it('fails closed when a new table is not authoritatively visible', async () => {
+    const db = database(); db.hide('provenance');
+    await expect(runSeedWorkflow('apply', manifest, adapter, db.client)).rejects.toBeInstanceOf(SeedConflictError);
+    expect(db.commands.some((sql) => sql === 'BEGIN')).toBe(false);
+  });
+
+  it.each(Object.keys(EXTENSION_TABLE_COUNTS))('checks exact %s values again before commit', async (table) => {
+    const db = database();
+    for (const row of manifest) db.stored.set(`${row.table}:${row.values.id ?? row.key}`, { ...row.values });
+    const row = manifest.find((r) => r.table === table)!;
+    db.stored.get(`${table}:${row.values.id}`)!.tenant_id = 'wrong-tenant';
+    await expect(assertSeededScenarios(db.client, manifest)).rejects.toThrow(`Post-seed assertion failed: ${row.key}`);
+  });
+
+  it('rolls back all inserts if pre-commit verification fails', async () => {
+    const db = database();
+    const failing: SeedAdapter<SqlClient> = { ...adapter, assert: async (client, rows) => {
+      const note = rows.find((r) => r.table === 'consultation_note')!;
+      db.stored.get(`consultation_note:${note.values.id}`)!.content_hash = Buffer.alloc(32);
+      await assertSeededScenarios(client, rows);
+    } };
+    await expect(runSeedWorkflow('apply', manifest, failing, db.client)).rejects.toThrow('Post-seed assertion failed');
+    expect(db.commands).toContain('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+    expect(db.commands.at(-1)).toBe('ROLLBACK');
+    expect(db.commands).not.toContain('COMMIT');
+    expect(db.stored.size).toBe(0);
+  });
+
+  it('uses only exact mapped Prisma columns for every added table and fixture', () => {
+    const schema = readFileSync(resolve(__dirname, '../../prisma/schema.prisma'), 'utf8');
+    const models = [...schema.matchAll(/model \w+ \{([\s\S]*?)^\}/gm)];
+    for (const row of manifest.filter((r) => r.table in EXTENSION_TABLE_COUNTS || r.scenario === 'PAT-001-WP175' || r.table === 'appeal')) {
+      const model = models.find((m) => m[1].includes(`@@map("${row.table}")`));
+      expect(model).toBeDefined();
+      const columns = [...model![1].matchAll(/^\s+(\w+)\s+(?:String|DateTime|Int|Float|Boolean|Decimal|Bytes|Json|QueryStatus|EligibilityOutcome|EncounterType)\??(?:\[\])?([^\n]*)/gm)]
+        .map((m) => m[2].match(/@map\("([^"]+)"\)/)?.[1] ?? m[1]);
+      for (const column of Object.keys(row.values)) expect(columns).toContain(column);
+    }
+  });
+
+  it.each([
+    ['appeal', 'appeal_draft', { intro: 'incomplete' }],
+    ['appeal', 'priority_score', 101],
+    ['hical_report', 'recovery_case_id', 'broken'],
+    ['complaint_case', 'case_id', 'broken'],
+    ['ai_invocation', 'agent_run_id', 'broken'],
+    ['provenance', 'model_invocation_id', 'broken'],
+    ['documentation_query', 'response_note_id', 'broken'],
+    ['consultation_note', 'content_hash', Buffer.alloc(32)],
+  ])('rejects broken %s.%s manifest invariants', (table, field, value) => {
+    const rows = buildSeedManifest();
+    const row = rows.find((r) => r.table === table)!;
+    row.values[String(field)] = value;
+    expect(() => validateSeedManifest(rows)).toThrow();
+  });
+
+  it('preserves HEAD 8396ae1 original note values and signed hashes exactly', () => {
+    const notes = manifest.filter((r) => r.table === 'consultation_note' && r.scenario !== 'PAT-001-WP175')
+      .map((r) => ({ ...r.values, tenant_id: 'TENANT' }));
+    expect(createHash('sha256').update(JSON.stringify(notes)).digest('hex'))
+      .toBe('1ea255627cef7d92d03a260c39dc6f0f25e31be0819a926cc6188c20f17bd46d');
+  });
+
+  it('serializes JSONB appeal objects and native PostgreSQL text arrays correctly', async () => {
+    const client = { query: jest.fn(async () => ({ rows: [], rowCount: 1 })) };
+    const appeal = manifest.find((r) => r.table === 'appeal')!;
+    await insertSeedRow(client as unknown as SqlClient, appeal);
+    const args = (client.query.mock.calls as unknown as [string, unknown[]][])[0][1];
+    expect(JSON.parse(String(args[Object.keys(appeal.values).indexOf('appeal_draft')]))).toEqual(appeal.values.appeal_draft);
+    const provenance = manifest.find((r) => r.table === 'provenance')!;
+    await insertSeedRow(client as unknown as SqlClient, provenance);
+    const arrayArgs = (client.query.mock.calls as unknown as [string, unknown[]][])[1][1];
+    expect(arrayArgs[Object.keys(provenance.values).indexOf('rule_ids')]).toEqual([]);
   });
 });

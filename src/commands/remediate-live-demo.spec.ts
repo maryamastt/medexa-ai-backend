@@ -1,18 +1,21 @@
 import {
   formatRemediationReport,
   runLiveDemoRemediation,
+  executeLiveAuroraSchemaRepairs,
   type RemediationDependencies,
 } from './remediate-live-demo';
 import {
   AUTHORITATIVE_SCHEMA_SHA256,
   KNOWN_BLOCKED_RULE_VERSION_OBJECT,
   LIVE_AURORA_COLUMN_OBJECTS,
+  LIVE_AURORA_OBJECT_COUNT,
   LIVE_AURORA_UNIQUE_INDEXES,
   MEASURED_MINUTES_OBJECT,
   type DriftObjectResult,
   type LiveAuroraDriftReport,
 } from './live-aurora-drift';
-import { ddlHash, repairDefinitionFor } from './live-demo-schema';
+import { APPEAL_DRAFT_CONVERSION_DDL, ddlHash, repairDefinitionFor } from './live-demo-schema';
+import { RCM_SCHEMA_CONTRACTS } from './rcm-seed-schema';
 import type { LiveDemoDataInspection } from '../modules/demo_run/live-demo-data.bootstrap';
 
 const expression = `CASE
@@ -26,14 +29,15 @@ function result(
 ): DriftObjectResult {
   const definition = repairDefinitionFor(object);
   const unique = LIVE_AURORA_UNIQUE_INDEXES.find((entry) => entry.object === object);
+  const rcm = RCM_SCHEMA_CONTRACTS.find((entry) => entry.object === object);
   return {
     object,
-    kind: object === MEASURED_MINUTES_OBJECT
+    kind: rcm?.kind ?? (object === MEASURED_MINUTES_OBJECT
       ? 'generated_column'
-      : object.startsWith('unique:') ? 'unique_index' : 'column',
+      : object.startsWith('unique:') ? 'unique_index' : 'column'),
     classification,
-    sourceMigration: definition?.sourceMigration ?? unique?.sourceMigration ?? '0_squashed_baseline',
-    repairDdlHash: definition ? ddlHash(definition.ddl) : null,
+    sourceMigration: rcm?.sourceMigration ?? definition?.sourceMigration ?? unique?.sourceMigration ?? '0_squashed_baseline',
+    repairDdlHash: rcm ? ddlHash(rcm.statements.join(';\n')) : definition ? ddlHash(definition.ddl) : null,
     actualDatabaseName: classification === 'PRESENT_COMPLIANT' ? object.split('.').at(-1)! : null,
     reason: classification,
   };
@@ -59,10 +63,11 @@ function schema(
     ...LIVE_AURORA_COLUMN_OBJECTS,
     ...LIVE_AURORA_UNIQUE_INDEXES.map((entry) => entry.object),
     MEASURED_MINUTES_OBJECT,
+    ...RCM_SCHEMA_CONTRACTS.map((c) => c.object),
   ];
   return {
-    expectedObjectCount: 48,
-    classifiedObjectCount: 48,
+    expectedObjectCount: LIVE_AURORA_OBJECT_COUNT,
+    classifiedObjectCount: LIVE_AURORA_OBJECT_COUNT,
     allObjectsClassified: true,
     writesAllowed: false,
     objects: names.map((object) => result(
@@ -89,7 +94,7 @@ function fixture(repairs: string[] = []) {
   const dependencies: RemediationDependencies = {
     ensureConnected: jest.fn(async () => true),
     verifySources: jest.fn(async () => ({
-      objectCount: 48 as const,
+      objectCount: LIVE_AURORA_OBJECT_COUNT,
       canonicalMeasuredMinutesExpression: expression,
       schemaSha256: AUTHORITATIVE_SCHEMA_SHA256,
     })),
@@ -134,6 +139,44 @@ function fixture(repairs: string[] = []) {
 }
 
 describe('production-safe live demo remediation orchestration', () => {
+  it.each(RCM_SCHEMA_CONTRACTS.filter((c) => c.kind !== 'storage').map((c) => [c.object]))('classifies %s in dry-run without any writes', async (object) => {
+    const { dependencies } = fixture([object]);
+    const report = await runLiveDemoRemediation(dependencies);
+    expect(report.failureCode).toBeNull();
+    expect(report.plannedRepairs).toContain(object);
+    expect(dependencies.applyTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each(RCM_SCHEMA_CONTRACTS.map((c) => [c.object]))('blocks all remediation when %s is unsafe', async (object) => {
+    const { dependencies, state } = fixture(['rule.procedure_codes']);
+    state.currentSchema = schema(['rule.procedure_codes'], { unexpectedUnsafe: [object] });
+    const report = await runLiveDemoRemediation(dependencies, { apply: true });
+    expect(report.failureCode).toBe('SCHEMA_OBJECT_UNSAFE_TO_REPAIR');
+    expect(dependencies.applyTransaction).not.toHaveBeenCalled();
+  });
+
+  it('validates every DDL hash before the first statement executes', async () => {
+    const tx = { $executeRaw: jest.fn() };
+    const repairs = RCM_SCHEMA_CONTRACTS.filter((c) => c.kind === 'enum').map((c) => result(c.object, 'MISSING_SAFE_ADDITIVE'));
+    repairs[1].repairDdlHash = 'tampered';
+    await expect(executeLiveAuroraSchemaRepairs(tx as never, repairs)).rejects.toThrow('hash');
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('propagates DDL failure immediately so the enclosing transaction rolls back', async () => {
+    const tx = { $executeRaw: jest.fn().mockRejectedValueOnce(new Error('injected DDL failure')) };
+    const repairs = RCM_SCHEMA_CONTRACTS.filter((c) => c.kind === 'enum').map((c) => result(c.object, 'MISSING_SAFE_ADDITIVE'));
+    await expect(executeLiveAuroraSchemaRepairs(tx as never, repairs)).rejects.toThrow('injected DDL failure');
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects duplicate or omitted classifications even when reported counts claim completeness', async () => {
+    const { dependencies, state } = fixture();
+    state.currentSchema.objects[state.currentSchema.objects.length - 1] = state.currentSchema.objects[0];
+    const report = await runLiveDemoRemediation(dependencies, { apply: true });
+    expect(report.failureCode).toBe('SCHEMA_AUDIT_FAILED');
+    expect(dependencies.applyTransaction).not.toHaveBeenCalled();
+  });
   it('uses raw preflights and performs zero writes in dry-run mode', async () => {
     const { dependencies, state } = fixture(['rule.procedure_codes']);
     const report = await runLiveDemoRemediation(dependencies);
@@ -221,7 +264,7 @@ describe('production-safe live demo remediation orchestration', () => {
     const { dependencies } = fixture(['rule.procedure_codes']);
     const output = formatRemediationReport(await runLiveDemoRemediation(dependencies));
     expect(output).toContain('MODE=dry-run');
-    expect(output).toContain('EXPECTED_OBJECTS=48');
+    expect(output).toContain(`EXPECTED_OBJECTS=${LIVE_AURORA_OBJECT_COUNT}`);
     expect(output).toContain('ALL_OBJECTS_CLASSIFIED=true');
     expect(output).toContain('SAFE_SCHEMA_REPAIRS=["rule.procedure_codes"]');
     expect(output).toContain(`BLOCKED_SCHEMA_OBJECTS=["${KNOWN_BLOCKED_RULE_VERSION_OBJECT}"]`);
@@ -241,5 +284,30 @@ describe('production-safe live demo remediation orchestration', () => {
     expect(output).toContain('SAFE_ERROR_CODE=P1001');
     expect(output).not.toContain('postgresql://');
     expect(output).not.toContain('password');
+  });
+});
+
+describe('canonical appeal conversion DDL execution', () => {
+  const conversion = (): DriftObjectResult => ({ ...result('appeal.appeal_draft', 'MISMATCHED_SAFE_REPAIR'), repairDdlHash: ddlHash(APPEAL_DRAFT_CONVERSION_DDL) });
+  it('executes the exact migration ALTER once with no normalization UPDATE', async () => {
+    const tx = { $executeRaw: jest.fn().mockResolvedValue(0) };
+    const guard = { ...result('storage:appeal.appeal_draft', 'MISMATCHED_SAFE_REPAIR'), providedBy: 'appeal.appeal_draft' };
+    await executeLiveAuroraSchemaRepairs(tx as never, [conversion(), guard]);
+    expect(tx.$executeRaw.mock.calls.map((args: unknown[]) => (args[0] as { sql: string }).sql)).toEqual(['SET LOCAL search_path = public', APPEAL_DRAFT_CONVERSION_DDL]);
+  });
+  it.each(['hash', 'source', 'unsafe', 'supplier'])('validates the whole DDL batch before writes: %s', async (failure) => {
+    const tx = { $executeRaw: jest.fn() };
+    const repair = conversion();
+    if (failure === 'hash') repair.repairDdlHash = 'tampered';
+    if (failure === 'source') repair.sourceMigration = '0_squashed_baseline';
+    if (failure === 'unsafe') repair.classification = 'UNSAFE_REQUIRES_DATA_ACTION';
+    const repairs = failure === 'supplier' ? [{ ...result('storage:appeal.appeal_draft', 'MISMATCHED_SAFE_REPAIR'), providedBy: 'appeal.appeal_draft' }] : [result('patient.full_name', 'MISSING_SAFE_ADDITIVE'), repair];
+    await expect(executeLiveAuroraSchemaRepairs(tx as never, repairs)).rejects.toThrow();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+  it('propagates conversion DDL errors for transaction rollback', async () => {
+    const tx = { $executeRaw: jest.fn().mockResolvedValueOnce(0).mockRejectedValueOnce(new Error('cast failed')) };
+    await expect(executeLiveAuroraSchemaRepairs(tx as never, [conversion()])).rejects.toThrow('cast failed');
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
   });
 });

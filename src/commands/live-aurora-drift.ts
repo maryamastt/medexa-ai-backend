@@ -2,7 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { RCM_SCHEMA_CONTRACTS, classifyAppealDraft, classifyRcmSeedSchema, verifyRcmSchemaSources,
+  type RcmConstraintRow, type RcmDataProbe, type RcmSecurityRow } from './rcm-seed-schema';
 import {
+  APPEAL_DRAFT_CONVERSION_DDL, APPEAL_DRAFT_MIGRATION,
   ddlHash,
   repairDefinitionFor,
   type RepairDefinition,
@@ -100,10 +103,10 @@ export const LIVE_AURORA_UNIQUE_INDEXES: readonly UniqueIndexContract[] = [
 ] as const;
 
 export const LIVE_AURORA_OBJECT_COUNT =
-  LIVE_AURORA_COLUMN_OBJECTS.length + LIVE_AURORA_UNIQUE_INDEXES.length + 1;
+  LIVE_AURORA_COLUMN_OBJECTS.length + LIVE_AURORA_UNIQUE_INDEXES.length + 1 + RCM_SCHEMA_CONTRACTS.length;
 
 export const AUTHORITATIVE_SCHEMA_SHA256 =
-  '315a326c6cb09d2b0199509dbc89e626528be80fa6b5a9ebd0cb532d697493db';
+  '05948261dd3f5256e18623604667827730fae04bd2067cb5eeda54f4c6f7f662';
 
 export type DriftClassification =
   | 'PRESENT_COMPLIANT'
@@ -113,6 +116,7 @@ export type DriftClassification =
   | 'SEMANTICALLY_PRESENT_DIFFERENT_NAME';
 
 export type SemanticIndexRow = {
+  canonical_semantics?: boolean;
   table_name: string;
   index_name: string;
   is_unique: boolean;
@@ -148,11 +152,23 @@ export type LiveAuroraCatalogSnapshot = {
   tableSafety: TableSafetyProbe[];
   uniqueData: UniqueDataProbe[];
   measuredMinutesSafety: MeasuredMinutesSafetyProbe | null;
+  appealDraftSafety?: { visibility_authoritative: boolean; validation_supported: boolean; invalid_json_count: bigint | number | null };
+  canBypassRls?: boolean;
+  rcmRelations?: Array<{ name: string; kind: string }>;
+  rcmConstraints?: RcmConstraintRow[];
+  rcmData?: RcmDataProbe[];
+  rcmSecurity?: RcmSecurityRow[];
+  rcmEnums?: Array<{ type_name: string; labels: string[] }>;
+  rcmFunctions?: Array<{ name: string; argument_count: number; language: string; return_type: string;
+    security_definer: boolean; configuration: string[] | null; body: string }>;
+  rcmTriggers?: Array<{ table_name: string; name: string; trigger_type: number; enabled: string;
+    function_name: string; function_schema: string; has_condition: boolean; argument_count: number }>;
 };
 
 export type DriftObjectResult = {
   object: string;
-  kind: 'column' | 'unique_index' | 'generated_column';
+  kind: 'column' | 'unique_index' | 'generated_column' | 'table' | 'foreign_key' | 'primary_key' | 'index' | 'enum' | 'check' | 'security' | 'function' | 'trigger' | 'storage';
+  providedBy?: string;
   classification: DriftClassification;
   sourceMigration: string;
   repairDdlHash: string | null;
@@ -161,7 +177,7 @@ export type DriftObjectResult = {
 };
 
 export type LiveAuroraDriftReport = {
-  expectedObjectCount: 48;
+  expectedObjectCount: number;
   classifiedObjectCount: number;
   allObjectsClassified: boolean;
   writesAllowed: false;
@@ -235,6 +251,7 @@ function classifyColumn(
   object: string,
   snapshot: LiveAuroraCatalogSnapshot,
 ): DriftObjectResult {
+  if (object === 'appeal.appeal_draft') return classifyAppealDraft(snapshot);
   const definition = repairDefinitionFor(object);
   const metadata = repairMetadata(definition);
   const [table, column] = tableAndColumn(object);
@@ -401,9 +418,10 @@ export function classifyLiveAuroraDrift(
     ...LIVE_AURORA_COLUMN_OBJECTS.map((object) => classifyColumn(object, snapshot)),
     ...LIVE_AURORA_UNIQUE_INDEXES.map((index) => classifyUniqueIndex(index, snapshot)),
     classifyMeasuredMinutes(snapshot, canonicalMeasuredMinutesExpression),
+    ...classifyRcmSeedSchema(snapshot),
   ];
   return {
-    expectedObjectCount: 48,
+    expectedObjectCount: LIVE_AURORA_OBJECT_COUNT,
     classifiedObjectCount: objects.length,
     allObjectsClassified: objects.length === LIVE_AURORA_OBJECT_COUNT,
     writesAllowed: false,
@@ -412,16 +430,26 @@ export function classifyLiveAuroraDrift(
 }
 
 export function buildLiveAuroraRepairPlan(report: LiveAuroraDriftReport): LiveAuroraRepairPlan {
-  if (!report.allObjectsClassified || report.classifiedObjectCount !== report.expectedObjectCount) {
-    throw new Error('All 48 live Aurora objects must be classified before repair planning');
+  const expectedNames = [...LIVE_AURORA_COLUMN_OBJECTS, ...LIVE_AURORA_UNIQUE_INDEXES.map((i) => i.object), MEASURED_MINUTES_OBJECT,
+    ...RCM_SCHEMA_CONTRACTS.map((c) => c.object)];
+  if (!report.allObjectsClassified || report.classifiedObjectCount !== report.expectedObjectCount
+    || report.expectedObjectCount !== LIVE_AURORA_OBJECT_COUNT || report.objects.length !== LIVE_AURORA_OBJECT_COUNT
+    || new Set(report.objects.map((o) => o.object)).size !== LIVE_AURORA_OBJECT_COUNT
+    || expectedNames.some((name) => !report.objects.some((o) => o.object === name))) {
+    throw new Error(`All ${LIVE_AURORA_OBJECT_COUNT} live Aurora objects must be classified before repair planning`);
   }
   const repairs = report.objects.filter((object) =>
     object.classification === 'MISSING_SAFE_ADDITIVE' ||
     object.classification === 'MISMATCHED_SAFE_REPAIR');
   const unsafe = report.objects.filter((object) =>
     object.classification === 'UNSAFE_REQUIRES_DATA_ACTION');
+  // Preserve legacy relative order; new parents precede child columns/keys,
+  // and every DDL statement is allowlisted before the first write.
+  const rank = (o: DriftObjectResult) => o.kind === 'enum' ? 0 : o.kind === 'table' ? 1 : o.kind === 'column' ? 2
+    : o.kind === 'primary_key' || o.kind === 'index' ? 3 : o.kind === 'foreign_key' ? 4 : o.kind === 'function' ? 5 : o.kind === 'trigger' ? 6 : 7;
+  const extensionRepairs = repairs.filter((r) => RCM_SCHEMA_CONTRACTS.some((c) => c.object === r.object)).sort((a, b) => rank(a) - rank(b));
   return {
-    repairs,
+    repairs: [...repairs.filter((r) => !RCM_SCHEMA_CONTRACTS.some((c) => c.object === r.object)), ...extensionRepairs],
     blocked: unsafe.filter((object) => object.object === KNOWN_BLOCKED_RULE_VERSION_OBJECT),
     unexpectedUnsafe: unsafe.filter((object) => object.object !== KNOWN_BLOCKED_RULE_VERSION_OBJECT),
   };
@@ -451,6 +479,27 @@ export function repairStatementsForDriftObject(object: DriftObjectResult): reado
   if (object.classification !== 'MISSING_SAFE_ADDITIVE' &&
       object.classification !== 'MISMATCHED_SAFE_REPAIR') {
     throw new Error(`Drift object is not classified safe to repair: ${object.object}`);
+  }
+  const rcm = RCM_SCHEMA_CONTRACTS.find((c) => c.object === object.object);
+  if (rcm?.kind === 'storage') {
+    if (object.sourceMigration !== APPEAL_DRAFT_MIGRATION || object.repairDdlHash !== ddlHash('')
+      || object.providedBy !== 'appeal.appeal_draft') throw new Error('Invalid appeal storage supplier');
+    return [];
+  }
+  if (object.object === 'appeal.appeal_draft' && object.classification === 'MISMATCHED_SAFE_REPAIR') {
+    if (object.sourceMigration !== APPEAL_DRAFT_MIGRATION || object.repairDdlHash !== ddlHash(APPEAL_DRAFT_CONVERSION_DDL)) {
+      throw new Error('Appeal conversion source/hash changed');
+    }
+    return [APPEAL_DRAFT_CONVERSION_DDL];
+  }
+  if (rcm) {
+    if (object.classification !== 'MISSING_SAFE_ADDITIVE' || object.sourceMigration !== rcm.sourceMigration
+      || object.repairDdlHash !== ddlHash(rcm.statements.join(';\n'))) throw new Error(`RCM repair source/hash/classification changed: ${object.object}`);
+    if (object.providedBy) {
+      if (object.providedBy !== `table:${rcm.table}` || !['column', 'primary_key'].includes(rcm.kind)) throw new Error('Invalid table-supplied RCM repair');
+      return [];
+    }
+    return rcm.statements;
   }
   if (object.object === MEASURED_MINUTES_OBJECT) {
     if (object.sourceMigration !== '20260907120000_wp_saif_ambient_reintegration') {
@@ -484,6 +533,21 @@ export function repairStatementsForDriftObject(object: DriftObjectResult): reado
   return definition.statements;
 }
 
+export function compileLiveAuroraRepairStatements(repairs: readonly DriftObjectResult[]): string[] {
+  for (const repair of repairs) {
+    if (repair.object === 'storage:appeal.appeal_draft') {
+      if (!repairs.some((r) => r.object === 'appeal.appeal_draft' && r.classification === repair.classification)) {
+        throw new Error('Missing matching appeal column repair');
+      }
+      continue;
+    }
+    if (repair.providedBy && !repairs.some((r) => r.object === repair.providedBy && r.kind === 'table')) {
+      throw new Error(`Missing supplying table repair for ${repair.object}`);
+    }
+  }
+  return repairs.flatMap((repair) => [...repairStatementsForDriftObject(repair)]);
+}
+
 export function extractMeasuredMinutesExpression(migrationSql: string): string {
   const startMarker = 'ADD COLUMN IF NOT EXISTS measured_minutes integer GENERATED ALWAYS AS (';
   const start = migrationSql.indexOf(startMarker);
@@ -503,9 +567,14 @@ function escapeRegex(value: string): string {
 
 export async function verifyLiveAuroraAuthoritativeSources(
   repositoryRoot = process.cwd(),
-): Promise<{ objectCount: 48; canonicalMeasuredMinutesExpression: string; schemaSha256: string }> {
-  if (LIVE_AURORA_OBJECT_COUNT !== 48 || LIVE_AURORA_COLUMN_OBJECTS.length !== 45) {
+): Promise<{ objectCount: number; canonicalMeasuredMinutesExpression: string; schemaSha256: string }> {
+  if (LIVE_AURORA_COLUMN_OBJECTS.length !== 45 || LIVE_AURORA_UNIQUE_INDEXES.length !== 2) {
     throw new Error('Live Aurora drift inventory must contain exactly 45 columns plus 2 indexes plus 1 generated column');
+  }
+  await verifyRcmSchemaSources(repositoryRoot);
+  const appealMigration = await readFile(resolve(repositoryRoot, 'prisma/migrations', APPEAL_DRAFT_MIGRATION, 'migration.sql'), 'utf8');
+  if (!appealMigration.split(/\r?\n/).includes(APPEAL_DRAFT_CONVERSION_DDL)) {
+    throw new Error('Exact committed appeal JSONB conversion DDL changed');
   }
 
   const schemaPath = resolve(repositoryRoot, 'prisma/schema.prisma');
@@ -582,7 +651,7 @@ export async function verifyLiveAuroraAuthoritativeSources(
     throw new Error('Committed measured_minutes generated expression changed');
   }
   return {
-    objectCount: 48,
+    objectCount: LIVE_AURORA_OBJECT_COUNT,
     canonicalMeasuredMinutesExpression,
     schemaSha256,
   };

@@ -50,6 +50,10 @@ import {
   RuleLayerOutcome,
 } from '../src/modules/rules/constants/rule-enums';
 import { generatedExpressionMatches } from '../src/commands/live-aurora-drift';
+import { QueryStatus } from '@prisma/client';
+import { ADDENDUM_NOTE_KIND, ADDENDUM_NOTE_STATUS, ADDENDUM_SECTION, DOCUMENTATION_QUERY_REASONS } from '../src/modules/clinical-documentation/documentation-query.constants';
+import { RecoveryReason } from '../src/modules/denials/dto/create-recovery.dto';
+import { ComplaintCategory, ComplaintIntakeSource } from '../src/modules/denials/dto/create-complaint.dto';
 
 export type SeedMode = 'dry-run' | 'apply';
 export type SeedValue = string | number | boolean | Date | Buffer | null | Record<string, unknown> | readonly unknown[];
@@ -953,6 +957,7 @@ export function buildSeedManifest(): SeedRow[] {
   }
 
   appendClaimAndPaymentRows(rows);
+  appendExtensionRows(rows);
   validateSeedManifest(rows);
   return rows;
 }
@@ -1196,6 +1201,18 @@ function appendClaimAndPaymentRows(rows: SeedRow[]): void {
     const scenario = scenarioFor(idx);
     const denialId = makeUuid(UUID_PREFIX.DENIAL, idx);
     const claimId = `CLM-2026-${idx.toString().padStart(4, '0')}`;
+    const citation = `Synthetic payer reconsideration policy: ${config.code} (fixture only)`;
+    const draft = config.appealDraft === null ? null : {
+      intro: config.appealDraft,
+      closing: 'Please review the synthetic supporting record and reconsider this denial.',
+      rebuttals: [{ point: config.rootCause, evidence: 'Clinical Documentation', onFile: true }],
+      citations: [citation],
+      citation, // Current AppealsAgent consumer uses the singular spelling.
+      missingEvidence: idx === 23 ? ['Payer acknowledgement of original dispatch'] : [],
+    };
+    const urgency = idx === 23 ? 90 : 45;
+    const value = Math.min(100, scenario.financial.netAed / 100);
+    const winnability = idx === 22 ? 20 : idx === 23 ? 40 : 85;
 
     add(seedRow('denial_case', `denial_case:${scenario.key}`, scenario.key, audited({
       id: denialId,
@@ -1207,12 +1224,20 @@ function appendClaimAndPaymentRows(rows: SeedRow[]): void {
       root_cause: config.rootCause,
       amount_aed: scenario.financial.netAed,
       status: config.status,
-      appeal_draft: config.appealDraft,
+      // AppealsAgent serializes the denial copy; migrations still define it as TEXT.
+      appeal_draft: draft === null ? null : JSON.stringify(draft),
       winnability_score: idx === 30 ? null : 85,
       priority_rank: idx === 30 ? null : 90,
       outcome_status: config.outcome,
       outcome_amount: config.recoveredAed,
-    }), { tenant_id: TENANT_ID, claim_id: claimId, denial_code: config.code }));
+    }), { tenant_id: TENANT_ID, claim_id: claimId, denial_code: config.code }, {
+      comparators: { appeal_draft: (actual) => {
+        if (draft === null) return actual === null;
+        try {
+          return valuesEqual(typeof actual === 'string' ? JSON.parse(actual) : actual, draft);
+        } catch { return false; }
+      } },
+    }));
 
     // PAT-030 is intentionally pre-appeal: no evidence and no appeal row.
     if (idx === 30) continue;
@@ -1235,7 +1260,14 @@ function appendClaimAndPaymentRows(rows: SeedRow[]): void {
       status: config.appealStatus,
       drafted_by: 'AGENT',
       evidence: ['Operative Note', 'Clinical Documentation'],
-      appeal_draft: config.appealDraft,
+      appeal_draft: draft,
+      regulatory_citation: citation,
+      urgency_score: urgency,
+      value_score: value,
+      winnability_score: winnability,
+      priority_score: Number((urgency * 0.5 + value * 0.3 + winnability * 0.2).toFixed(2)),
+      submitted_at: config.outcome ? new Date('2026-08-12T09:00:00.000Z') : null,
+      outcome_at: config.outcome ? new Date('2026-08-17T09:00:00.000Z') : null,
       outcome_status: config.outcome,
       recovered_aed: config.recoveredAed,
     }), { denial_case_id: denialId }));
@@ -1298,6 +1330,140 @@ function appendClaimAndPaymentRows(rows: SeedRow[]): void {
   }
 }
 
+function appendExtensionRows(rows: SeedRow[]): void {
+  const add = (table: string, label: string, scenario: string, values: Record<string, SeedValue>, identity: SeedIdentity) =>
+    rows.push(seedRow(table, `${table}:${label}`, scenario, values, identity));
+  const id = (label: string) => stableUuid(`extension:${label}`);
+  // PAT-024 is the existing coding-modifier denial. The report stays DRAFT;
+  // no filing or external regulatory action is represented as having occurred.
+  const caseId = makeUuid(UUID_PREFIX.CASE, 24);
+  const reportRef = 'RCM-MOCK-HICAL-024';
+  add('recovery_case', 'PAT-024', 'PAT-024', audited({
+    id: id('recovery'), tenant_id: TENANT_ID, case_id: caseId,
+    reason: RecoveryReason.CODING_ERROR, status: 'FLAGGED', amount_aed: 100,
+    fwa_flag: true, hical_required: true, subrogation_target: null,
+  }), { tenant_id: TENANT_ID, case_id: caseId, reason: RecoveryReason.CODING_ERROR });
+  add('hical_report', 'PAT-024', 'PAT-024', audited({
+    id: id('hical'), tenant_id: TENANT_ID, recovery_case_id: id('recovery'),
+    denial_case_id: makeUuid(UUID_PREFIX.DENIAL, 24), report_ref: reportRef,
+    submitted_to: 'DHIC', law_reference: 'Law 11/2013', status: 'DRAFT', filed_at: null,
+  }), { tenant_id: TENANT_ID, report_ref: reportRef });
+  // ComplaintCase has no HICAL FK: shared case + explicit report reference in detail.
+  add('complaint_case', 'PAT-024', 'PAT-024', audited({
+    id: id('complaint'), tenant_id: TENANT_ID, case_id: caseId,
+    category: ComplaintCategory.DOCUMENTATION_ACCURACY,
+    detail: `Synthetic patient grievance about a coding-error clawback and suspected waste. Related recovery ${id('recovery')}; HICAL draft ${reportRef}.\n\n[ESCALATION REASON]: Internal coding review disputed; formal DHIC grievance requested.`,
+    status: 'ESCALATED_TO_GRIEVANCE', intake_source: ComplaintIntakeSource.MANUAL,
+    deadline_at: new Date('2026-09-09T08:00:00.000Z'),
+  }), { tenant_id: TENANT_ID, case_id: caseId, category: ComplaintCategory.DOCUMENTATION_ACCURACY });
+
+  for (const idx of [1, 16]) {
+    const scenario = `PAT-${idx.toString().padStart(3, '0')}`;
+    const session = oneRow(rows, scenario, 'scribe_session');
+    const note = oneRow(rows, scenario, 'consultation_note');
+    const runId = id(`agent-run:${idx}`);
+    const logId = id(`model-log:${idx}`);
+    const invocationId = id(`ai-invocation:${idx}`);
+    const metadata = { synthetic: true, externalCallMade: false, scribeSessionId: session.values.id,
+      consultationNoteId: note.values.id, modelInvocationId: logId };
+    add('agent_run', scenario, scenario, audited({
+      id: runId, tenant_id: TENANT_ID, visit_id: note.values.visit_id,
+      agent: 'ambient_scribe', mode: 'Shadow', status: 'Succeeded',
+      started_at: at(10, 30), completed_at: at(10, 31), model_provider: 'mock',
+      execution_metadata: metadata,
+    }), { tenant_id: TENANT_ID, visit_id: note.values.visit_id, agent: 'ambient_scribe' });
+    add('model_invocation_log', scenario, scenario, {
+      id: logId, tenant_id: TENANT_ID, agent: 'ambient_scribe', model: 'claude-sonnet-synthetic',
+      prompt_version: 'rcm-mock-v1', input_tokens: 0, output_tokens: 0,
+      cached: false, latency_ms: 0, tokenized: true, guardrail_action: 'STUB',
+      request_ref: session.values.id, created_at: at(10, 30),
+    }, { tenant_id: TENANT_ID, agent: 'ambient_scribe', request_ref: session.values.id });
+    add('ai_invocation', scenario, scenario, audited({
+      id: invocationId, tenant_id: TENANT_ID, agent_run_id: runId, visit_id: note.values.visit_id,
+      task: 'soap_generation', provider: 'mock', model_identifier: 'claude-sonnet-synthetic',
+      prompt_version: 'rcm-mock-v1', status: 'SUCCEEDED', started_at: at(10, 30),
+      completed_at: at(10, 31), latency_ms: 0, input_tokens: 0, output_tokens: 0,
+      guardrail_status: 'STUB', request_id: `rcm-mock-${idx}`, correlation_id: session.values.id,
+      metadata,
+    }), { tenant_id: TENANT_ID, agent_run_id: runId, task: 'soap_generation' });
+    for (const [resourceType, resourceId] of [['consultation_note', note.values.id], ['scribe_session', session.values.id]]) {
+      add('provenance', `${scenario}:${resourceType}`, scenario, {
+        id: id(`provenance:${idx}:${resourceType}`), tenant_id: TENANT_ID,
+        resource_type: resourceType, resource_id: resourceId, source: 'RCM_MOCK',
+        agent: 'ambient_scribe', model_invocation_id: logId, rule_ids: [], created_at: at(10, 31),
+      }, { tenant_id: TENANT_ID, resource_type: resourceType, resource_id: resourceId, source: 'RCM_MOCK' });
+    }
+  }
+
+  // Existing signed notes have no case_id and cannot be updated. Use a new
+  // case-linked signed record on a distinct visit/encounter for WP-175.
+  const scenario = 'PAT-001-WP175';
+  const visitId = id('query-visit');
+  const encounterId = id('query-encounter');
+  const noteId = id('query-parent');
+  const queryId = id('query');
+  const addendumId = id('addendum');
+  const originalVisit = oneRow(rows, 'PAT-001', 'visit');
+  const visit = seedRow('visit', `visit:${scenario}`, scenario, {
+    ...originalVisit.values, id: visitId, department_key: 'RCM-MOCK-WP175',
+    eligibility_reference: 'ELIG-RCM-WP175',
+  }, { tenant_id: TENANT_ID, patient_id: originalVisit.values.patient_id,
+    department_key: 'RCM-MOCK-WP175', registered_on: SERVICE_DATE }, { comparators: originalVisit.comparators });
+  rows.push(visit);
+  const checkId = id('query-eligibility');
+  add('eligibility_check', scenario, scenario, {
+    ...oneRow(rows, 'PAT-001', 'eligibility_check').values, id: checkId, visit_id: visitId,
+    idempotency_key: 'rcm-mock:WP175:eligibility:v1', advisory_context: { scenario },
+  }, { visit_id: visitId, is_current: true });
+  for (const item of rowsForScenario(rows, 'PAT-001', 'eligibility_check_item')) {
+    add('eligibility_check_item', `${scenario}:${item.values.check_type}`, scenario, {
+      ...item.values, id: id(`query-eligibility:${item.values.check_type}`), eligibility_check_id: checkId,
+      evidence: { scenario, check: item.values.check_type },
+    }, { eligibility_check_id: checkId, check_type: item.values.check_type });
+  }
+  add('eligibility_benefit', scenario, scenario, {
+    ...oneRow(rows, 'PAT-001', 'eligibility_benefit').values, id: id('query-benefit'),
+    eligibility_check_id: checkId, source_reference: 'ELIG-RCM-WP175',
+  }, { eligibility_check_id: checkId, category: 'OUTPATIENT' });
+  add('encounter', scenario, scenario, { ...oneRow(rows, 'PAT-001', 'encounter').values,
+    id: encounterId, visit_id: visitId,
+  }, { visit_id: visitId });
+  const narratives = noteNarratives(SYNTHETIC_PATIENTS[0]);
+  const contentHash = new ConsultationNoteContentHashService().hashNoteContent({
+    noteId, tenantId: TENANT_ID, visitId, encounterId, noteKind: LEGAL_NOTE_KIND,
+    sectionNarratives: narratives, serviceOrders: [],
+  });
+  add('consultation_note', scenario, scenario, {
+    ...oneRow(rows, 'PAT-001', 'consultation_note').values, id: noteId,
+    visit_id: visitId, encounter_id: encounterId, case_id: makeUuid(UUID_PREFIX.CASE, 1),
+    scribe_session_id: null, content_hash: contentHash,
+  }, { visit_id: visitId, encounter_id: encounterId, note_kind: LEGAL_NOTE_KIND });
+  for (const section of LEGAL_NOTE_SECTIONS) {
+    rows.push(seedRow('note_section', `note_section:${scenario}:${section}`, scenario, audited({
+      id: id(`query-section:${section}`), tenant_id: TENANT_ID, note_id: noteId,
+      section, body_enc: requiredEncrypted(narratives[section]), structured: { source: 'RCM_MOCK', section },
+      authored_by: CLINICIAN_USER_ID, ai_assisted: false,
+    }), { note_id: noteId, section }, { comparators: { body_enc: encryptedEquals(narratives[section]) } }));
+  }
+  add('consultation_note', `${scenario}:addendum`, scenario, audited({
+    id: addendumId, tenant_id: TENANT_ID, visit_id: visitId, encounter_id: encounterId,
+    parent_note_id: noteId, case_id: null, note_kind: ADDENDUM_NOTE_KIND, status: ADDENDUM_NOTE_STATUS,
+    signed_at: null, signed_by: null, signer_licence_id: null, content_hash: null,
+  }), { tenant_id: TENANT_ID, parent_note_id: noteId, note_kind: ADDENDUM_NOTE_KIND });
+  const clarification = 'Synthetic clinician clarification: the documented symptoms are bilateral; no unilateral diagnosis is intended.';
+  rows.push(seedRow('note_section', `note_section:${scenario}:clarification`, scenario, audited({
+    id: id('clarification'), tenant_id: TENANT_ID, note_id: addendumId, section: ADDENDUM_SECTION,
+    body_enc: requiredEncrypted(clarification), structured: { source: 'clinician', queryId },
+    authored_by: CLINICIAN_USER_ID, ai_assisted: false,
+  }), { note_id: addendumId, section: ADDENDUM_SECTION }, { comparators: { body_enc: encryptedEquals(clarification) } }));
+  add('documentation_query', scenario, scenario, audited({
+    id: queryId, tenant_id: TENANT_ID, case_id: makeUuid(UUID_PREFIX.CASE, 1), note_id: noteId,
+    reason: DOCUMENTATION_QUERY_REASONS[4], question: 'Please clarify laterality for the documented symptoms.',
+    status: QueryStatus.Closed, raised_by: REVIEWER_USER_ID, raised_at: at(12),
+    response_note_id: addendumId, responded_at: at(13), closed_at: at(14),
+  }), { tenant_id: TENANT_ID, note_id: noteId, reason: DOCUMENTATION_QUERY_REASONS[4] });
+}
+
 function rowsForScenario(manifest: readonly SeedRow[], scenario: string, table: string): SeedRow[] {
   return manifest.filter((row) => row.scenario === scenario && row.table === table);
 }
@@ -1328,6 +1494,7 @@ function validateSeedRows(manifest: readonly SeedRow[]): void {
 
 export function validateSeedManifest(manifest: readonly SeedRow[]): void {
   validateSeedRows(manifest);
+  validateExtensionRows(manifest);
 
   for (const profile of SYNTHETIC_PATIENTS) {
     const scenario = `PAT-${profile.idx.toString().padStart(3, '0')}`;
@@ -1398,6 +1565,108 @@ export function validateSeedManifest(manifest: readonly SeedRow[]): void {
       if (typeof row.values.id !== 'string') throw new Error(`${row.key} lacks a deterministic id`);
       if (row.identities.length < 2) throw new Error(`${row.key} lacks a stable natural identity`);
     }
+  }
+}
+
+export const EXTENSION_TABLE_COUNTS = {
+  recovery_case: 1, hical_report: 1, complaint_case: 1, agent_run: 2,
+  model_invocation_log: 2, ai_invocation: 2, provenance: 4, documentation_query: 1,
+} as const;
+
+function validateExtensionRows(manifest: readonly SeedRow[]): void {
+  const require = (condition: unknown, message: string) => {
+    if (!condition) throw new Error(`Extension invariant: ${message}`);
+  };
+  const byId = (table: string, id: SeedValue) => {
+    const row = manifest.find((candidate) => candidate.table === table && candidate.values.id === id);
+    require(row && row.values.tenant_id === TENANT_ID, `${table} tenant/link ${String(id)}`);
+    return row!;
+  };
+  for (const [table, count] of Object.entries(EXTENSION_TABLE_COUNTS)) {
+    const rows = manifest.filter((row) => row.table === table);
+    require(rows.length === count, `${table} count`);
+    for (const row of rows) require(row.values.tenant_id === TENANT_ID && row.identities.length >= 2, `${table} identity/tenant`);
+  }
+  for (const appeal of manifest.filter((row) => row.table === 'appeal')) {
+    const draft = appeal.values.appeal_draft as Record<string, unknown>;
+    require(draft && typeof draft.intro === 'string' && typeof draft.closing === 'string'
+      && Array.isArray(draft.rebuttals) && draft.rebuttals.length > 0
+      && draft.rebuttals.every((r) => typeof r.point === 'string' && typeof r.evidence === 'string' && typeof r.onFile === 'boolean')
+      && Array.isArray(draft.citations) && draft.citations.length > 0 && draft.citations.every((c) => typeof c === 'string')
+      && Array.isArray(draft.missingEvidence) && draft.missingEvidence.every((e) => typeof e === 'string'), 'appeal draft shape');
+    const denial = byId('denial_case', appeal.values.denial_case_id);
+    require(valuesEqual(JSON.parse(String(denial.values.appeal_draft)), draft), 'denial draft matches appeal');
+    for (const field of ['urgency_score', 'value_score', 'winnability_score', 'priority_score']) {
+      require(typeof appeal.values[field] === 'number' && Number(appeal.values[field]) >= 0 && Number(appeal.values[field]) <= 100, `appeal ${field}`);
+    }
+    const expectedPriority = Number((Number(appeal.values.urgency_score) * .5 + Number(appeal.values.value_score) * .3 + Number(appeal.values.winnability_score) * .2).toFixed(2));
+    require(appeal.values.priority_score === expectedPriority && appeal.values.regulatory_citation === draft.citation, 'appeal priority/citation');
+    require(appeal.values.outcome_status
+      ? appeal.values.submitted_at instanceof Date && appeal.values.outcome_at instanceof Date && appeal.values.outcome_at > appeal.values.submitted_at
+      : appeal.values.submitted_at === null && appeal.values.outcome_at === null, 'appeal timeline');
+  }
+  const recovery = oneRow(manifest, 'PAT-024', 'recovery_case');
+  const report = oneRow(manifest, 'PAT-024', 'hical_report');
+  const complaint = oneRow(manifest, 'PAT-024', 'complaint_case');
+  const denial = byId('denial_case', report.values.denial_case_id);
+  byId('case', recovery.values.case_id);
+  require(report.values.recovery_case_id === recovery.values.id && denial.values.case_id === recovery.values.case_id
+    && complaint.values.case_id === recovery.values.case_id && recovery.values.fwa_flag === true && recovery.values.hical_required === true
+    && String(complaint.values.detail).includes(String(report.values.report_ref))
+    && String(complaint.values.detail).includes(String(recovery.values.id)), 'regulatory chain');
+  for (const invocation of manifest.filter((row) => row.table === 'ai_invocation')) {
+    const metadata = invocation.values.metadata as Record<string, SeedValue>;
+    const session = byId('scribe_session', metadata.scribeSessionId);
+    const note = byId('consultation_note', metadata.consultationNoteId);
+    const run = byId('agent_run', invocation.values.agent_run_id);
+    const log = byId('model_invocation_log', metadata.modelInvocationId);
+    require(note.values.scribe_session_id === session.values.id && note.values.visit_id === invocation.values.visit_id
+      && run.values.visit_id === note.values.visit_id && log.values.request_ref === session.values.id
+      && metadata.synthetic === true && metadata.externalCallMade === false, 'AI linkage');
+    for (const [type, resourceId] of [['consultation_note', note.values.id], ['scribe_session', session.values.id]]) {
+      require(manifest.filter((r) => r.table === 'provenance' && r.values.resource_type === type
+        && r.values.resource_id === resourceId && r.values.model_invocation_id === log.values.id).length === 1, 'provenance linkage');
+    }
+  }
+  const query = oneRow(manifest, 'PAT-001-WP175', 'documentation_query');
+  const parent = byId('consultation_note', query.values.note_id);
+  const addendum = byId('consultation_note', query.values.response_note_id);
+  require(query.values.status === QueryStatus.Closed && DOCUMENTATION_QUERY_REASONS.includes(query.values.reason as typeof DOCUMENTATION_QUERY_REASONS[number])
+    && parent.values.case_id === query.values.case_id && parent.values.status === ConsultationNoteStatus.SIGNED
+    && parent.values.note_kind === LEGAL_NOTE_KIND && addendum.values.parent_note_id === parent.values.id
+    && addendum.values.note_kind === ADDENDUM_NOTE_KIND && addendum.values.status === ADDENDUM_NOTE_STATUS
+    && addendum.values.visit_id === parent.values.visit_id && addendum.values.encounter_id === parent.values.encounter_id
+    && addendum.values.content_hash === null && addendum.values.signed_at === null, 'documentation query/addendum linkage');
+  require(query.values.raised_at instanceof Date && query.values.responded_at instanceof Date && query.values.closed_at instanceof Date
+    && query.values.raised_at < query.values.responded_at && query.values.responded_at < query.values.closed_at, 'query chronology');
+  for (const visit of manifest.filter((r) => r.table === 'visit')) {
+    const checks = manifest.filter((r) => r.table === 'eligibility_check' && r.values.visit_id === visit.values.id);
+    require(checks.length === 1, 'visit eligibility check');
+    const items = manifest.filter((r) => r.table === 'eligibility_check_item' && r.values.eligibility_check_id === checks[0].values.id);
+    require(items.length === 4 && LEGAL_ELIGIBILITY_TYPES.every((type) => items.filter((r) => r.values.check_type === type).length === 1), 'four canonical eligibility checks');
+  }
+  for (const note of manifest.filter((r) => r.table === 'consultation_note')) {
+    const sections = manifest.filter((r) => r.table === 'note_section' && r.values.note_id === note.values.id);
+    if (note.values.note_kind === ADDENDUM_NOTE_KIND) {
+      require(sections.length === 1 && sections[0].values.section === ADDENDUM_SECTION
+        && (sections[0].values.structured as Record<string, unknown>).queryId === query.values.id, 'addendum clarification');
+      continue;
+    }
+    require(sections.length === 5 && LEGAL_NOTE_SECTIONS.every((s) => sections.filter((r) => r.values.section === s).length === 1), 'five canonical sections');
+    if (note.values.status !== ConsultationNoteStatus.SIGNED) continue;
+    const narratives = Object.fromEntries(sections.map((s) => [s.values.section, decryptPhi(s.values.body_enc as Buffer)])) as Record<LegalNoteSection, string>;
+    const orders = manifest.filter((r) => r.table === 'service_order' && r.values.note_id === note.values.id);
+    const hash = new ConsultationNoteContentHashService().hashNoteContent({
+      noteId: String(note.values.id), tenantId: TENANT_ID, visitId: String(note.values.visit_id),
+      encounterId: String(note.values.encounter_id), noteKind: LEGAL_NOTE_KIND, sectionNarratives: narratives,
+      serviceOrders: orders.map(({ values: v }) => ({ id: String(v.id), code: String(v.code),
+        startedAt: v.started_at instanceof Date ? v.started_at.toISOString() : null,
+        endedAt: v.ended_at instanceof Date ? v.ended_at.toISOString() : null,
+        measuredMinutes: v.started_at instanceof Date && v.ended_at instanceof Date ? Math.floor((v.ended_at.getTime() - v.started_at.getTime()) / 60000) : null,
+        units: v.units == null ? null : Number(v.units),
+      })),
+    });
+    require(Buffer.isBuffer(note.values.content_hash) && note.values.content_hash.equals(hash), 'signed content hash');
   }
 }
 
@@ -1520,8 +1789,8 @@ function requiredSchema(manifest: readonly SeedRow[]): Map<string, Set<string>> 
 async function inspectSchema(client: SqlClient, manifest: readonly SeedRow[]): Promise<string[]> {
   const required = requiredSchema(manifest);
   const tables = [...required.keys()].sort();
-  const result = await client.query<{ table_name: string; column_name: string }>(`
-    SELECT table_name, column_name
+  const result = await client.query<{ table_name: string; column_name: string; data_type: string; udt_name: string }>(`
+    SELECT table_name, column_name, data_type, udt_name
     FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = ANY($1::text[])
   `, [tables]);
@@ -1542,6 +1811,21 @@ async function inspectSchema(client: SqlClient, manifest: readonly SeedRow[]): P
     }
   }
   if (conflicts.length > 0) return conflicts;
+
+  // Prisma and the migration chain disagree on denial_case.appeal_draft.
+  // Support only the inspected TEXT serialization or JSONB representation;
+  // never silently accept arbitrary column types or a legacy TEXT appeal.
+  for (const [table, columnName, allowed] of [
+    ['denial_case', 'appeal_draft', ['text', 'jsonb']],
+    ['appeal', 'appeal_draft', ['jsonb']],
+    ['provenance', 'rule_ids', ['_text']],
+    ['provenance', 'model_invocation_id', ['uuid']],
+  ] as const) {
+    const field = result.rows.find((r) => r.table_name === table && r.column_name === columnName);
+    if (!field || !(allowed as readonly string[]).includes(field.udt_name)) {
+      conflicts.push(`schema:${table}.${columnName}:incompatible_type`);
+    }
+  }
 
   const measured = await client.query<{
     data_type: string;
@@ -1667,7 +1951,7 @@ export async function insertSeedRow(client: SqlClient, row: SeedRow): Promise<vo
   const placeholders = entries.map((_, index) => `$${index + 1}`).join(', ');
   const result = await client.query(
     `INSERT INTO ${quoteIdentifier(row.table)} (${columns}) VALUES (${placeholders})`,
-    entries.map(([, value]) => pgValue(value)),
+    entries.map(([column, value]) => row.table === 'provenance' && column === 'rule_ids' ? value : pgValue(value)),
   );
   if (result.rowCount !== 1) throw new Error(`${row.key} insert affected ${result.rowCount ?? 0} rows`);
 }
@@ -1689,7 +1973,7 @@ export async function assertSeededScenarios(client: SqlClient, manifest: readonl
   const authIds = manifest.filter((row) => row.table === 'authorization_request').map((row) => String(row.values.id));
   const remitLineIds = manifest.filter((row) => row.table === 'remit_line').map((row) => String(row.values.id));
   const checkIds = manifest.filter((row) => row.table === 'eligibility_check').map((row) => String(row.values.id));
-  const noteIds = manifest.filter((row) => row.table === 'consultation_note').map((row) => String(row.values.id));
+  const noteIds = manifest.filter((row) => row.table === 'consultation_note' && row.values.note_kind === LEGAL_NOTE_KIND).map((row) => String(row.values.id));
   const pat29RemitId = makeUuid(UUID_PREFIX.REMIT, 29);
   const pat30DenialId = makeUuid(UUID_PREFIX.DENIAL, 30);
 
@@ -1743,6 +2027,13 @@ export async function assertSeededScenarios(client: SqlClient, manifest: readonl
   const failures = Object.entries(assertions).filter(([, value]) => Number(value) !== 0);
   if (failures.length > 0) {
     throw new Error(`Post-seed assertions failed: ${failures.map(([key, value]) => `${key}=${value}`).join(', ')}`);
+  }
+  // Re-read exact values before COMMIT: verifies extension relationships and
+  // signed hashes against the validated manifest, including missing rows.
+  const verifiedTables = new Set([...Object.keys(EXTENSION_TABLE_COUNTS), 'appeal', 'denial_case', 'consultation_note', 'note_section']);
+  for (const row of manifest.filter((r) => verifiedTables.has(r.table))) {
+    const inspection = await inspectOneRow(client, row, false);
+    if (inspection.state !== 'unchanged') throw new Error(`Post-seed assertion failed: ${row.key}:${inspection.state}`);
   }
 }
 
