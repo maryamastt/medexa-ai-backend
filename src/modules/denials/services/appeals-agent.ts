@@ -250,7 +250,7 @@ export class AppealsAgent extends BaseAgent {
     const amount = parseFloat(String(this.denial.amountAed));
     const valueNormalized = Math.min(100, amount / 100);
     const priorityRank =
-      urgency * 0.5 + winnability * 0.3 + valueNormalized * 0.2;
+      urgency * 0.5 + valueNormalized * 0.3 + winnability * 0.2;
 
     this.appeal = await this.db.appeal.update({
       where: { id: this.appeal.id },
