@@ -1,6 +1,9 @@
 import { Pool } from 'pg';
+import * as poolConfiguration from '../infrastructure/prisma/database-pool-config';
 import {
   runSeedCli,
+  resolveSeedDatabaseSettings,
+  createSeedPoolConfig,
   buildSeedManifest,
   isCompatibleSeedRow,
   LEGAL_ELIGIBILITY_TYPES,
@@ -405,5 +408,89 @@ describe('packaged seeder CLI', () => {
       log.mockRestore();
       process.exitCode = previousExitCode;
     }
+  });
+});
+
+describe('seeder application-native IAM connection configuration (offline)', () => {
+  const iamEnv = { DB_AUTH_MODE: 'iam', DB_HOST: 'example.us-east-1.rds.amazonaws.com',
+    DB_PORT: '5432', DB_NAME: 'synthetic', DB_USER: 'synthetic_user', DATABASE_URL: '', AURORA_DATABASE_URL: '' };
+
+  it('selects IAM and reuses the application helper with lazy in-memory tokens and verified TLS', async () => {
+    const settings = resolveSeedDatabaseSettings([], iamEnv);
+    expect(settings).toEqual({ authMode: 'iam', host: iamEnv.DB_HOST, port: 5432,
+      name: iamEnv.DB_NAME, user: iamEnv.DB_USER, region: 'us-east-1' });
+    const token = 'synthetic-test-token';
+    const signer = { getAuthToken: jest.fn().mockResolvedValue(token) };
+    const original = poolConfiguration.createDatabasePoolConfig;
+    const helper = jest.spyOn(poolConfiguration, 'createDatabasePoolConfig').mockImplementation((value) => original(value, () => signer));
+    try {
+      const config = createSeedPoolConfig(settings);
+      expect(helper).toHaveBeenCalledWith(settings);
+      expect(config.connectionString).toBeUndefined();
+      expect(config.ssl).toEqual({ rejectUnauthorized: true });
+      expect(signer.getAuthToken).not.toHaveBeenCalled();
+      expect(typeof config.password).toBe('function');
+      await expect((config.password as () => Promise<string>)()).resolves.toBe(token);
+      expect(JSON.stringify(config)).not.toContain(token);
+    } finally { helper.mockRestore(); }
+  });
+
+  it.each([
+    [['--url=postgresql://explicit'], { ...iamEnv, AURORA_DATABASE_URL: 'postgresql://aurora', DATABASE_URL: 'postgresql://database' }, 'postgresql://explicit'],
+    [[], { ...iamEnv, AURORA_DATABASE_URL: 'postgresql://aurora', DATABASE_URL: 'postgresql://database' }, 'postgresql://aurora'],
+    [[], { ...iamEnv, DATABASE_URL: 'postgresql://database' }, 'postgresql://database'],
+  ] as const)('preserves URL precedence and pool behavior (%s)', (args, env, url) => {
+    const settings = resolveSeedDatabaseSettings(args, env);
+    expect(settings.authMode).toBe('password');
+    expect(createSeedPoolConfig(settings)).toEqual({ connectionString: url });
+  });
+
+  it.each(['DB_AUTH_MODE', 'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER'])('fails closed for missing %s with no URL', (missing) => {
+    expect(() => resolveSeedDatabaseSettings([], { ...iamEnv, [missing]: '' })).toThrow('Database configuration required');
+  });
+  it.each(['NaN', '-1', '0', '65536', '5432.5'])('rejects invalid port %s', (DB_PORT) => {
+    expect(() => resolveSeedDatabaseSettings([], { ...iamEnv, DB_PORT })).toThrow();
+  });
+  it('fails closed for entirely missing configuration', () => {
+    expect(() => resolveSeedDatabaseSettings([], {})).toThrow('Database configuration required');
+  });
+
+  it.each(['iam', 'url'])('never logs tokens, URLs or driver error secrets in %s mode', async (mode) => {
+    const secret = 'synthetic-secret-must-not-be-logged';
+    const url = `postgresql://test:${secret}@example.invalid/test?password=${secret}`;
+    const previousEnv = process.env;
+    const previousExitCode = process.exitCode;
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const connect = jest.spyOn(Pool.prototype, 'connect').mockRejectedValue(new Error(`${url} IAM token: ${secret}`) as never);
+    const end = jest.spyOn(Pool.prototype, 'end').mockResolvedValue(undefined as never);
+    process.env = { ...process.env, ...iamEnv };
+    try {
+      await runSeedCli(mode === 'url' ? [`--url=${url}`] : []);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(end).toHaveBeenCalledTimes(1);
+      expect(process.exitCode).toBe(1);
+      const output = JSON.stringify([...log.mock.calls, ...error.mock.calls]);
+      expect(output).not.toContain(secret);
+      expect(output).not.toContain(url);
+      expect(output).toContain(mode === 'iam' ? 'Aurora IAM' : 'URL');
+    } finally {
+      process.env = previousEnv;
+      process.exitCode = previousExitCode;
+      log.mockRestore(); error.mockRestore(); connect.mockRestore(); end.mockRestore();
+    }
+  });
+
+  it('help does not initialize the IAM helper or a connection even with IAM configured', async () => {
+    const previousEnv = process.env;
+    process.env = { ...process.env, ...iamEnv };
+    const helper = jest.spyOn(poolConfiguration, 'createDatabasePoolConfig');
+    const connect = jest.spyOn(Pool.prototype, 'connect');
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await runSeedCli(['--help']);
+      expect(helper).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+    } finally { process.env = previousEnv; helper.mockRestore(); connect.mockRestore(); log.mockRestore(); }
   });
 });

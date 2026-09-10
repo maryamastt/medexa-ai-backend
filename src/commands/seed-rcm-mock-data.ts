@@ -13,7 +13,8 @@
 
 import 'dotenv/config';
 import { createHash } from 'crypto';
-import { Pool, PoolClient, QueryResult } from 'pg';
+import { Pool, PoolClient, QueryResult, type PoolConfig } from 'pg';
+import { createDatabasePoolConfig, type DatabaseSettings } from '../infrastructure/prisma/database-pool-config';
 import {
   ConsultationNoteStatus,
   ScribeSessionStatus,
@@ -2151,21 +2152,27 @@ export function parseSeedMode(args: readonly string[]): SeedMode {
   return apply ? 'apply' : 'dry-run';
 }
 
-function resolveDatabaseUrl(args: readonly string[]): string {
+export function resolveSeedDatabaseSettings(args: readonly string[], env: NodeJS.ProcessEnv = process.env): DatabaseSettings {
   const argument = args.find((arg) => arg.startsWith('--url='))?.slice('--url='.length).trim();
-  const value = argument || process.env.AURORA_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim();
-  if (!value) throw new Error('DATABASE_URL, AURORA_DATABASE_URL, or --url=... is required');
-  return value;
+  const url = argument || env.AURORA_DATABASE_URL?.trim() || env.DATABASE_URL?.trim();
+  const host = env.DB_HOST?.trim();
+  // Match PrismaService's environment-based region resolution.
+  const region = env.AWS_REGION ?? (host?.includes('us-east-1') ? 'us-east-1' : 'me-central-1');
+  if (url) return { authMode: 'password', url, region };
+  const port = Number(env.DB_PORT);
+  const name = env.DB_NAME?.trim();
+  const user = env.DB_USER?.trim();
+  if (env.DB_AUTH_MODE === 'iam' && host && name && user && Number.isInteger(port) && port > 0 && port <= 65535) {
+    return { authMode: 'iam', host, port, name, user, region };
+  }
+  throw new Error('Database configuration required: --url, AURORA_DATABASE_URL, DATABASE_URL, or IAM with DB_HOST/DB_PORT/DB_NAME/DB_USER');
 }
 
-function maskDatabaseUrl(value: string): string {
-  try {
-    const url = new URL(value);
-    if (url.password) url.password = '****';
-    return url.toString();
-  } catch {
-    return value.replace(/:[^:@/]+@/, ':****@');
-  }
+export function createSeedPoolConfig(settings: DatabaseSettings): PoolConfig {
+  // Retain the existing explicit URL behavior; IAM uses the application pool helper.
+  return settings.authMode === 'password'
+    ? { connectionString: settings.url }
+    : createDatabasePoolConfig(settings);
 }
 
 function printReport(report: SeedRunReport): void {
@@ -2187,12 +2194,12 @@ async function main(args: readonly string[]): Promise<void> {
     return;
   }
   const mode = parseSeedMode(args);
-  const databaseUrl = resolveDatabaseUrl(args);
+  const databaseSettings = resolveSeedDatabaseSettings(args);
   const manifest = buildSeedManifest();
-  const pool = new Pool({ connectionString: databaseUrl });
+  const pool = new Pool(createSeedPoolConfig(databaseSettings));
   let client: PoolClient | null = null;
   console.log('Medexa RCM mock-data seeder');
-  console.log(`Target: ${maskDatabaseUrl(databaseUrl)}`);
+  console.log(`Connection mode: ${databaseSettings.authMode === 'iam' ? 'Aurora IAM' : 'URL'}`);
   console.log(`Tenant: ${TENANT_ID}`);
   console.log(`Mode: ${mode === 'dry-run' ? 'DRY RUN; no writes will be attempted' : 'APPLY; insert missing rows only'}`);
   try {
@@ -2211,7 +2218,8 @@ export function runSeedCli(args: readonly string[] = process.argv.slice(2)): Pro
       console.error(`CONFLICT: ${error.conflicts.length}`);
       for (const conflict of error.conflicts) console.error(`  - ${conflict}`);
     } else {
-      console.error(error instanceof Error ? error.stack ?? error.message : error);
+      // Driver/SDK errors may contain connection strings or temporary IAM tokens.
+      console.error('RCM seed failed. Check database configuration and preflight requirements.');
     }
     process.exitCode = 1;
   });
