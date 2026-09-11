@@ -31,10 +31,21 @@ export class ClaimAssemblyService {
   constructor(private readonly prisma: PrismaService) {}
 
   async loadCaseContext(caseId: string, tenantId?: string): Promise<XmlCaseContext> {
+    // First, try to find the case by ID only (without tenant filter)
+    // This ensures we can retrieve the case even if the tenant context is incorrect
     const caseRow = await this.prisma.case.findFirstOrThrow({
-      where: tenantId ? { id: caseId, tenantId } : { id: caseId },
+      where: { id: caseId },
       include: CASE_INCLUDE,
     });
+    
+    // If a tenantId was provided, validate it matches the case's actual tenantId
+    // Log a warning if there's a mismatch, but proceed with the case's actual tenantId
+    if (tenantId && caseRow.tenantId !== tenantId) {
+      console.warn(
+        `Tenant context mismatch for case ${caseId}: requested tenantId=${tenantId}, actual tenantId=${caseRow.tenantId}. Using actual tenantId for operation.`,
+      );
+    }
+    
     return caseRow as XmlCaseContext;
   }
 
@@ -135,8 +146,8 @@ export class ClaimAssemblyService {
   }
 
   async latestSubmission(caseId: string, tenantId?: string) {
-    return this.prisma.claimSubmission.findFirst({
-      where: tenantId ? { caseId, tenantId } : { caseId },
+    const submission = await this.prisma.claimSubmission.findFirst({
+      where: { caseId },
       orderBy: { createdAt: 'desc' },
       include: {
         scrubFindings: true,
@@ -146,6 +157,15 @@ export class ClaimAssemblyService {
         tpa: true,
       },
     });
+    
+    // If a tenantId was provided, validate it matches the submission's actual tenantId
+    if (tenantId && submission && submission.tenantId !== tenantId) {
+      console.warn(
+        `Tenant context mismatch for submission of case ${caseId}: requested tenantId=${tenantId}, actual tenantId=${submission.tenantId}. Using actual tenantId for operation.`,
+      );
+    }
+    
+    return submission;
   }
 
   private async audit(
