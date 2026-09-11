@@ -1,3 +1,6 @@
+import { RCM_SEED_PREREQUISITES } from './rcm-seed-required-schema';
+import { classifySeedPrerequisites, verifySeedPrerequisiteSources } from './rcm-seed-prerequisites';
+import { PROVENANCE_UUID_GUARD_DDL, PROVENANCE_UUID_LOCK_STATEMENTS, PROVENANCE_UUID_MIGRATION, verifyProvenanceUuidMigration } from './provenance-uuid-repair';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -103,7 +106,7 @@ export const LIVE_AURORA_UNIQUE_INDEXES: readonly UniqueIndexContract[] = [
 ] as const;
 
 export const LIVE_AURORA_OBJECT_COUNT =
-  LIVE_AURORA_COLUMN_OBJECTS.length + LIVE_AURORA_UNIQUE_INDEXES.length + 1 + RCM_SCHEMA_CONTRACTS.length;
+  LIVE_AURORA_COLUMN_OBJECTS.length + LIVE_AURORA_UNIQUE_INDEXES.length + 1 + RCM_SCHEMA_CONTRACTS.length + RCM_SEED_PREREQUISITES.length;
 
 export const AUTHORITATIVE_SCHEMA_SHA256 =
   '05948261dd3f5256e18623604667827730fae04bd2067cb5eeda54f4c6f7f662';
@@ -117,6 +120,7 @@ export type DriftClassification =
 
 export type SemanticIndexRow = {
   canonical_semantics?: boolean;
+  is_immediate?: boolean;
   table_name: string;
   index_name: string;
   is_unique: boolean;
@@ -152,6 +156,9 @@ export type LiveAuroraCatalogSnapshot = {
   tableSafety: TableSafetyProbe[];
   uniqueData: UniqueDataProbe[];
   measuredMinutesSafety: MeasuredMinutesSafetyProbe | null;
+  provenanceDependencies?: string[];
+  provenanceInvocationSafety?: { visibility_authoritative: boolean; validation_supported: boolean;
+    non_null_count: bigint | number | null; invalid_uuid_count: bigint | number | null; orphan_count: bigint | number | null; tenant_mismatch_count?: bigint | number | null };
   appealDraftSafety?: { visibility_authoritative: boolean; validation_supported: boolean; invalid_json_count: bigint | number | null };
   canBypassRls?: boolean;
   rcmRelations?: Array<{ name: string; kind: string }>;
@@ -345,7 +352,7 @@ function classifyUniqueIndex(
 
   const dataProbe = snapshot.uniqueData.find((probe) => probe.object === expected.object);
   const safe = dataProbe?.visibility_authoritative === true
-    && Number(dataProbe.duplicate_group_count) === 0;
+    && String(dataProbe.duplicate_group_count) === '0';
   return {
     object: expected.object, kind: 'unique_index',
     classification: safe ? 'MISSING_SAFE_ADDITIVE' : 'UNSAFE_REQUIRES_DATA_ACTION',
@@ -398,7 +405,7 @@ function classifyMeasuredMinutes(
 
   const probe = snapshot.measuredMinutesSafety;
   const safe = probe?.visibility_authoritative === true
-    && Number(probe.expected_value_mismatch_count) === 0
+    && String(probe.expected_value_mismatch_count) === '0'
     && probe.unmanaged_dependencies.length === 0;
   return {
     object: MEASURED_MINUTES_OBJECT, kind: 'generated_column',
@@ -419,6 +426,7 @@ export function classifyLiveAuroraDrift(
     ...LIVE_AURORA_UNIQUE_INDEXES.map((index) => classifyUniqueIndex(index, snapshot)),
     classifyMeasuredMinutes(snapshot, canonicalMeasuredMinutesExpression),
     ...classifyRcmSeedSchema(snapshot),
+    ...classifySeedPrerequisites(snapshot),
   ];
   return {
     expectedObjectCount: LIVE_AURORA_OBJECT_COUNT,
@@ -429,15 +437,20 @@ export function classifyLiveAuroraDrift(
   };
 }
 
-export function buildLiveAuroraRepairPlan(report: LiveAuroraDriftReport): LiveAuroraRepairPlan {
+export function assertCompleteLiveAuroraInventory(report: LiveAuroraDriftReport): void {
   const expectedNames = [...LIVE_AURORA_COLUMN_OBJECTS, ...LIVE_AURORA_UNIQUE_INDEXES.map((i) => i.object), MEASURED_MINUTES_OBJECT,
-    ...RCM_SCHEMA_CONTRACTS.map((c) => c.object)];
+    ...RCM_SCHEMA_CONTRACTS.map((c) => c.object), ...RCM_SEED_PREREQUISITES.map((c) => c.object)];
+  const actualNames = new Set(report.objects.map((object) => object.object));
   if (!report.allObjectsClassified || report.classifiedObjectCount !== report.expectedObjectCount
     || report.expectedObjectCount !== LIVE_AURORA_OBJECT_COUNT || report.objects.length !== LIVE_AURORA_OBJECT_COUNT
-    || new Set(report.objects.map((o) => o.object)).size !== LIVE_AURORA_OBJECT_COUNT
-    || expectedNames.some((name) => !report.objects.some((o) => o.object === name))) {
-    throw new Error(`All ${LIVE_AURORA_OBJECT_COUNT} live Aurora objects must be classified before repair planning`);
+    || actualNames.size !== LIVE_AURORA_OBJECT_COUNT
+    || expectedNames.some((name) => !actualNames.has(name))) {
+    throw new Error(`All ${LIVE_AURORA_OBJECT_COUNT} live Aurora objects must be classified before use`);
   }
+}
+
+export function buildLiveAuroraRepairPlan(report: LiveAuroraDriftReport): LiveAuroraRepairPlan {
+  assertCompleteLiveAuroraInventory(report);
   const repairs = report.objects.filter((object) =>
     object.classification === 'MISSING_SAFE_ADDITIVE' ||
     object.classification === 'MISMATCHED_SAFE_REPAIR');
@@ -480,6 +493,7 @@ export function repairStatementsForDriftObject(object: DriftObjectResult): reado
       object.classification !== 'MISMATCHED_SAFE_REPAIR') {
     throw new Error(`Drift object is not classified safe to repair: ${object.object}`);
   }
+  if (RCM_SEED_PREREQUISITES.some((c) => c.object === object.object)) throw new Error('Verification-only core prerequisite cannot be repaired');
   const rcm = RCM_SCHEMA_CONTRACTS.find((c) => c.object === object.object);
   if (rcm?.kind === 'storage') {
     if (object.sourceMigration !== APPEAL_DRAFT_MIGRATION || object.repairDdlHash !== ddlHash('')
@@ -491,6 +505,10 @@ export function repairStatementsForDriftObject(object: DriftObjectResult): reado
       throw new Error('Appeal conversion source/hash changed');
     }
     return [APPEAL_DRAFT_CONVERSION_DDL];
+  }
+  if (object.object === 'provenance.model_invocation_id' && object.classification === 'MISMATCHED_SAFE_REPAIR') {
+    if (object.sourceMigration !== PROVENANCE_UUID_MIGRATION || object.repairDdlHash !== ddlHash(PROVENANCE_UUID_GUARD_DDL)) throw new Error('Provenance conversion source/hash changed');
+    return [...PROVENANCE_UUID_LOCK_STATEMENTS, PROVENANCE_UUID_GUARD_DDL];
   }
   if (rcm) {
     if (object.classification !== 'MISSING_SAFE_ADDITIVE' || object.sourceMigration !== rcm.sourceMigration
@@ -572,6 +590,8 @@ export async function verifyLiveAuroraAuthoritativeSources(
     throw new Error('Live Aurora drift inventory must contain exactly 45 columns plus 2 indexes plus 1 generated column');
   }
   await verifyRcmSchemaSources(repositoryRoot);
+  await verifySeedPrerequisiteSources(repositoryRoot);
+  await verifyProvenanceUuidMigration(repositoryRoot);
   const appealMigration = await readFile(resolve(repositoryRoot, 'prisma/migrations', APPEAL_DRAFT_MIGRATION, 'migration.sql'), 'utf8');
   if (!appealMigration.split(/\r?\n/).includes(APPEAL_DRAFT_CONVERSION_DDL)) {
     throw new Error('Exact committed appeal JSONB conversion DDL changed');

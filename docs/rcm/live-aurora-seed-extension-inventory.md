@@ -1,5 +1,9 @@
 # RCM seed extension: authoritative Aurora inventory
 
+## Current local patch
+
+The expanded full-manifest inventory now contains **1,049 derived contracts**. The new reviewed provenance migration supersedes the earlier ?no conversion DDL? blocker, subject to fresh locked safety checks. See the [local patch report](aurora-local-remediation-patch-2026-09-10.md) for all 19 definitions, complete coverage, RLS/identity behavior and validation. The earlier sections below record the preceding 265-object review.
+
 Offline source review against HEAD 8396ae1. No Aurora connection or live classification was performed. The original 48-object inventory is retained, with appeal.appeal_draft corrected to JSONB; 217 explicit contracts are added (265 total). All other physical contracts and the 718-row seed remain unchanged.
 
 ## Source evidence and appeal contract resolution
@@ -27,7 +31,7 @@ For existing TEXT, table-wide visibility must be authoritative under the current
 - **foreign_key**: PRESENT_COMPLIANT for exact validated non-deferrable public-schema FK, keys and delete/update actions. Missing: MISSING_SAFE_ADDITIVE only with safe columns, referenced unique key, authoritative visibility on both existing tables and zero orphans (or proven empty/new-null child). Otherwise UNSAFE_REQUIRES_DATA_ACTION.
 - **index**: PRESENT_COMPLIANT for exact valid/ready btree key, uniqueness, null, predicate, expression, collation/opclass and sort semantics; physical name may differ. Missing: MISSING_SAFE_ADDITIVE after column checks; unique indexes additionally require authoritative zero duplicates. Collisions/mismatches: UNSAFE_REQUIRES_DATA_ACTION.
 - **check**: PRESENT_COMPLIANT for exact validated CHECK. Missing: MISSING_SAFE_ADDITIVE with safe columns and authoritative zero violations or new/empty parent; otherwise UNSAFE_REQUIRES_DATA_ACTION.
-- **security**: PRESENT_COMPLIANT only with enabled+forced RLS and exactly the committed public/permissive tenant_isolation policy. Missing policy/settings: MISSING_SAFE_ADDITIVE only with safe tenant_id and provable post-RLS bypass visibility. Existing policy mismatches: UNSAFE_REQUIRES_DATA_ACTION.
+- **security**: PRESENT_COMPLIANT from authoritative pg_class/pg_policy metadata with enabled+forced RLS and exactly the committed public/permissive tenant_isolation policy. No BYPASSRLS is needed for this catalog classification. On existing tables, an absent policy is MISSING_SAFE_ADDITIVE only with a complete zero-policy catalog row, canonical tenant_id and effective owner/superuser authority. No existing policy is replaced; partial settings with an existing policy, ambiguity or missing authority are UNSAFE. Missing-table creation retains its existing dependency/visibility gates.
 - **function**: PRESENT_COMPLIANT for exact zero-argument plpgsql trigger body, invoker security and no custom configuration. Missing: MISSING_SAFE_ADDITIVE using CREATE FUNCTION only. Existing differences: UNSAFE_REQUIRES_DATA_ACTION; never replace.
 - **trigger**: PRESENT_COMPLIANT for exact enabled BEFORE ROW event/function binding with no WHEN/arguments. Missing: MISSING_SAFE_ADDITIVE with safe parent and function; existing mismatch: UNSAFE_REQUIRES_DATA_ACTION.
 
@@ -254,3 +258,22 @@ These are conditional classification contracts, not claims about live presence. 
 | `trigger:consultation_note.trg_addendum_submitted_immutable` | trigger | BEFORE ROW UPDATE -> medexa_addendum_submitted_immutable | [20260907120000_wp_saif_ambient_reintegration](../../prisma/migrations/20260907120000_wp_saif_ambient_reintegration/migration.sql) |
 | `trigger:note_section.trg_note_section_addendum_submitted_update` | trigger | BEFORE ROW UPDATE -> medexa_note_section_addendum_submitted_immutable | [20260907120000_wp_saif_ambient_reintegration](../../prisma/migrations/20260907120000_wp_saif_ambient_reintegration/migration.sql) |
 | `trigger:note_section.trg_note_section_addendum_submitted_delete` | trigger | BEFORE ROW DELETE -> medexa_note_section_addendum_submitted_immutable | [20260907120000_wp_saif_ambient_reintegration](../../prisma/migrations/20260907120000_wp_saif_ambient_reintegration/migration.sql) |
+
+
+## Task definition 64: offline provenance and RLS review
+
+The supplied live totals are 178 compliant, 72 missing safe, 3 mismatched safe and 12 unsafe (265 objects). They do not include live column shapes or per-table role/policy metadata, so the following are conditional results, not a fresh live audit.
+
+Canonical provenance.model_invocation_id is nullable UUID without a default: baseline migration line 419 and Prisma line 792. The later `20260824160000_wp39_wp40_audit_provenance` fallback declares TEXT in CREATE TABLE IF NOT EXISTS (line 33); this explains a possible historical TEXT lineage but does not change an existing baseline table. No committed migration contains a TEXT-to-UUID ALTER. The current seed and Prisma application usage require a model_invocation_log UUID identifier. Valid UUID text alone cannot authorize a conversion. Present mismatches remain unsafe with actual type/nullability/default-presence diagnostics; missing nullable UUID is additive, and exact UUID is compliant.
+
+A SELECT-only provenance probe reports non_null_count and invalid_uuid_count, using PostgreSQL UUID input validation when TEXT is encountered. Unsupported validators, hidden rows, missing counts or query failures never become zero. With zero invalid UUIDs and authoritative visibility of the referenced UUID table, a guarded-cast diagnostic counts orphans. It returns counts only and authorizes no conversion. The actual missing FK still requires the canonical UUID column, an immediate valid canonical referenced unique key and its separate authoritative zero-orphan probe on both tables. Its index remains blocked until the column is canonical. Column additions precede indexes and FKs in the compiled repair plan.
+
+All eight reported RLS objects share one old failure gate: missing policy plus absent global BYPASSRLS (or unsafe tenant key) could fail with ?Cannot prove authoritative visibility after forcing tenant RLS.? Exact matching existing policies already bypassed that gate. The corrected proof uses pg_class relrowsecurity/relforcerowsecurity, pg_policy count and complete definition, and effective ownership (`pg_has_role(..., 'USAGE')`) or superuser authority. Role membership requiring SET ROLE is not treated as current ownership. Authoritative policy catalog visibility is distinct from row-data visibility. PostgreSQL documents ownership and FORCE behavior in [row security policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html).
+
+The reader skips row counts and data probes where RLS visibility is incomplete, records unknown counts instead of zero, and can therefore complete catalog postchecks after FORCE without using a tenant-filtered read as proof. Existing authoritative data probes still complete before DDL; the existing serializable transaction and fail-closed postchecks remain in place.
+
+Expected result if all eight missing RLS policies have proven owner/catalog evidence and provenance is historical TEXT: **4 unsafe = 3 unexpected provenance blockers + 1 known rule_version blocker**. A single remaining unsafe object is achievable only if provenance already has or safely receives canonical UUID storage and FK data/key probes pass. No live count is asserted without the corresponding evidence. The known rule_version unique index stays blocked unless duplicate_group_count is authoritatively zero. Any other unsafe object continues to stop the entire remediation batch.
+
+The CDK container environment now explicitly retains PRODUCTION_FALLBACK_TENANT_ID=00000000-0000-4000-8000-000000000001. No runtime AWS state was changed.
+
+Offline regression validation: 1,384 tests pass across live-aurora-drift, remediate-live-demo and rcm-rls-schema specs. The separate infra compile cannot run successfully in this checkout because aws-cdk-lib/constructs dependencies are absent and unavailable from the offline npm cache. No DB/AWS operation, DDL apply, Prisma schema edit, commit, push or deploy was performed.

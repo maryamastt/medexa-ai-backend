@@ -1,3 +1,5 @@
+import { RCM_SEED_GAP_CONTRACTS } from './rcm-seed-required-schema';
+import { provenanceConversionSafe, PROVENANCE_UUID_GUARD_DDL, PROVENANCE_UUID_MIGRATION } from './provenance-uuid-repair';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { APPEAL_DRAFT_CONVERSION_DDL, APPEAL_DRAFT_MIGRATION, repairDefinitionFor, ddlHash, type SchemaColumnRow } from './live-demo-schema';
@@ -9,7 +11,6 @@ const SAIF = '20260907120000_wp_saif_ambient_reintegration';
 const RLS = '20260826000000_enable_rls';
 const STRUCTURED_APPEAL = '20260909150000_structured_appeal_draft';
 export const RCM_TABLES = Object.keys(RCM_BASELINE_TABLE_DDL);
-export const RCM_SCHEMA_OBJECT_COUNT = 217;
 export type RcmContract = {
   object: string; kind: 'table' | 'column' | 'foreign_key' | 'primary_key' | 'index' | 'enum' | 'check' | 'security' | 'function' | 'trigger' | 'storage';
   table: string; name: string; sourceMigration: string; statements: string[];
@@ -25,8 +26,9 @@ export type RcmConstraintRow = {
 };
 export type RcmDataProbe = { object: string; violation_count: bigint | number; visibility_authoritative: boolean };
 export type RcmSecurityRow = {
+  catalog_authoritative?: boolean; can_manage?: boolean;
   table_name: string; enabled: boolean; forced: boolean; policy_count: number;
-  policy_name: string | null; command: string | null; roles: string[]; permissive: boolean;
+  policy_name: string | null; command: string | null; roles: string[]; permissive: boolean | null;
   using_expression: string | null; check_expression: string | null;
 };
 
@@ -94,8 +96,9 @@ export const RCM_SCHEMA_CONTRACTS: readonly RcmContract[] = (() => {
     contracts.push({ object: `trigger:${table}.${name}`, kind: 'trigger', table, name, functionName,
       triggerType: ddl.includes('BEFORE UPDATE') ? 19 : 11, sourceMigration: SAIF, statements: [ddl] });
   }
-  return contracts;
+  return [...contracts, ...RCM_SEED_GAP_CONTRACTS];
 })();
+export const RCM_SCHEMA_OBJECT_COUNT = RCM_SCHEMA_CONTRACTS.length;
 
 export function rcmColumnShape(contract: RcmContract): SchemaColumnRow {
   const sql = contract.columnSql!;
@@ -108,7 +111,7 @@ export function rcmColumnShape(contract: RcmContract): SchemaColumnRow {
   const defaultValue = rawDefault === 'CURRENT_TIMESTAMP' ? 'CURRENT_TIMESTAMP'
     : rawDefault?.startsWith("'") ? `${rawDefault}::${udt === 'varchar' ? 'character varying' : udt === 'QueryStatus' ? '"QueryStatus"' : udt}` : rawDefault;
   return { table_name: contract.table, column_name: contract.name, data_type: udt, udt_name: udt,
-    udt_schema: udt === 'QueryStatus' ? 'public' : 'pg_catalog',
+    udt_schema: udt === 'QueryStatus' ? 'public' : 'pg_catalog', domain_name: null, is_identity: 'NO',
     is_nullable: sql.includes('NOT NULL') ? 'NO' : 'YES', column_default: defaultValue,
     character_maximum_length: udt === 'varchar' ? Number(type[2]) : null,
     datetime_precision: udt === 'timestamp' ? Number(type[2]) : null,
@@ -116,6 +119,8 @@ export function rcmColumnShape(contract: RcmContract): SchemaColumnRow {
     numeric_scale: udt === 'numeric' ? Number(type[3]) : null, is_generated: 'NEVER' };
 }
 export function rcmColumnMatches(contract: RcmContract, row: SchemaColumnRow): boolean {
+  if (RCM_SEED_GAP_CONTRACTS.some((c) => c.object === contract.object) && (row.is_identity !== 'NO' || row.domain_name !== null)) return false;
+  if (contract.object === 'provenance.model_invocation_id' && row.domain_name !== null) return false;
   const expected = rcmColumnShape(contract);
   const defaults = [expected.column_default];
   if (expected.column_default === 'CURRENT_TIMESTAMP') defaults.push('now()');
@@ -177,7 +182,9 @@ export function classifyRcmSeedSchema(snapshot: LiveAuroraCatalogSnapshot): Drif
       return ref?.udt_name === 'uuid' && ref.is_nullable === 'NO' && indexKey(fk.referenceTable!, [fk.referenceColumn!]);
     });
   };
+  const conversionSafe = provenanceConversionSafe(snapshot);
   const columnSafe = (table: string, name: string): boolean => {
+    if (table === 'provenance' && name === 'model_invocation_id' && conversionSafe) return true;
     const contract = byObject.get(`${table}.${name}`);
     const actual = columns.get(`${table}.${name}`);
     if (actual) return contract ? rcmColumnMatches(contract, actual) : actual.udt_name === 'uuid';
@@ -231,22 +238,50 @@ export function classifyRcmSeedSchema(snapshot: LiveAuroraCatalogSnapshot): Drif
     }
     if (c.kind === 'column') {
       const actual = columns.get(c.object);
-      if (actual) return rcmColumnMatches(c, actual) ? present() : unsafe('Present type/default/nullability/precision differs; no data-safe alteration is authorized');
+      if (actual) {
+        if (rcmColumnMatches(c, actual)) return present();
+        if (c.object === 'provenance.model_invocation_id') {
+          if (conversionSafe) return { ...answer('MISMATCHED_SAFE_REPAIR', 'Reviewed UUID migration and authoritative values, references, ownership and dependency proofs permit guarded conversion'), sourceMigration: PROVENANCE_UUID_MIGRATION, repairDdlHash: ddlHash(PROVENANCE_UUID_GUARD_DDL) };
+          const proof = snapshot.provenanceInvocationSafety;
+          return unsafe(`Canonical nullable pg_catalog UUID without default; actual=${actual.udt_schema ?? 'UNAVAILABLE'}.${actual.udt_name}, nullable=${actual.is_nullable}, default=${actual.column_default === null ? 'absent' : 'present'}. Reviewed TEXT-to-UUID conversion requires complete authority, shape, value, key and dependency proofs; invalid_uuid_count=${proof?.invalid_uuid_count ?? 'UNAVAILABLE'}, non_null_count=${proof?.non_null_count ?? 'UNAVAILABLE'}, orphan_count=${proof?.orphan_count ?? 'UNAVAILABLE'}, visibility_authoritative=${proof?.visibility_authoritative === true}`);
+        }
+        return unsafe('Present type/default/nullability/precision differs; no data-safe alteration is authorized');
+      }
       return columnSafe(c.table, c.name) ? missing(parentMissing ? `table:${c.table}` : undefined)
         : unsafe('NOT NULL without a safe default requires authoritative proof of an empty table');
     }
     if (c.kind === 'security') {
-      const security = snapshot.rcmSecurity?.find((s) => s.table_name === c.table);
-      if (!parentMissing && !security) return unsafe('RLS/policy catalog evidence absent');
+      const securityRows = snapshot.rcmSecurity?.filter((s) => s.table_name === c.table);
+      const security = securityRows?.length === 1 ? securityRows[0] : undefined;
+      if (!parentMissing && security?.catalog_authoritative !== true) return unsafe('RLS/policy catalog evidence absent or non-authoritative');
       const predicate = "(tenant_id = (current_setting('app.tenant_id'::text))::uuid)";
       if (security?.enabled && security.forced && security.policy_count === 1 && security.policy_name === 'tenant_isolation'
         && security.command === '*' && security.permissive && security.roles.join(',') === 'public'
         && canonicalRcmSql(security.using_expression) === canonicalRcmSql(predicate) && security.check_expression === null) return present();
-      if (security && security.policy_count > 0) return unsafe('Existing policy/RLS semantics differ; policy replacement is not additive');
-      return snapshot.canBypassRls && columnSafe(c.table, 'tenant_id') ? missing() : unsafe('Cannot prove authoritative visibility after forcing tenant RLS');
+      if (parentMissing) return snapshot.canBypassRls && columnSafe(c.table, 'tenant_id') ? missing() : unsafe('New-table RLS dependencies are not proven');
+      const absent = security?.policy_count === 0 && security.policy_name === null && security.command === null
+        && security.permissive === null && security.roles.length === 0
+        && security.using_expression === null && security.check_expression === null
+        && typeof security.enabled === 'boolean' && typeof security.forced === 'boolean';
+      if (!absent) return unsafe('Existing or incomplete policy/RLS semantics differ; policy replacement is not additive');
+      return security.can_manage === true && columnSafe(c.table, 'tenant_id') ? missing()
+        : unsafe('Missing RLS requires authoritative catalog evidence, effective ownership and canonical tenant_id');
     }
     const actualConstraint = snapshot.rcmConstraints?.find((r) => r.table_name === c.table && r.constraint_name === c.name);
     if (c.kind === 'foreign_key') {
+      if (c.object === 'fk:provenance.provenance_model_invocation_id_fkey') {
+        const referenceReady = !names.has('model_invocation_log') ? creatable('model_invocation_log')
+          : columnSafe('model_invocation_log', 'id') && columns.get('model_invocation_log.id')?.domain_name === null && snapshot.indexes.some((i) => i.table_name === 'model_invocation_log'
+            && i.is_unique && i.is_valid && i.is_immediate === true && i.canonical_semantics === true
+            && i.predicate === null && i.expressions === null && !i.nulls_not_distinct && i.key_columns.join(',') === 'id');
+        if (!columnSafe('provenance', 'model_invocation_id') || !referenceReady) {
+          return unsafe('Provenance FK requires canonical UUID columns and a valid immediate referenced unique key');
+        }
+        const newColumn = !columns.has('provenance.model_invocation_id');
+        if (!actualConstraint && !parentMissing && !newColumn && !safeProbe(c.object) && !conversionSafe) {
+          return unsafe('Provenance FK requires an authoritative zero-orphan probe; unknown or nonzero is unsafe');
+        }
+      }
       const action: Record<string, string> = { CASCADE: 'c', RESTRICT: 'r', 'SET NULL': 'n', 'NO ACTION': 'a' };
       if (actualConstraint) return actualConstraint.constraint_type === 'f' && actualConstraint.validated && !actualConstraint.deferrable
         && actualConstraint.columns.join(',') === c.columns!.join(',') && actualConstraint.foreign_schema === 'public'
@@ -259,7 +294,7 @@ export function classifyRcmSeedSchema(snapshot: LiveAuroraCatalogSnapshot): Drif
       const newNullable = !columns.has(`${c.table}.${c.columns![0]}`)
         && byObject.get(`${c.table}.${c.columns![0]}`)?.columnSql === 'UUID';
       return refReady && childReady && (parentMissing || visible(c.table)) && (!names.has(c.referenceTable!) || visible(c.referenceTable!))
-        && (parentMissing || safeProbe(c.object) || empty(c.table) || newNullable)
+        && (parentMissing || safeProbe(c.object) || empty(c.table) || newNullable || c.object === 'fk:provenance.provenance_model_invocation_id_fkey' && conversionSafe)
         ? missing() : unsafe('FK needs authoritative zero-orphan proof on both sides and a valid referenced unique key');
     }
     if (c.kind === 'check') {
@@ -300,6 +335,10 @@ export async function verifyRcmSchemaSources(root: string): Promise<void> {
     const excerpt = c.kind === 'column' ? `"${c.name}" ${c.columnSql}` : c.sourceText ?? c.statements.join(';\n');
     const tableBlock = c.kind === 'column' ? source.match(new RegExp(`CREATE TABLE "${c.table}" \\([\\s\\S]*?\\n\\);`))?.[0] ?? '' : source;
     if (c.kind === 'column') {
+      if (c.sourceText) {
+        if (!canonicalRcmSql(source).includes(canonicalRcmSql(c.sourceText))) throw new Error(`Committed RCM additive source changed: ${c.object}`);
+        continue;
+      }
       const declaration = tableBlock.match(new RegExp(`^\\s*"${c.name}" (.*?)(?:,)?$`, 'm'))?.[1];
       if (declaration === undefined || canonicalRcmSql(declaration) !== canonicalRcmSql(c.columnSql)) {
         throw new Error(`Committed RCM column definition changed: ${c.object}`);

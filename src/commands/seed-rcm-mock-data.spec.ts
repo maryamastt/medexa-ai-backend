@@ -27,6 +27,14 @@ import { resolve } from 'path';
 import { ConsultationNoteStatus } from '../modules/ambient-listening/ambient-listening.enums';
 import { LEGAL_NOTE_SECTIONS } from '../modules/clinical-documentation/consultation-note.constants';
 import { EligibilityCheckResult, EligibilityOutcome } from '../modules/eligibility/eligibility.types';
+import { inspectAuthoritativeSeedSchema } from './seed-schema-preflight';
+
+// This suite exercises workflow/business SQL with an explicit catalog-only double.
+// The authoritative schema gate and its fail-closed catalog behavior have their
+// own independent seed-schema-preflight.spec.ts coverage.
+jest.mock('./seed-schema-preflight', () => ({
+  inspectAuthoritativeSeedSchema: jest.fn(async () => []),
+}));
 
 type TestClient = { name: string };
 
@@ -127,6 +135,45 @@ describe('production-safe RCM mock seeder workflow', () => {
       'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE',
       'ROLLBACK',
     ]);
+  });
+});
+
+describe('exact seed numeric compatibility', () => {
+  function compatible(actual: unknown, expected: number): boolean {
+    const row: SeedRow = { key: 'numeric:fixture', table: 'appeal', scenario: 'NUMERIC',
+      values: { recovered_aed: expected }, identities: [{ id: '00000000-0000-4000-8000-000000000001' }] };
+    return isCompatibleSeedRow(row, { recovered_aed: actual });
+  }
+
+  it.each([null, undefined, false, true, '', ' ', '\t\r\n', NaN, Infinity, -Infinity,
+    'NaN', 'Infinity', '-Infinity', '0x0', '0b0', '0o0', '0 AED', [], [0], {},
+    { valueOf: () => 0 }, { toString: () => '0' }, new Date(0), Buffer.from('0')].map((actual): [unknown] => [actual]))
+    ('rejects a non-numeric value %p when numeric zero is expected', (actual) => {
+      expect(compatible(actual, 0)).toBe(false);
+    });
+
+  it.each([
+    [0, 0], [-0, 0], ['0', 0], ['-0.000', 0], ['0.00e+1000', 0], [0n, 0],
+    ['1250.50', 1250.5], ['+001250.5000', 1250.5], ['1.2505e3', 1250.5],
+    [' 1250.50 ', 1250.5], ['.125', 0.125], ['125.', 125], ['-0.1250', -0.125],
+    ['1e-7', 0.0000001], ['0.000000100000', 0.0000001], [1250n, 1250],
+    ['1000000000000000000000', 1e21], ['9007199254740991', Number.MAX_SAFE_INTEGER],
+  ] as const)('accepts exact numeric representation %p for %p', (actual, expected) => {
+    expect(compatible(actual, expected)).toBe(true);
+  });
+
+  it.each([
+    ['0.000000000000000000000000000000000001', 0], ['1e-10000', 0],
+    ['1250.500000000000000000000000000001', 1250.5],
+    ['0.10000000000000001', 0.1], ['9007199254740993', 9007199254740992],
+    ['1000000000000000000001', 1e21], ['-1250.50', 1250.5], ['1250.51', 1250.5],
+  ] as const)('rejects unequal decimal %p without lossy rounding to %p', (actual, expected) => {
+    expect(compatible(actual, expected)).toBe(false);
+  });
+
+  it.each([NaN, Infinity, -Infinity])('fails closed for invalid expected numeric value %p', (expected) => {
+    expect(compatible(expected, expected)).toBe(false);
+    expect(compatible(String(expected), expected)).toBe(false);
   });
 });
 
@@ -299,6 +346,68 @@ describe('RCM extension fixtures and real SQL adapter (offline)', () => {
     expect(rerun.unchanged).toBe(manifest.length);
     expect(db.commands.some((sql) => /^(INSERT|UPDATE|DELETE)/.test(sql))).toBe(false);
     expect([...db.stored.entries()]).toEqual(before);
+  });
+
+  it.each(['dry-run', 'apply'] as const)('full %s preflight rejects NULL versus expected numeric zero with zero committed mutations', async (mode) => {
+    const db = database();
+    const row = manifest.find((r) => r.table === 'appeal' && r.values.recovered_aed === 0)!;
+    expect(row).toBeDefined();
+    const existing = { ...row.values, recovered_aed: null };
+    db.stored.set(`${row.table}:${row.values.id}`, existing);
+    const initial = [...db.stored.entries()];
+
+    const inspected = await preflightSeed(db.client, manifest, false);
+    expect(inspected.conflicts).toContain(`${row.key}:existing business values are incompatible`);
+    expect(inspected.unchangedKeys).not.toContain(row.key);
+    await expect(runSeedWorkflow(mode, manifest, adapter, db.client)).rejects.toBeInstanceOf(SeedConflictError);
+    expect(db.commands.some((sql) => /^(BEGIN|COMMIT|INSERT|UPDATE|DELETE)/.test(sql.trimStart()))).toBe(false);
+    expect([...db.stored.entries()]).toEqual(initial);
+  });
+
+  it('projects monetary scalars as exact text and rejects a difference that JSON numeric parsing would round away', async () => {
+    const db = database();
+    const row = manifest.find((r) => r.table === 'appeal' && typeof r.values.recovered_aed === 'number' && r.values.recovered_aed > 0)!;
+    expect(row).toBeDefined();
+    const expected = String(row.values.recovered_aed);
+    const precise = `${expected}${expected.includes('.') ? '' : '.'}${'0'.repeat(30)}1`;
+    expect(Number(precise)).toBe(row.values.recovered_aed); // Demonstrates the former coercion defect.
+    db.stored.set(`${row.table}:${row.values.id}`, { ...row.values, recovered_aed: precise });
+    const initial = [...db.stored.entries()];
+
+    const result = await preflightSeed(db.client, manifest, false);
+    expect(result.conflicts).toContain(`${row.key}:existing business values are incompatible`);
+    const reads = jest.mocked(db.client.query).mock.calls
+      .filter(([sql, params]) => sql.startsWith('SELECT to_jsonb(t)') && sql.includes('FROM "appeal"') && params?.includes(row.values.id))
+      .map(([sql]) => sql);
+    expect(reads.length).toBeGreaterThan(0);
+    for (const read of reads) {
+      expect(read).toContain(`jsonb_build_object('recovered_aed', t."recovered_aed"::text)`);
+      expect(read).toContain(`jsonb_build_object('priority_score', t."priority_score"::text)`);
+      expect(read).not.toMatch(/COALESCE|NULLIF/);
+    }
+    await expect(runSeedWorkflow('apply', manifest, adapter, db.client)).rejects.toBeInstanceOf(SeedConflictError);
+    expect(db.commands.some((sql) => /^(BEGIN|COMMIT|INSERT|UPDATE|DELETE)/.test(sql.trimStart()))).toBe(false);
+    expect([...db.stored.entries()]).toEqual(initial);
+  });
+
+  it.each([
+    'schema:authorization_request.e_tag:MISSING_SAFE_ADDITIVE',
+    'schema:provenance.model_invocation_id:MISMATCHED_SAFE_REPAIR',
+    'schema:patient.id:UNSAFE_REQUIRES_DATA_ACTION',
+    'schema:unique:rule_version.uniq_rule_version:UNSAFE_REQUIRES_DATA_ACTION',
+    'schema:authoritative_verification:unavailable',
+  ])('stops actual preflight before business reads and mutations for %s', async (conflict) => {
+    const db = database();
+    const gate = jest.mocked(inspectAuthoritativeSeedSchema);
+    gate.mockResolvedValueOnce([conflict]);
+    const inspected = await preflightSeed(db.client, manifest, false);
+    expect(inspected).toEqual({ missingKeys: [], unchangedKeys: [], conflicts: [conflict] });
+    expect(gate).toHaveBeenLastCalledWith(db.client);
+    expect(db.commands.some((sql) => sql.includes('AS visibility_authoritative') || sql.startsWith('SELECT to_jsonb(t)'))).toBe(false);
+    gate.mockResolvedValueOnce([conflict]);
+    await expect(runSeedWorkflow('apply', manifest, adapter, db.client)).rejects.toBeInstanceOf(SeedConflictError);
+    expect(db.commands.some((sql) => /^(BEGIN|COMMIT|INSERT|UPDATE|DELETE)/.test(sql.trimStart()))).toBe(false);
+    expect(db.stored.size).toBe(0);
   });
 
   it.each(Object.keys(EXTENSION_TABLE_COUNTS))('fails closed on conflicting %s rows before any transaction', async (table) => {

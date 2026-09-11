@@ -51,6 +51,7 @@ import {
   RuleLayerOutcome,
 } from '../modules/rules/constants/rule-enums';
 import { generatedExpressionMatches } from './live-aurora-drift';
+import { inspectAuthoritativeSeedSchema } from './seed-schema-preflight';
 import { QueryStatus } from '@prisma/client';
 import { ADDENDUM_NOTE_KIND, ADDENDUM_NOTE_STATUS, ADDENDUM_SECTION, DOCUMENTATION_QUERY_REASONS } from '../modules/clinical-documentation/documentation-query.constants';
 import { RecoveryReason } from '../modules/denials/dto/create-recovery.dto';
@@ -1714,11 +1715,35 @@ function sortJson(value: unknown): unknown {
   return value;
 }
 
+/** Compare decimal values without coercing missing values or rounding driver strings.
+ * pg returns numeric/decimal columns as decimal strings, while integer/float
+ * columns and JSON projections may already be finite JavaScript numbers. */
+function canonicalSeedDecimal(value: unknown): string | null {
+  let text: string;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    text = value.toString();
+  } else if (typeof value === 'string') text = value.trim();
+  else if (typeof value === 'bigint') text = value.toString();
+  else return null;
+  const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match) return null;
+  const fraction = match[3] ?? match[4] ?? '';
+  const digits = `${match[2] ?? ''}${fraction}`.replace(/^0+/, '');
+  if (digits.length === 0) return '0';
+  const significant = digits.replace(/0+$/, '');
+  const exponent = BigInt(match[5] ?? '0') - BigInt(fraction.length) + BigInt(digits.length - significant.length);
+  return `${match[1] === '-' ? '-' : ''}${significant}e${exponent}`;
+}
+
 function valuesEqual(actual: unknown, expected: SeedValue): boolean {
   if (expected === null) return actual === null || actual === undefined;
   if (Buffer.isBuffer(expected)) return bufferValue(actual)?.equals(expected) === true;
   if (expected instanceof Date) return canonicalTimestamp(actual) === canonicalTimestamp(expected);
-  if (typeof expected === 'number') return Number(actual) === expected;
+  if (typeof expected === 'number') {
+    const expectedDecimal = canonicalSeedDecimal(expected);
+    return expectedDecimal !== null && canonicalSeedDecimal(actual) === expectedDecimal;
+  }
   if (typeof expected === 'object') {
     return JSON.stringify(sortJson(actual)) === JSON.stringify(sortJson(expected));
   }
@@ -1754,8 +1779,16 @@ async function inspectOneRow(client: SqlClient, row: SeedRow, lockRows: boolean)
   reason?: string;
 }> {
   const identity = identitySql(row);
+  // JSON.parse would round PostgreSQL NUMERIC before compatibility checking.
+  // Override only numeric-expected scalars with exact text; SQL NULL stays JSON null.
+  const numericProjection = Object.entries(row.values).filter(([, value]) => typeof value === 'number')
+    .map(([column]) => {
+      const identifier = quoteIdentifier(column);
+      return `jsonb_build_object('${column}', t.${identifier}::text)`;
+    });
+  const projection = ['to_jsonb(t)', ...numericProjection].join(' || ');
   const result = await client.query<{ data: Record<string, unknown> }>(
-    `SELECT to_jsonb(t) AS data FROM ${quoteIdentifier(row.table)} t WHERE ${identity.sql}${lockRows ? ' FOR KEY SHARE' : ''}`,
+    `SELECT ${projection} AS data FROM ${quoteIdentifier(row.table)} t WHERE ${identity.sql}${lockRows ? ' FOR KEY SHARE' : ''}`,
     identity.values,
   );
   const unique = new Map<string, Record<string, unknown>>();
@@ -1858,7 +1891,7 @@ async function inspectVisibility(client: SqlClient, manifest: readonly SeedRow[]
   const result = await client.query<{ table_name: string; visibility_authoritative: boolean }>(`
     SELECT c.relname AS table_name,
       (r.rolsuper OR r.rolbypassrls OR NOT c.relrowsecurity
-       OR (pg_has_role(current_user, c.relowner, 'MEMBER') AND NOT c.relforcerowsecurity))
+       OR (pg_has_role(current_user, c.relowner, 'USAGE') AND NOT c.relforcerowsecurity))
        AS visibility_authoritative
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -1929,6 +1962,8 @@ export async function preflightSeed(
   validateSeedManifest(manifest);
   const schemaConflicts = await inspectSchema(client, manifest);
   if (schemaConflicts.length > 0) return { missingKeys: [], unchangedKeys: [], conflicts: schemaConflicts };
+  const authoritativeConflicts = await inspectAuthoritativeSeedSchema(client);
+  if (authoritativeConflicts.length > 0) return { missingKeys: [], unchangedKeys: [], conflicts: authoritativeConflicts };
   const visibilityConflicts = await inspectVisibility(client, manifest);
   if (visibilityConflicts.length > 0) return { missingKeys: [], unchangedKeys: [], conflicts: visibilityConflicts };
 
@@ -2056,11 +2091,21 @@ export async function withTransaction<T>(client: SqlClient, work: (client: SqlCl
   }
 }
 
+/** Local tenant context never substitutes for the global identity/RLS preflight. */
+export async function withSeedTenantTransaction<T>(client: SqlClient, work: (client: SqlClient) => Promise<T>): Promise<T> {
+  return withTransaction(client, async (transactionClient) => {
+    await transactionClient.query("SELECT set_config('app.tenant_id', $1, true)", [TENANT_ID]);
+    const context = await transactionClient.query<{ tenant_id: string }>("SELECT current_setting('app.tenant_id', true) AS tenant_id");
+    if (context.rows.length !== 1 || context.rows[0].tenant_id !== TENANT_ID) throw new Error('Seed tenant context unavailable or mismatched');
+    return work(transactionClient);
+  });
+}
+
 export const postgresSeedAdapter: SeedAdapter<SqlClient> = {
   preflight: preflightSeed,
   insert: insertSeedRow,
   assert: assertSeededScenarios,
-  transaction: withTransaction,
+  transaction: withSeedTenantTransaction,
 };
 
 export class SeedConflictError extends Error {

@@ -1,3 +1,4 @@
+import { PROVENANCE_UUID_LOCK_STATEMENTS } from './provenance-uuid-repair';
 import 'dotenv/config';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -18,7 +19,7 @@ import {
   inspectLiveDemoSeedRaw,
 } from '../modules/demo_run/live-demo-seed-preflight';
 import { DEMO_RUN_TENANT_ID } from '../modules/demo_run/demo-run.constants';
-import { readLiveAuroraCatalogSnapshot } from './audit-live-aurora-drift';
+import { readLiveAuroraCatalogSnapshot } from './live-aurora-catalog';
 import {
   buildLiveAuroraRepairPlan,
   classifyLiveAuroraDrift,
@@ -134,6 +135,23 @@ function emptyReport(apply: boolean, runE2e: boolean): RemediationReport {
 function postcheckAcceptable(report: LiveAuroraDriftReport): boolean {
   const plan = buildLiveAuroraRepairPlan(report);
   return plan.repairs.length === 0 && plan.unexpectedUnsafe.length === 0;
+}
+
+/** Acquire before the SERIALIZABLE transaction's first catalog/data snapshot. */
+export async function lockProvenanceBeforePreflight(
+  tx: Pick<Prisma.TransactionClient, '$executeRaw'>, repairs: readonly DriftObjectResult[],
+): Promise<void> {
+  compileLiveAuroraRepairStatements(repairs);
+  if (repairs.some((r) => r.object === 'provenance.model_invocation_id' && r.classification === 'MISMATCHED_SAFE_REPAIR')) {
+    for (const statement of PROVENANCE_UUID_LOCK_STATEMENTS) await tx.$executeRaw(Prisma.raw(statement));
+  }
+}
+
+export function assertProvenanceConversionWasLocked(current: readonly DriftObjectResult[], requested: readonly DriftObjectResult[]): void {
+  if (current.some((r) => r.object === 'provenance.model_invocation_id' && r.classification === 'MISMATCHED_SAFE_REPAIR')
+    && !requested.some((r) => r.object === 'provenance.model_invocation_id' && r.classification === 'MISMATCHED_SAFE_REPAIR')) {
+    throw new Error('Provenance became a conversion after the unlocked transaction snapshot; retry preflight');
+  }
 }
 
 /** Called only after transaction-local schema/data/rule preflights complete. */
@@ -380,6 +398,10 @@ function parseArgs(argv: string[]): { apply: boolean; runE2e: boolean } {
 }
 
 async function main(): Promise<void> {
+  if (process.argv.slice(2).some((arg) => arg === '--help' || arg === '-h')) {
+    process.stdout.write('Usage: node dist/commands/remediate-live-demo.js [--dry-run | --apply] [--run-e2e]\nDefaults to dry-run. --help performs no database initialization.\n');
+    return;
+  }
   Logger.overrideLogger(false);
   const options = parseArgs(process.argv.slice(2));
   const prisma = new PrismaService(new ConfigService());
@@ -403,6 +425,7 @@ async function main(): Promise<void> {
       preflightRules: () => inspectLiveDemoRulesRaw(prisma.raw),
       applyTransaction: async (requestedRepairs, authority) => prisma.raw.$transaction(
         async (tx) => {
+          await lockProvenanceBeforePreflight(tx, requestedRepairs);
           // Close the preflight/apply race by repeating every safety probe in
           // the serializable transaction before its first write.
           const schemaAtApply = classifyLiveAuroraDrift(
@@ -423,6 +446,7 @@ async function main(): Promise<void> {
             requested.has(item.object) && item.classification === 'UNSAFE_REQUIRES_DATA_ACTION');
           if (requestedBecameUnsafe) throw new Error('Requested repair became unsafe before apply');
           const currentRepairs = planAtApply.repairs.filter((item) => requested.has(item.object));
+          assertProvenanceConversionWasLocked(currentRepairs, requestedRepairs);
           await executeLiveAuroraSchemaRepairs(tx, currentRepairs);
           const schemaAfter = classifyLiveAuroraDrift(
             await readLiveAuroraCatalogSnapshot(tx),
