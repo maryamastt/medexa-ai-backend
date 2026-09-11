@@ -17,6 +17,7 @@ export type SchemaColumnRow = {
   datetime_precision?: number | bigint | null;
   numeric_precision?: number | bigint | null;
   numeric_scale?: number | bigint | null;
+  is_identity?: string;
   is_generated?: string;
   generation_expression?: string | null;
 };

@@ -70,3 +70,6 @@ git_log*
 *postman*
 *Postman*
 *.postman_collection.json
+
+# Reviewed provenance conversion migration
+!prisma/migrations/20260910180000_provenance_model_invocation_uuid/migration.sql

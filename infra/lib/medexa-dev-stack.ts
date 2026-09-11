@@ -439,6 +439,10 @@ export class MedexaDevStack extends Stack {
       transcribeDataAccessRole.roleArn,
     );
     container.addEnvironment('EVENT_BUS_NAME', applicationEventBus.eventBusName);
+    container.addEnvironment(
+      'PRODUCTION_FALLBACK_TENANT_ID',
+      '00000000-0000-4000-8000-000000000001',
+    );
 
     const service = new ecs.FargateService(this, 'ApiService', {
       cluster,

@@ -39,6 +39,25 @@ const BRVR = [
   { id: 'ECL-VR-043', object: 'Activity', element: 'Clinician', rule: 'Clinician ID must be a valid DHA license format.' },
 ] as const;
 
+// to_jsonb(record) omits physically absent columns. Absence is unavailable
+// evidence, not a verified difference in an existing business-row value.
+const INSPECTED_FIELDS: Record<string, readonly string[]> = {
+  tenant: ['id', 'name', 'slug', 'status', 'region', 'facility_license', 'deleted_at'],
+  facility: ['id', 'tenant_id', 'code', 'name', 'active'],
+  role: ['id', 'key', 'name', 'description', 'is_system', 'scopes'],
+  app_user: ['id', 'tenant_id', 'cognito_sub', 'email', 'display_name', 'status', 'mfa_enabled', 'deleted_at'],
+  user_role: ['id', 'tenant_id', 'user_id', 'role_id'],
+  payer: ['id', 'payer_code', 'name', 'license', 'type', 'active', 'deleted_at'],
+  dict_cpt: ['code', 'description', 'active'],
+  dict_icd10cm: ['code', 'description', 'active'],
+  prior_auth_policy: ['payer', 'service_code', 'service_label', 'requirement', 'required_docs', 'policy_ref', 'status', 'deleted_at'],
+  brvr_rule: ['id', 'ecl_vr_id', 'object', 'element', 'rule', 'transactions', 'local'],
+  patient: ['id', 'tenant_id', 'emirates_id_hash', 'mrn', 'date_of_birth', 'gender', 'nationality', 'source', 'deleted_at'],
+  coverage: ['id', 'tenant_id', 'payer_id', 'patient_id', 'member_id_hash', 'plan_name', 'network_status', 'status', 'effective_from', 'effective_to', 'deleted_at'],
+  rule: ['id', 'tenant_id', 'code', 'source', 'payer', 'workflow_step', 'scope', 'condition', 'handling', 'provenance', 'status', 'procedure_codes', 'effective_from', 'deleted_at'],
+  rule_version: ['id', 'rule_id', 'version', 'ruleset_version', 'effective_date', 'condition', 'outcome', 'reason_code', 'text'],
+};
+
 function value(row: LiveDemoSeedRow | null, key: string): unknown {
   return row?.data[key];
 }
@@ -62,14 +81,44 @@ function classifyOne(
   compatible: (row: LiveDemoSeedRow) => boolean,
   existing: Set<string>,
   unsafe: Set<string>,
+  dependenciesAvailable = true,
 ): LiveDemoSeedRow | null {
   if (candidates.length === 0) return null;
-  if (candidates.length === 1 && compatible(candidates[0])) {
+  if (candidates.length > 1) {
+    unsafe.add(`${item}:identity_conflict`);
+    return null;
+  }
+  const missingFields = INSPECTED_FIELDS[item.split(':')[0]].filter((field) =>
+    !Object.prototype.hasOwnProperty.call(candidates[0].data, field) ||
+    candidates[0].data[field] === undefined);
+  if (missingFields.length > 0) {
+    unsafe.add(`${item}:probe_unavailable:missing_columns:${missingFields.join(',')}`);
+    return null;
+  }
+  if (!dependenciesAvailable) {
+    unsafe.add(`${item}:dependency_unavailable`);
+    return null;
+  }
+  if (compatible(candidates[0])) {
     existing.add(item);
     return candidates[0];
   }
   unsafe.add(`${item}:identity_conflict`);
   return null;
+}
+
+function missingIdentities(items: readonly string[], existing: Set<string>, unsafe: Set<string>): string[] {
+  return items.filter((item) => !existing.has(item) &&
+    ![...unsafe].some((problem) => problem.startsWith(`${item}:`))).sort();
+}
+
+function unavailableProbe(scope: 'demo_data' | 'demo_rules', error: unknown): LiveDemoDataInspection {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? (error as { code: unknown }).code : null;
+  // Never include driver messages, query parameters, credentials, or row values.
+  const safeCode = typeof code === 'string' && /^(?:P\d{4}|[0-9A-Z]{5})$/.test(code)
+    ? `:${code}` : '';
+  return { existingItems: [], missingItems: [], unsafeItems: [`probe:${scope}:failed${safeCode}`] };
 }
 
 /**
@@ -140,7 +189,7 @@ export function classifyLiveDemoSeedRows(rows: readonly LiveDemoSeedRow[]): Live
       value(row, 'tenant_id') === DEMO_RUN_TENANT_ID &&
       value(row, 'user_id') === mapping.userId &&
       value(row, 'role_id') === DEMO_RUN_ELIGIBILITY_ROLE_ID &&
-      role !== null, existing, unsafe);
+      role !== null, existing, unsafe, role !== null);
   }
 
   const payer = classifyOne(`payer:${DEMO_RUN_PAYER_CODE}`, byKind('payer'), (row) =>
@@ -191,7 +240,7 @@ export function classifyLiveDemoSeedRows(rows: readonly LiveDemoSeedRow[]): Live
     const patient = classifyOne(`patient:${profile.key}`, patientCandidates, (row) =>
       value(row, 'id') === stableDemoUuid(`demo-patient-${profile.key}`) &&
       value(row, 'tenant_id') === DEMO_RUN_TENANT_ID &&
-    value(row, 'emirates_id_hash') === hashValue(profile.emiratesId) &&
+      value(row, 'emirates_id_hash') === hashValue(profile.emiratesId) &&
       value(row, 'mrn') === profile.mrn &&
       String(value(row, 'date_of_birth')).slice(0, 10) === profile.dateOfBirth &&
       value(row, 'gender') === profile.gender &&
@@ -213,12 +262,12 @@ export function classifyLiveDemoSeedRows(rows: readonly LiveDemoSeedRow[]): Live
       value(row, 'status') === 'ACTIVE' &&
       String(value(row, 'effective_from')).slice(0, 10) === '2026-01-01' &&
       String(value(row, 'effective_to')).slice(0, 10) === '2026-12-31' &&
-      isNullish(value(row, 'deleted_at')), existing, unsafe);
+      isNullish(value(row, 'deleted_at')), existing, unsafe, payer !== null && patient !== null);
   }
 
   return {
     existingItems: [...existing].sort(),
-    missingItems: LIVE_DEMO_REQUIRED_DATA_ITEMS.filter((item) => !existing.has(item)).sort(),
+    missingItems: missingIdentities(LIVE_DEMO_REQUIRED_DATA_ITEMS, existing, unsafe),
     unsafeItems: [...unsafe].sort(),
   };
 }
@@ -226,6 +275,14 @@ export function classifyLiveDemoSeedRows(rows: readonly LiveDemoSeedRow[]): Live
 type RawClient = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
 export async function inspectLiveDemoSeedRaw(client: RawClient): Promise<LiveDemoDataInspection> {
+  try {
+    return await inspectLiveDemoSeedSnapshot(client);
+  } catch (error: unknown) {
+    return unavailableProbe('demo_data', error);
+  }
+}
+
+async function inspectLiveDemoSeedSnapshot(client: RawClient): Promise<LiveDemoDataInspection> {
   const tables = await client.$queryRaw<Array<{ table_name: string }>>(Prisma.sql`
     SELECT table_name FROM information_schema.tables
     WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
@@ -236,15 +293,16 @@ export async function inspectLiveDemoSeedRaw(client: RawClient): Promise<LiveDem
   if (missingTables.length > 0) {
     return {
       existingItems: [],
-      missingItems: [...LIVE_DEMO_REQUIRED_DATA_ITEMS],
+      missingItems: [],
       unsafeItems: missingTables.map((table) => `table:${table}:missing`),
     };
   }
 
   const visibility = await client.$queryRaw<Array<{ table_name: string; visibility_authoritative: boolean }>>(Prisma.sql`
     SELECT c.relname AS table_name,
-      (r.rolsuper OR r.rolbypassrls OR NOT c.relrowsecurity
-       OR (pg_has_role(current_user, c.relowner, 'MEMBER') AND NOT c.relforcerowsecurity))
+      (has_table_privilege(c.oid, 'SELECT') AND
+       (r.rolsuper OR r.rolbypassrls OR NOT c.relrowsecurity
+       OR (pg_has_role(current_user, c.relowner, 'USAGE') AND NOT c.relforcerowsecurity)))
        AS visibility_authoritative
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -253,11 +311,12 @@ export async function inspectLiveDemoSeedRaw(client: RawClient): Promise<LiveDem
       AND c.relname IN (${Prisma.join([...REQUIRED_TABLES])})
   `);
   const hidden = REQUIRED_TABLES.filter((table) =>
+    visibility.filter((row) => row.table_name === table).length !== 1 ||
     visibility.find((row) => row.table_name === table)?.visibility_authoritative !== true);
   if (hidden.length > 0) {
     return {
       existingItems: [],
-      missingItems: [...LIVE_DEMO_REQUIRED_DATA_ITEMS],
+      missingItems: [],
       unsafeItems: hidden.map((table) => `table:${table}:visibility_not_authoritative`),
     };
   }
@@ -347,31 +406,41 @@ export function classifyLiveDemoRuleRows(rows: readonly LiveDemoSeedRow[]): Live
       value(row, 'condition') === definition.version.condition &&
       value(row, 'outcome') === definition.version.outcome &&
       value(row, 'reason_code') === definition.version.reasonCode &&
-      value(row, 'text') === definition.version.text, existing, unsafe);
+      value(row, 'text') === definition.version.text, existing, unsafe, rule !== null);
   }
   return {
     existingItems: [...existing].sort(),
-    missingItems: LIVE_DEMO_RULE_ITEMS.filter((item) => !existing.has(item)).sort(),
+    missingItems: missingIdentities(LIVE_DEMO_RULE_ITEMS, existing, unsafe),
     unsafeItems: [...unsafe].sort(),
   };
 }
 
 export async function inspectLiveDemoRulesRaw(client: RawClient): Promise<LiveDemoDataInspection> {
+  try {
+    return await inspectLiveDemoRulesSnapshot(client);
+  } catch (error: unknown) {
+    return unavailableProbe('demo_rules', error);
+  }
+}
+
+async function inspectLiveDemoRulesSnapshot(client: RawClient): Promise<LiveDemoDataInspection> {
   const tableRows = await client.$queryRaw<Array<{ table_name: string }>>(Prisma.sql`
     SELECT table_name FROM information_schema.tables
     WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
       AND table_name IN ('rule', 'rule_version')
   `);
-  if (tableRows.length !== 2) {
+  if (tableRows.length !== 2 || !['rule', 'rule_version'].every((table) =>
+    tableRows.some((row) => row.table_name === table))) {
     return {
-      existingItems: [], missingItems: [...LIVE_DEMO_RULE_ITEMS],
+      existingItems: [], missingItems: [],
       unsafeItems: ['table:rule_or_rule_version:missing'],
     };
   }
   const visibility = await client.$queryRaw<Array<{ table_name: string; visibility_authoritative: boolean }>>(Prisma.sql`
     SELECT c.relname AS table_name,
-      (r.rolsuper OR r.rolbypassrls OR NOT c.relrowsecurity
-       OR (pg_has_role(current_user, c.relowner, 'MEMBER') AND NOT c.relforcerowsecurity))
+      (has_table_privilege(c.oid, 'SELECT') AND
+       (r.rolsuper OR r.rolbypassrls OR NOT c.relrowsecurity
+       OR (pg_has_role(current_user, c.relowner, 'USAGE') AND NOT c.relforcerowsecurity)))
        AS visibility_authoritative
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -379,9 +448,10 @@ export async function inspectLiveDemoRulesRaw(client: RawClient): Promise<LiveDe
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
       AND c.relname IN ('rule', 'rule_version')
   `);
-  if (visibility.length !== 2 || visibility.some((row) => row.visibility_authoritative !== true)) {
+  if (visibility.length !== 2 || !['rule', 'rule_version'].every((table) =>
+    visibility.some((row) => row.table_name === table && row.visibility_authoritative === true))) {
     return {
-      existingItems: [], missingItems: [...LIVE_DEMO_RULE_ITEMS],
+      existingItems: [], missingItems: [],
       unsafeItems: ['table:rule_or_rule_version:visibility_not_authoritative'],
     };
   }
