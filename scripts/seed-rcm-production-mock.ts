@@ -43,11 +43,13 @@ const MODEL_TABLE: Record<string, string> = {
   Role: 'role',
   AppUser: 'app_user',
   UserRole: 'user_role',
+  Notification: 'notification',
   Payer: 'payer',
   Tpa: 'tpa',
   RefBenefitPackage: 'ref_benefit_package',
   RefObservationCode: 'ref_observation_code',
   DictCpt: 'dict_cpt',
+  PriorAuthPolicy: 'prior_auth_policy',
   DictIcd10cm: 'dict_icd10cm',
   DenialCode: 'denial_code',
   DrgPricing: 'drg_pricing',
@@ -59,31 +61,41 @@ const MODEL_TABLE: Record<string, string> = {
   Coverage: 'coverage',
   Visit: 'visit',
   Encounter: 'encounter',
+  ScribeSession: 'scribe_session',
   ConsultationNote: 'consultation_note',
+  NoteSection: 'note_section',
   ServiceOrder: 'service_order',
+  Case: 'case',
+  Diagnosis: 'diagnosis',
+  ServiceLine: 'service_line',
+  SupportingDocument: 'supporting_document',
+  DocumentationQuery: 'documentation_query',
   EligibilityCheck: 'eligibility_check',
   EligibilityCheckItem: 'eligibility_check_item',
   EligibilityBenefit: 'eligibility_benefit',
   EligibilityBypass: 'eligibility_bypass',
   EligibilityReview: 'eligibility_review',
   AuthorizationRequest: 'authorization_request',
+  PreauthReview: 'preauth_review',
   DocumentRequirement: 'document_requirement',
   RuleLayerResult: 'rule_layer_result',
-  Case: 'case',
-  Diagnosis: 'diagnosis',
-  ServiceLine: 'service_line',
-  DocumentationQuery: 'documentation_query',
   ClaimSubmission: 'claim_submission',
+  EclaimPayload: 'eclaim_payload',
   ScrubFinding: 'scrub_finding',
   Resubmission: 'resubmission',
   Remittance: 'remittance',
   RemitLine: 'remit_line',
+  AgentDecision: 'agent_decision',
   Reconciliation: 'reconciliation',
+  DenialCase: 'denial_case',
+  EvidenceItem: 'evidence_item',
+  AppealAssignment: 'appeal_assignment',
+  DenialCaseHistory: 'denial_case_history',
+  Appeal: 'appeal',
   Variance: 'variance',
   ReconException: 'recon_exception',
-  DenialCase: 'denial_case',
-  Appeal: 'appeal',
   Stay: 'stay',
+  StayCoverage: 'stay_coverage',
   AdmissionInfo: 'admission_info',
   ConcurrentReview: 'concurrent_review',
   DischargeSummary: 'discharge_summary',
@@ -95,7 +107,9 @@ const MODEL_TABLE: Record<string, string> = {
   HicalReport: 'hical_report',
   HicalSubmission: 'hical_submission',
   ComplaintCase: 'complaint_case',
-  AgentDecision: 'agent_decision',
+  CaseStatusHistory: 'case_status_history',
+  AuditEvent: 'audit_event',
+  RcmPipelineHandoff: 'rcm_pipeline_handoff',
 };
 
 /** Insert order — parents before children. */
@@ -105,11 +119,13 @@ const INSERT_ORDER: string[] = [
   'Role',
   'AppUser',
   'UserRole',
+  'Notification',
   'Payer',
   'Tpa',
   'RefBenefitPackage',
   'RefObservationCode',
   'DictCpt',
+  'PriorAuthPolicy',
   'DictIcd10cm',
   'DenialCode',
   'DrgPricing',
@@ -121,11 +137,14 @@ const INSERT_ORDER: string[] = [
   'Coverage',
   'Visit',
   'Encounter',
+  'ScribeSession',
   'ConsultationNote',
+  'NoteSection',
   'ServiceOrder',
   'Case',
   'Diagnosis',
   'ServiceLine',
+  'SupportingDocument',
   'DocumentationQuery',
   'EligibilityCheck',
   'EligibilityCheckItem',
@@ -133,9 +152,11 @@ const INSERT_ORDER: string[] = [
   'EligibilityBypass',
   'EligibilityReview',
   'AuthorizationRequest',
+  'PreauthReview',
   'DocumentRequirement',
   'RuleLayerResult',
   'ClaimSubmission',
+  'EclaimPayload',
   'ScrubFinding',
   'Resubmission',
   'Remittance',
@@ -143,10 +164,14 @@ const INSERT_ORDER: string[] = [
   'AgentDecision',
   'Reconciliation',
   'DenialCase',
+  'EvidenceItem',
+  'AppealAssignment',
+  'DenialCaseHistory',
   'Appeal',
   'Variance',
   'ReconException',
   'Stay',
+  'StayCoverage',
   'AdmissionInfo',
   'ConcurrentReview',
   'DischargeSummary',
@@ -158,6 +183,9 @@ const INSERT_ORDER: string[] = [
   'HicalReport',
   'HicalSubmission',
   'ComplaintCase',
+  'CaseStatusHistory',
+  'AuditEvent',
+  'RcmPipelineHandoff',
 ];
 
 type ColMeta = { name: string; udt: string; isNullable: boolean; hasDefault: boolean };
@@ -172,6 +200,12 @@ const FIELD_ALIASES: Record<string, string> = {
   eclVrId: 'ecl_vr_id',
   // common
   payerCode: 'payer_code',
+  // ServiceOrder — old fixture used shortened key
+  authRequestId: 'authorization_request_id',
+  // NoteSection
+  authoredById: 'authored_by',
+  // ScribeSession
+  clinicianId: 'clinician_id',
 };
 
 function camelToSnake(key: string): string {
@@ -595,9 +629,15 @@ async function upsertRow(
         else if (e.udt === 'numeric') rhs += '::numeric';
         return `"${e.col}" = ${rhs}`;
       });
-    sql = `INSERT INTO "${table}" (${names.join(', ')})
-           VALUES (${castPlaceholders.join(', ')})
-           ON CONFLICT (id) DO UPDATE SET ${updates.join(', ')}`;
+    if (table === 'audit_event') {
+      sql = `INSERT INTO "${table}" (${names.join(', ')})
+             VALUES (${castPlaceholders.join(', ')})
+             ON CONFLICT (id) DO NOTHING`;
+    } else {
+      sql = `INSERT INTO "${table}" (${names.join(', ')})
+             VALUES (${castPlaceholders.join(', ')})
+             ON CONFLICT (id) DO UPDATE SET ${updates.join(', ')}`;
+    }
   } else if (table === 'denial_code' && filtered.some((e) => e.col === 'code')) {
     const updates = filtered
       .filter((e) => e.col !== 'code')
@@ -656,6 +696,7 @@ async function main() {
     max: 1,
   });
   const client = await pool.connect();
+  await client.query(`SET app.tenant_id = '${DEV_TENANT_UUID}'`);
 
   const stats: Record<string, { ok: number; err: number; skip: number }> = {};
   const errors: { model: string; id?: string; message: string }[] = [];
@@ -670,7 +711,10 @@ async function main() {
       await purgeSupersededFixtureIds(client, uuidRemap);
     }
 
-    if (!dryRun) await client.query('BEGIN');
+    if (!dryRun) {
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL app.tenant_id = '${DEV_TENANT_UUID}'`);
+    }
 
     for (const model of INSERT_ORDER) {
       const rows = byModel.get(model);
@@ -698,6 +742,10 @@ async function main() {
         const sp = `sp_${model.replace(/[^a-zA-Z0-9]/g, '').slice(0, 20)}_${stats[model].ok + stats[model].err}`;
         try {
           await client.query(`SAVEPOINT ${sp}`);
+          const rowTenant = (row.tenantId ?? row.tenant_id ?? DEV_TENANT_UUID) as string;
+          if (rowTenant && isUuid(rowTenant)) {
+            await client.query(`SET LOCAL app.tenant_id = '${rowTenant}'`);
+          }
           const result = await upsertRow(client, table, cols, row);
           await client.query(`RELEASE SAVEPOINT ${sp}`);
           if (result === 'ok') stats[model].ok += 1;
