@@ -10,8 +10,39 @@ export enum Scope {
   // ---- Pre-authorization (API Spec §5.6 / §5.10) ----
   PREAUTH_READ = 'preauth:read',
   PREAUTH_WRITE = 'preauth:write',
+  /**
+   * Running the assessment. The API Specification names this scope on
+   * `POST /orders/{orderId}/authorization/assess`, distinct from :write, which
+   * covers mutating an existing request. Granted wherever :write is, so adding
+   * it widens no principal's authority — it only lets the canonical routes
+   * declare the scope the contract says they declare.
+   */
+  PREAUTH_RUN = 'preauth:run',
   /** Separate from :write — releasing a packet to a payer is not the same authority. */
   PREAUTH_SUBMIT = 'preauth:submit',
+
+  /**
+   * The specification's name for "may place a transaction on the DHPO wire".
+   *
+   * API Spec §5.6 declares this scope on `POST
+   * /orders/{orderId}/authorization/submit`, and §5.7 declares the *same* scope
+   * on `POST /cases/{caseId}/submission` and `.../resubmit`. One scope spanning
+   * both is deliberate: §2 lists `submission:submit` among the elevated scopes
+   * that "always write an audit record identifying the actor, scope used and
+   * target" and "cannot be exercised outside an audited path". That control is
+   * keyed to this exact string, so splitting it into `preauth:submit` and
+   * `claim:submit` left an auditor grepping for the elevated-scope control
+   * finding neither — and left any identity provider provisioned per the
+   * specification getting a 403 on a route it was granted.
+   *
+   * `PREAUTH_SUBMIT` is retained and still accepted. Removing it would 403 every
+   * currently-provisioned principal on deploy, which is the failure mode this
+   * addition exists to fix — it would be perverse to reintroduce it in the act
+   * of closing it. The submit routes accept either, so the migration is a
+   * provisioning change that can happen on its own schedule rather than a
+   * synchronised cutover.
+   */
+  SUBMISSION_SUBMIT = 'submission:submit',
   /** Human-in-the-loop approval (WP-69). Held by reviewers, never by services. */
   PREAUTH_APPROVE = 'preauth:approve',
   /** Ingesting a payer decision — machine-to-machine integration identity. */
@@ -64,6 +95,8 @@ export enum Scope {
   INTEGRATION_READ = 'integration:read',
   /** Retrieval over the clinical corpus. Read-only by construction. */
   RAG_QUERY = 'rag:query',
+  /** WP-176 — read prior signed consultation notes for continuity of care. */
+  NOTES_READ = 'notes:read',
 
   /*
     ---- Legacy permission strings ----
@@ -79,10 +112,6 @@ export enum Scope {
   ELIGIBILITY_RUN = 'eligibility:run',
   /** Overriding an eligibility block. Audited, reviewer-only. */
   ELIGIBILITY_BYPASS = 'eligibility:bypass',
-  /** WP-167 patient check-in / visit creation. */
-  VISITS_WRITE = 'visits:write',
-  /** WP-177 signed consultation note export / presentation. */
-  NOTES_READ = 'notes:read',
   VIEW_PATIENT = 'VIEW_PATIENT',
   VIEW_USERS = 'VIEW_USERS',
   MANAGE_USERS = 'MANAGE_USERS',
@@ -110,15 +139,20 @@ const READ_ONLY_DESK: readonly Scope[] = [
   Scope.INTEGRATION_READ,
   Scope.RAG_QUERY,
   Scope.ELIGIBILITY_READ,
-  Scope.NOTES_READ,
   Scope.VIEW_PATIENT,
+  Scope.NOTES_READ,
 ];
 
 /** Everything a coordinator needs to move work forward, minus approval. */
 const COORDINATOR_DESK: readonly Scope[] = [
   ...READ_ONLY_DESK,
   Scope.PREAUTH_WRITE,
+  Scope.PREAUTH_RUN,
   Scope.PREAUTH_SUBMIT,
+  // The specification's name for the same authority (API Spec §5.6 / §5.7).
+  // Granted alongside, so a coordinator satisfies either spelling and the
+  // rename needs no synchronised provisioning cutover.
+  Scope.SUBMISSION_SUBMIT,
   Scope.AGENT_RUN,
   Scope.CLINICAL_WRITE,
   Scope.DOCUMENT_WRITE,
@@ -127,7 +161,6 @@ const COORDINATOR_DESK: readonly Scope[] = [
   Scope.DENIAL_WRITE,
   Scope.RECONCILIATION_WRITE,
   Scope.ELIGIBILITY_RUN,
-  Scope.VISITS_WRITE,
 ];
 
 export const ROLE_SCOPES: Readonly<Record<string, readonly Scope[]>> = Object.freeze({

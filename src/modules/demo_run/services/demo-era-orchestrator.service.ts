@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ReconciliationService } from '../../reconciliation/reconciliation.service';
+import { DEMO_RECONCILIATION_EXECUTION_CONTEXT } from '../../reconciliation/reconciliation-execution-context';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import {
   isDemoRunEnabled,
@@ -56,7 +57,11 @@ export class DemoEraOrchestratorService {
     advanceIteration: boolean,
   ) {
     const dto = await this.factory.buildFromClaim(caseId, tenantId, knobs);
-    const result = await this.reconciliation.ingestRemittance(dto, tenantId);
+    const result = await this.reconciliation.ingestRemittance(
+      dto,
+      tenantId,
+      DEMO_RECONCILIATION_EXECUTION_CONTEXT,
+    );
 
     if (advanceIteration) {
       const kase = await this.prisma.case.findFirstOrThrow({ where: { id: caseId, tenantId } });

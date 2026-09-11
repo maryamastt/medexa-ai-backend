@@ -10,6 +10,7 @@ export type ReconNextAction =
   | 'FLAG_VARIANCE'
   | 'RESOLVE_VARIANCE'
   | 'IN_DENIALS'
+  | 'REMITTANCE_DISPUTE'
   | 'POSTED'
   | 'TERMINAL_RECOVERED'
   | 'TERMINAL_WRITTEN_OFF';
@@ -53,6 +54,7 @@ export function deriveReconNextAction(input: {
   denialCaseId?: string | null;
   routedToAppeal?: boolean;
   hasShortfallLines: boolean;
+  dataIssueFlag?: boolean;
 }): ReconNextAction {
   if (input.postedAt) return 'POSTED';
 
@@ -73,6 +75,8 @@ export function deriveReconNextAction(input: {
     String(input.investigationStatus).toUpperCase() === 'OPEN' ||
     input.openExceptionCount > 0;
   if (invOpen) return 'INVESTIGATE';
+
+  if (input.dataIssueFlag) return 'REMITTANCE_DISPUTE';
 
   const hasDenialCase = Boolean(input.denialCaseId?.trim());
 

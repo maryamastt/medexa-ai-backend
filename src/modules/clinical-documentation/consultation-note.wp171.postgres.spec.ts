@@ -1,7 +1,7 @@
 import { execSync } from 'child_process';
 import { randomUUID } from 'crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { CaseStatus, PrismaClient } from '@prisma/client';
+import { CaseStatus, Prisma, PrismaClient } from '@prisma/client';
 import { Pool, Client } from 'pg';
 import { ConsultationNoteStatus } from '../ambient-listening/ambient-listening.enums';
 import {
@@ -16,6 +16,7 @@ import { ConsultationNoteSignatureReadinessService } from './services/consultati
 import { ConsultationNoteSigningService } from './services/consultation-note-signing.service';
 import { SigningClinicianLicenceService } from './services/signing-clinician-licence.service';
 import { TimeBasedCptService } from '../service-orders/services/time-based-cpt.service';
+import type { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import type { AuthenticatedAccount } from '../accounts/accounts.service';
 
 export const wp171PostgresAssertionReport = {
@@ -94,6 +95,38 @@ function track(name: string, fn: () => Promise<void>) {
   };
 }
 
+let tenantIdGetter: () => string = () => '';
+function tenantIdRef(): string {
+  return tenantIdGetter();
+}
+
+function createTenantScopedPrisma(client: PrismaClient): PrismaService {
+  const scoped = new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop === '$transaction') {
+        return (
+          fn: (tx: Prisma.TransactionClient) => Promise<unknown>,
+          options?: Parameters<PrismaClient['$transaction']>[1],
+        ) =>
+          target.$transaction(async (tx) => {
+            const currentTenantId = tenantIdRef();
+            if (currentTenantId) {
+              await tx.$executeRaw`SELECT set_config('app.tenant_id', ${currentTenantId}, true)`;
+            }
+            return fn(tx);
+          }, {
+            maxWait: 10_000,
+            timeout: 30_000,
+            ...(typeof options === 'object' && options ? options : {}),
+          });
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return scoped as unknown as PrismaService;
+}
+
 describePostgres('WP-171 consultation note signing (PostgreSQL)', () => {
   jest.setTimeout(180_000);
 
@@ -131,9 +164,10 @@ describePostgres('WP-171 consultation note signing (PostgreSQL)', () => {
       prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
       await prisma.$connect();
       crypto = new ConsultationNoteSectionCryptoService();
-      const clinicianLicence = new SigningClinicianLicenceService(prisma as never);
+      const scopedPrisma = createTenantScopedPrisma(prisma);
+      const clinicianLicence = new SigningClinicianLicenceService(scopedPrisma);
       signing = new ConsultationNoteSigningService(
-        prisma as never,
+        scopedPrisma,
         new ConsultationNoteContentHashService(),
         new ConsultationNoteSignatureReadinessService(
           crypto,
@@ -157,6 +191,8 @@ describePostgres('WP-171 consultation note signing (PostgreSQL)', () => {
       data: { name: `wp171-${suffix}`, slug: `wp171-${suffix}`, facilityLicense: 'DHA-F-WP171' },
     });
     tenantId = tenant.id;
+    tenantIdGetter = () => tenantId;
+    await prisma.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, false)`;
     const user = await prisma.appUser.create({
       data: {
         tenantId,
@@ -425,7 +461,11 @@ describePostgres('WP-171 consultation note signing (PostgreSQL)', () => {
       await expect(
         prisma.serviceOrder.update({
           where: { id: orderId },
-          data: { patientDecision: 'ProceedSelfPay', patientNotifiedAt: new Date() },
+          // Must precede fixture performedAt (2026-09-01T10:30Z) for WP-174 CHECK.
+          data: {
+            patientDecision: 'ProceedSelfPay',
+            patientNotifiedAt: new Date('2026-09-01T09:00:00.000Z'),
+          },
         }),
       ).resolves.toBeTruthy();
     })();

@@ -1,6 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { ModelGateway } from '../../agents/services/model-gateway';
 import {
+  ACTIVE_CRITIC_MODEL_KEY,
+  modelAttribution,
+} from '../constants/model-registry';
+import {
+  ACTIVE_CRITIC_PROMPT_KEY,
+  getPromptDefinition,
+  promptAttribution,
+} from '../constants/prompt-registry';
+import {
   buildCriticPrompt,
   parseCriticVerdict,
   type CriticVerdict,
@@ -22,15 +31,24 @@ export class NarrativeCriticService {
     layerReasons: string[];
     clinicalFlags: string;
     sections: NecessityNarrativeSections;
-  }): Promise<CriticVerdict> {
+  }): Promise<CriticVerdict & { promptHash: string; modelHash: string }> {
+    const promptMeta = promptAttribution(ACTIVE_CRITIC_PROMPT_KEY);
+    const criticPrompt = getPromptDefinition(ACTIVE_CRITIC_PROMPT_KEY);
+    const modelMeta = modelAttribution(ACTIVE_CRITIC_MODEL_KEY);
     const prompt = buildCriticPrompt({
       procedureCode: input.procedureCode,
       diagnosisCodes: input.diagnosisCodes,
       layerReasons: input.layerReasons,
       clinicalFlags: input.clinicalFlags,
       narrativeJson: JSON.stringify(input.sections),
+      systemTemplate: criticPrompt.template,
     });
     const result = await this.models.classify(prompt, false);
-    return parseCriticVerdict(result.text);
+    const verdict = parseCriticVerdict(result.text);
+    return {
+      ...verdict,
+      promptHash: promptMeta.promptHash,
+      modelHash: modelMeta.modelHash,
+    };
   }
 }

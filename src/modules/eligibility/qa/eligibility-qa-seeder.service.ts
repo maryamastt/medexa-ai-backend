@@ -18,11 +18,9 @@ import { EligibilityCheck } from '../entities/eligibility-check.entity';
 import { EligibilityReview } from '../entities/eligibility-review.entity';
 import { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
 import { hashPhi } from '../../../infrastructure/database/phi-crypto';
-import { persistVisitEligibilityState } from '../services/eligibility-outcome-sync';
-import { ensureAppUserRow, ensurePrismaTenantRow } from './eligibility-qa-db-sync';
 
 export { ELIGIBILITY_QA_SCENARIOS } from './eligibility-qa-scenarios';
-const PERMISSIONS = ['eligibility:read', 'eligibility:run', 'eligibility:bypass', 'visits:write'] as const;
+const PERMISSIONS = ['eligibility:read', 'eligibility:run', 'eligibility:bypass'] as const;
 
 @Injectable()
 export class EligibilityQaSeeder {
@@ -40,7 +38,6 @@ export class EligibilityQaSeeder {
       const tenantRepo = manager.getRepository(Tenant);
       let tenant = await tenantRepo.findOne({ where: { slug: tenantSlug } });
       if (!tenant) tenant = await tenantRepo.save(tenantRepo.create({ name: 'Eligibility QA', slug: tenantSlug, status: 'ACTIVE' }));
-      await ensurePrismaTenantRow(manager, tenant);
 
       const roleRepo = manager.getRepository(Role);
       let role = await roleRepo.findOne({ where: { name: 'ELIGIBILITY_QA_ADMIN' } });
@@ -73,14 +70,6 @@ export class EligibilityQaSeeder {
         user = await userRepo.save(user);
       }
 
-      const checkedInByUserId = await ensureAppUserRow(manager, {
-        id: user.id,
-        tenantId: tenant.id,
-        cognitoSub: user.cognitoSub,
-        email: user.email,
-        displayName: `${user.firstName} ${user.lastName}`.trim(),
-      });
-
       const isolationSlug = `${tenantSlug}-isolation`;
       let isolationTenant = await tenantRepo.findOne({ where: { slug: isolationSlug } });
       if (!isolationTenant) {
@@ -88,7 +77,6 @@ export class EligibilityQaSeeder {
           name: 'Eligibility QA Isolation', slug: isolationSlug, status: 'ACTIVE',
         }));
       }
-      await ensurePrismaTenantRow(manager, isolationTenant);
       const crossTenantUserSub = 'eligibility-qa-isolation-reviewer';
       let isolationUser = await userRepo.findOne({ where: { cognitoSub: crossTenantUserSub } });
       if (!isolationUser) {
@@ -163,9 +151,8 @@ export class EligibilityQaSeeder {
           visitType: scenario.visitType,
           requestedCptCode: scenario.requestedCptCode, serviceDescription: scenario.serviceDescription,
           benefitCategory: scenario.benefitCategory, serviceContextSource: 'MANUAL',
-          registeredOn, checkedInAt: new Date(), checkedInBy: checkedInByUserId,
-          eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
-          eligibilityReference: null, bypassReason: null,
+          registeredOn, checkedInAt: new Date(), checkedInBy: user.id,
+          eligibilityState: EligibilityOutcome.PENDING, eligibilityReference: null, bypassReason: null,
           bypassReconciledAt: null, closedAt: null,
         });
         Object.assign(visit, {
@@ -182,8 +169,8 @@ export class EligibilityQaSeeder {
           benefitCategory: scenario.benefitCategory,
           serviceContextSource: 'MANUAL',
           registeredOn,
-          checkedInBy: checkedInByUserId,
-          eligibilityState: persistVisitEligibilityState(EligibilityOutcome.PENDING) as EligibilityOutcome,
+          checkedInBy: user.id,
+          eligibilityState: EligibilityOutcome.PENDING,
           eligibilityReference: null,
           bypassReason: null,
           bypassReconciledAt: null,

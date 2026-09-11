@@ -17,6 +17,8 @@ import { EligibilityService } from './eligibility.service';
 import { EligibilityOutcome, EligibilityProcessingStatus, NetworkStatus } from './eligibility.types';
 
 let httpBaseUrl: string;
+const TENANT_A_ID = '11111111-1111-4111-8111-111111111111';
+const TENANT_B_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('Eligibility HTTP contract (e2e)', () => {
   let app: INestApplication;
@@ -26,30 +28,39 @@ describe('Eligibility HTTP contract (e2e)', () => {
     status: jest.fn(() => ({ module: 'eligibility', status: 'active' })),
     run: jest.fn(async () => ({ ...result, idempotentReplay: false })),
     current: jest.fn(async (tenantId: string, visitId: string) => {
-      if (tenantId !== 'tenant-a' || visitId !== 'visit-a') throw new EligibilityError('VISIT_NOT_FOUND', 'The Visit was not found.', 404);
+      if (tenantId !== TENANT_A_ID || visitId !== 'visit-a') throw new EligibilityError('VISIT_NOT_FOUND', 'The Visit was not found.', 404);
       return result;
     }),
     history: jest.fn(async () => [result]),
     benefits: jest.fn(async () => []),
     resolve: jest.fn(async () => ({ ...result, outcome: EligibilityOutcome.ELIGIBLE })),
-    bypass: jest.fn(async () => ({ id: 'bypass-1', visitId: 'visit-a', eligibilityCheckId: 'check-1', justification: 'Emergency stabilization', authorizedBy: 'user-a', bypassedAt: new Date().toISOString(), reconciledAt: null, financialDisposition: null })),
+    bypass: jest.fn(async () => ({
+      ...result,
+      outcome: EligibilityOutcome.BYPASSED,
+      bypass: {
+        justification: 'Emergency stabilization', authorizedBy: 'user-tenant-a',
+        bypassedAt: new Date().toISOString(), reconciledAt: null, reconciledOutcome: null,
+      },
+    })),
     reconcile: jest.fn(async () => ({ ...result, idempotentReplay: false })),
-    unreconciledBypasses: jest.fn(async () => []),
     reviewerInbox: jest.fn(async () => []),
     resolveReview: jest.fn(async () => ({ id: 'review-1', status: 'RESOLVED' })),
   };
   const accounts = {
     findByCognitoSub: jest.fn(async (sub: string) => {
-      if (sub === 'no-permissions') return principal('tenant-a', []);
-      if (sub === 'reader') return principal('tenant-a', ['eligibility:read']);
-      if (sub === 'tenant-b-admin') return principal('tenant-b', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
-      if (sub === 'admin') return principal('tenant-a', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
+      if (sub === 'no-permissions') return principal(TENANT_A_ID, 'user-no-permissions', []);
+      if (sub === 'reader') return principal(TENANT_A_ID, 'user-reader', ['eligibility:read']);
+      if (sub === 'tenant-b-admin') return principal(TENANT_B_ID, 'user-tenant-b', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
+      if (sub === 'admin') return principal(TENANT_A_ID, 'user-tenant-a', ['eligibility:read', 'eligibility:run', 'eligibility:bypass']);
       return null;
     }),
   };
 
+  const prevCognitoIssuer = process.env.COGNITO_ISSUER;
+
   beforeAll(async () => {
     process.env.AUTH_REQUIRED = 'true';
+    delete process.env.COGNITO_ISSUER;
     const module = await Test.createTestingModule({
       controllers: [EligibilityController],
       providers: [
@@ -84,6 +95,8 @@ describe('Eligibility HTTP contract (e2e)', () => {
 
   afterAll(async () => {
     delete process.env.AUTH_REQUIRED;
+    if (prevCognitoIssuer === undefined) delete process.env.COGNITO_ISSUER;
+    else process.env.COGNITO_ISSUER = prevCognitoIssuer;
     await app.close();
   });
 
@@ -95,13 +108,22 @@ describe('Eligibility HTTP contract (e2e)', () => {
   it('keeps missing x-user-sub at 401 with the Node error envelope', async () => {
     const response = await fetch(`${httpBaseUrl}/visits/visit-a/eligibility`);
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: { code: 'AUTHENTICATION_REQUIRED' } });
+    /*
+      §3.13 names the 401 code `UNAUTHENTICATED`. The previous value was
+      `HttpExceptionFilter`'s own invention and appears nowhere in the
+      catalogue; the filter now emits the specification codes for every status,
+      so this assertion follows the contract rather than the old behaviour.
+      Changed here only because the filter is shared platform code
+      (`src/common/filters/`) — the eligibility logic itself is untouched.
+    */
+    expect(await response.json()).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
   });
 
-  it('returns 403 when the principal lacks the endpoint permission', async () => {
+  it('keeps a genuinely unauthorized principal at 403', async () => {
     const response = await request('/visits/visit-a/eligibility', 'POST', 'reader', {});
     expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ error: { code: 'PERMISSION_DENIED' } });
+    // §3.13: INSUFFICIENT_SCOPE — "Required scope not held by the principal".
+    expect(await response.json()).toMatchObject({ error: { code: 'INSUFFICIENT_SCOPE' } });
     expect(service.run).not.toHaveBeenCalled();
   });
 
@@ -112,10 +134,18 @@ describe('Eligibility HTTP contract (e2e)', () => {
         'idempotency-key': 'desk-1', 'x-eligibility-scenario': 'eligible',
       }, body: '{}',
     });
-    expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({ outcome: 'ELIGIBLE', idempotentReplay: false });
-    expect(service.run).toHaveBeenCalledWith('tenant-a', 'visit-a', expect.objectContaining({ id: 'user-tenant-a' }), 'eligible', 'desk-1');
-    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-a', action: 'eligibility.run' }));
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({
+      operationId: 'check-1', status: 'SUCCEEDED',
+      resource: '/v1/visits/visit-a/eligibility',
+      statusUrl: '/v1/visits/visit-a/eligibility',
+      submittedAt: '2026-08-24T00:00:00.000Z',
+    });
+    expect(service.run).toHaveBeenCalledWith(
+      TENANT_A_ID, 'visit-a', expect.objectContaining({ id: 'user-tenant-a' }),
+      'eligible', 'desk-1', { force: false, reason: undefined },
+    );
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ tenantId: TENANT_A_ID, action: 'eligibility.run' }));
   });
 
   it('tenant A/B isolation returns indistinguishable NOT_FOUND', async () => {
@@ -129,8 +159,9 @@ describe('Eligibility HTTP contract (e2e)', () => {
       ['/visits/visit-a/eligibility', 'GET'],
       ['/visits/visit-a/eligibility/history', 'GET'],
       ['/visits/visit-a/eligibility/benefits', 'GET'],
-      ['/visits/visit-a/eligibility/resolve', 'POST', { candidateId: '00000000-0000-4000-8000-000000000001', note: 'Verified' }],
-      ['/visits/visit-a/eligibility/bypass', 'POST', { justification: 'Emergency stabilization' }],
+      ['/visits/visit-a/eligibility/bypass', 'POST', {
+        justification: 'Emergency stabilization', authorizedBy: 'user-tenant-a', visitType: 'EMERGENCY',
+      }],
       ['/visits/visit-a/eligibility/reconcile', 'POST', {}],
       ['/reviewer-inbox/eligibility', 'GET'],
       ['/reviewer-inbox/eligibility/00000000-0000-4000-8000-000000000002/resolve', 'POST', { decision: 'ACCEPT', explanation: 'Reviewer accepted' }],
@@ -139,27 +170,97 @@ describe('Eligibility HTTP contract (e2e)', () => {
       const response = await request(path, method, 'admin', body);
       expect(response.status).toBeLessThan(300);
     }
+    const resolve = await request(
+      '/visits/visit-a/eligibility/resolve',
+      'POST',
+      'admin',
+      { candidateId: '00000000-0000-4000-8000-000000000001', note: 'Verified' },
+      { 'If-Match': '"check-1"' },
+    );
+    expect(resolve.status).toBe(202);
   });
 
   it('validates bypass bodies and audits a valid authorized bypass', async () => {
     const invalid = await request('/visits/visit-a/eligibility/bypass', 'POST', 'admin', { justification: ' ' });
     expect(invalid.status).toBe(400);
-    const valid = await request('/visits/visit-a/eligibility/bypass', 'POST', 'admin', { justification: 'Emergency stabilization' });
-    expect(valid.status).toBe(201);
+    const valid = await request('/visits/visit-a/eligibility/bypass', 'POST', 'admin', {
+      justification: 'Emergency stabilization', authorizedBy: 'user-tenant-a', visitType: 'EMERGENCY',
+    });
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({
+      outcome: 'BYPASSED', bypass: { justification: 'Emergency stabilization' },
+    });
     expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'eligibility.bypass', userId: 'user-tenant-a' }));
+  });
+
+  it('requires If-Match for ambiguous candidate resolution', async () => {
+    const response = await request(
+      '/visits/visit-a/eligibility/resolve',
+      'POST',
+      'admin',
+      { candidateId: '00000000-0000-4000-8000-000000000001', note: 'Verified' },
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
+  });
+
+  it('lets an authorized principal reach force-reason domain validation and audits an accepted reason', async () => {
+    service.run.mockRejectedValueOnce(new EligibilityError(
+      'DOMAIN_RULE_VIOLATION', 'A reason is required when force is true.',
+    ));
+    const invalid = await request('/visits/visit-a/eligibility', 'POST', 'admin', { force: true });
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toMatchObject({
+      error: { code: 'DOMAIN_RULE_VIOLATION' },
+    });
+    expect(service.run).toHaveBeenNthCalledWith(
+      1,
+      TENANT_A_ID,
+      'visit-a',
+      expect.objectContaining({ id: 'user-tenant-a' }),
+      undefined,
+      undefined,
+      { force: true, reason: undefined },
+    );
+
+    const valid = await request('/visits/visit-a/eligibility', 'POST', 'admin', {
+      force: true,
+      reason: 'Manual retry after payer timeout',
+    });
+    expect(valid.status).toBe(202);
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'eligibility.run',
+      metadata: expect.objectContaining({
+        force: true,
+        reason: 'Manual retry after payer timeout',
+      }),
+    }));
   });
 });
 
-async function request(path: string, method: string, sub: string, body?: unknown): Promise<Response> {
+async function request(
+  path: string,
+  method: string,
+  sub: string,
+  body?: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
   return fetch(`${httpBaseUrl}${path}`, {
     method,
-    headers: { 'content-type': 'application/json', 'x-user-sub': sub },
+    headers: { 'content-type': 'application/json', 'x-user-sub': sub, ...extraHeaders },
     ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
   });
 }
 
-function principal(tenantId: string, permissions: string[]) {
-  return { id: `user-${tenantId}`, email: `${tenantId}@medexa.local`, tenant: { id: tenantId, name: tenantId, slug: tenantId }, role: { id: 'role-1', name: 'ADMIN' }, permissions };
+function principal(tenantId: string, userId: string, permissions: string[]) {
+  return {
+    id: userId,
+    email: `${userId}@medexa.local`,
+    tenant: { id: tenantId, name: tenantId, slug: tenantId },
+    // Keep authorization controlled by each fixture's explicit permissions.
+    role: { id: 'role-1', name: 'ELIGIBILITY_TEST' },
+    permissions,
+  };
 }
 
 function eligibilityResult() {

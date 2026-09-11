@@ -6,8 +6,9 @@ import { evaluateServiceOrderRelease } from '../../service-orders/domain/service
 /**
  * Applies the release gate to the ServiceOrder — WP-173 + WP-174.
  *
- * All release-state writes go through the canonical WP-174 evaluator so payer
- * approval alone cannot persist Released when patient notification is required.
+ * WP-173 C6 (NotRequired releases) remains in `evaluateReleaseGate`.
+ * WP-174 patient notification rules are applied via `evaluateServiceOrderRelease`
+ * so payer approval alone cannot persist Released when notification is required.
  */
 @Injectable()
 export class ReleaseGateService {

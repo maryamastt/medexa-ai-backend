@@ -31,7 +31,6 @@ export const ELIGIBILITY_QA_CANONICAL_ROLE_SCOPES = [
   'eligibility:read',
   'eligibility:run',
   'eligibility:bypass',
-  'visits:write',
 ] as const;
 
 export type EligibilityQaCanonicalRoleScope =

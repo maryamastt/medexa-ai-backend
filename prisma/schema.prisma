@@ -221,6 +221,8 @@ model Tenant {
   quarantinedResources      QuarantinedResource[]
   preauthReviews            PreauthReview[]
   outboxEvents              OutboxEvent[]
+  preauthOperations         PreauthOperation[]
+  authorizationRequestHistories AuthorizationRequestHistory[]
   rcmPipelineHandoffs       RcmPipelineHandoff[]
 
   @@map("tenant")
@@ -589,7 +591,7 @@ model Case {
   supportingDocs       SupportingDoc[]
   reconciliations      Reconciliation[]
   denialCases          DenialCase[]
-  complaintCases         ComplaintCase[]
+  complaintCases       ComplaintCase[]
   recoveryCases        RecoveryCase[]
   eligibilityChecks    EligibilityCheck[]
   consultationNotes    ConsultationNote[]   @relation("CaseConsultationNotes")
@@ -957,7 +959,7 @@ model AppUser {
   cognitoSub  String    @unique @map("cognito_sub")
   email       String
   displayName String    @map("display_name")
-  /// WP-171 — clinician DHA professional licence captured at signature time.
+  /// WP-171 — authenticated clinician DHA licence (authoritative for legal signing).
   dhaLicenceId String?  @map("dha_licence_id") @db.VarChar(32)
   status      String    @default("ACTIVE") @db.VarChar(32)
   mfaEnabled  Boolean   @default(false) @map("mfa_enabled")
@@ -1101,6 +1103,7 @@ model DictCpt {
   description        String
   groupName          String? @map("group_name")
   active             Boolean @default(true)
+  /// WP-172 — authoritative time-based CPT flag (not runtime hard-coded lists).
   isTimeBased        Boolean @default(false) @map("is_time_based")
   timeUnitMinutes    Int?    @map("time_unit_minutes")
   timeMinimumMinutes Int?    @map("time_minimum_minutes")
@@ -1453,7 +1456,7 @@ model ServiceOrder {
   isTimeBased         Boolean   @default(false) @map("is_time_based")
   startedAt           DateTime? @map("started_at")
   endedAt             DateTime? @map("ended_at")
-  /// PostgreSQL GENERATED ALWAYS AS floor(epoch(ended_at - started_at)/60) — never written by app.
+  /// WP-172 — DB GENERATED STORED from started_at/ended_at; never written by app.
   measuredMinutes     Int?      @map("measured_minutes")
   units               Int?
   performedAt         DateTime? @map("performed_at")
@@ -1514,7 +1517,7 @@ model EligibilityCheck {
   operationId                       String?   @map("operation_id") @db.Uuid
   idempotencyKey                    String?   @map("idempotency_key") @db.VarChar(255)
   isCurrent                         Boolean   @default(true) @map("is_current")
-  resolvedById                      String?   @map("resolved_by_id") @db.Uuid
+  resolvedById                      String?   @map("resolved_by") @db.Uuid
   resolutionNote                    String    @default("") @map("resolution_note")
   fhirCoverageeligibilityresponseId String?   @map("fhir_coverageeligibilityresponse_id")
   requestedAt                       DateTime? @map("requested_at")
@@ -1725,6 +1728,7 @@ model AuthorizationRequest {
   ruleLayerResults     RuleLayerResult[]
   documentRequirements DocumentRequirement[]
   preauthReviews       PreauthReview[]
+  historyEvents        AuthorizationRequestHistory[]
 
   @@index([tenantId, reviewStatus])
   // Serves the calibration fit, which is the only query that scans a tenant's
@@ -1813,6 +1817,52 @@ model PreauthReview {
 
   @@index([tenantId, authorizationRequestId])
   @@map("preauth_review")
+}
+
+/// API §3.10 / IMPROVEMENTS #15 — durable pre-auth command operations (assess, narrative, …).
+model PreauthOperation {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  operationId    String    @map("operation_id") @db.Uuid
+  serviceOrderId String    @map("service_order_id") @db.Uuid
+  command        String    @db.VarChar(64)
+  phase          String    @db.VarChar(32)
+  idempotencyKey String?   @map("idempotency_key") @db.VarChar(128)
+  resultJson     Json?     @map("result_json")
+  errorJson      Json?     @map("error_json")
+  startedAt      DateTime  @default(now()) @map("started_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, operationId])
+  @@index([tenantId, phase, createdAt])
+  @@map("preauth_operation")
+}
+
+/// IMPROVEMENTS #4 — append-only authorization assessment history for audit replay.
+model AuthorizationRequestHistory {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  authorizationRequestId String   @map("authorization_request_id") @db.Uuid
+  serviceOrderId         String   @map("service_order_id") @db.Uuid
+  eventType              String   @map("event_type") @db.VarChar(64)
+  version                Int
+  actor                  String   @default("") @db.VarChar(128)
+  correlationId          String?  @map("correlation_id") @db.VarChar(64)
+  rulesetHash            String?  @map("ruleset_hash") @db.VarChar(64)
+  promptHash             String?  @map("prompt_hash") @db.VarChar(64)
+  payload                Json     @default("{}")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  tenant               Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  authorizationRequest AuthorizationRequest @relation(fields: [authorizationRequestId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, serviceOrderId, createdAt])
+  @@index([authorizationRequestId, version])
+  @@map("authorization_request_history")
 }
 
 /// WP-62 policy table — GLOBAL (no tenant). Empty-string payer = default/agnostic row.
@@ -2225,7 +2275,7 @@ model DenialCase {
   winnability           Decimal?  @db.Decimal(5, 2)
   status                String    @default("DRAFT") @db.VarChar(32)
   appealStatusUpdatedAt DateTime? @map("appeal_status_updated_at")
-  appealDraft           String?   @map("appeal_draft")
+  appealDraft          Json?   @map("appeal_draft")
   urgencyScore          Decimal?  @map("urgency_score") @db.Decimal(5, 2)
   winnabilityScore      Decimal?  @map("winnability_score") @db.Decimal(5, 2)
   priorityRank          Decimal?  @map("priority_rank") @db.Decimal(5, 2)
@@ -2277,7 +2327,7 @@ model Appeal {
   valueScore           Decimal?  @map("value_score") @db.Decimal(5, 2)
   winnabilityScore     Decimal?  @map("winnability_score") @db.Decimal(5, 2)
   priorityScore        Decimal?  @map("priority_score") @db.Decimal(5, 2)
-  appealDraft          String?   @map("appeal_draft")
+  appealDraft          Json?   @map("appeal_draft")
   eclaimPayloadId      String?   @map("eclaim_payload_id") @db.Uuid
   transactionReference String?   @map("transaction_reference")
   submittedAt          DateTime? @map("submitted_at")

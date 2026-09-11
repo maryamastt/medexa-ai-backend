@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { isUuid } from '../../../common/tenancy/tenant-context';
+import { ReconInvalidStateTransitionError } from '../errors/recon.errors';
 import {
   ReconciliationEntity,
   ReconExceptionEntity,
@@ -93,9 +94,19 @@ export class ExceptionGateService {
       // skip missing-line scan
     } else {
       const receivedActivityIds = new Set(input.remitLines.map((l) => String(l.activityId).trim()));
+      const correlatedBilledActivityIds = new Set(
+        input.remitLines
+          .filter((l) => l.serviceLineId)
+          .map((l) => {
+            const sl = input.submittedServiceLines.find((s) => s.id === l.serviceLineId);
+            return sl ? String(sl.activityId).trim() : null;
+          })
+          .filter((id): id is string => Boolean(id)),
+      );
       for (const sLine of input.submittedServiceLines) {
         const sActId = String(sLine.activityId).trim();
         if (!sActId || receivedActivityIds.has(sActId)) continue;
+        if (correlatedBilledActivityIds.has(sActId)) continue;
         if (!isAlreadyTracked(ReconExceptionKind.MISSING_REMIT_LINE, sActId)) {
           newExceptions.push({
             id: randomUUID(),
@@ -186,11 +197,16 @@ export class ExceptionGateService {
    * Asserts the WP-86 investigation gate is cleared before allowing payment posting or variance flagging.
    */
   assertGateCleared(reconciliation: ReconciliationEntity, openExceptionCount = 0): void {
+    if (reconciliation.dataIssueFlag) {
+      throw new ReconInvalidStateTransitionError(
+        `Action blocked: Reconciliation ${reconciliation.id} has an ERA/remittance data issue hold.`,
+      );
+    }
     if (
       reconciliation.investigationStatus === InvestigationStatus.OPEN ||
       openExceptionCount > 0
     ) {
-      throw new BadRequestException(
+      throw new ReconInvalidStateTransitionError(
         `Action blocked by WP-86 Investigation Gate: Reconciliation ${reconciliation.id} has open unmatched exceptions.`,
       );
     }

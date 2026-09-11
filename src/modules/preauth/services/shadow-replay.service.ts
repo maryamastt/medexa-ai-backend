@@ -60,7 +60,7 @@ export class ShadowReplayService {
         // Re-assess in dryRun mode to avoid side effects
         const result = await this.assessment.assess({
           tenantId,
-          serviceOrderId: authReq.serviceOrderId,
+          serviceOrderId: authReq.serviceOrderId ?? comp.caseId,
           actor: 'shadow-replay-bot',
           dryRun: true,
         });

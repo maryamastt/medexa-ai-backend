@@ -126,7 +126,9 @@ describe('PriorAuthorization XML', () => {
     const parsed = parsePriorAuthorizationXml(sampleResponse);
     expect(parsed.priorRequestId).toBe('REQ-99887722');
     expect(parsed.authorizationNumber).toBe('AUTH-2026-883910');
-    expect(parsed.overallDecision).toBe('Partial');
+    // LLD §3.5 DecisionStatus stores 'PartiallyApproved'; the API wire form
+    // ('PARTIAL', §5.6) is projected at the edge by toApiPayerDecision.
+    expect(parsed.overallDecision).toBe('PartiallyApproved');
     expect(parsed.activities).toHaveLength(2);
   });
 

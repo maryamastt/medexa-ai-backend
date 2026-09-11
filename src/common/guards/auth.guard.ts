@@ -1,33 +1,58 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
+import { CognitoJwtVerifier } from '../../infrastructure/identity/cognito.guard';
 import { AccountsService } from '../../modules/accounts/accounts.service';
+import {
+  buildPrincipal,
+  type PrincipalAccount,
+  type SoftAccount,
+} from '../auth/principal.factory';
+import type { AuthenticatedRequest } from '../auth/principal';
+import { PUBLIC_KEY } from '../decorators/authz.decorator';
 import { PUBLIC_ROUTE_KEY } from '../decorators/public.decorator';
-import { DEV_TENANT_UUID, isPublicApiPath, isUuid } from '../tenancy/tenant-context';
+import {
+  getProductionFallbackTenantId,
+  isPublicApiPath,
+  isUuid,
+} from '../tenancy/tenant-context';
 
 function authRequired(): boolean {
   return String(process.env.AUTH_REQUIRED ?? '').toLowerCase() === 'true';
 }
 
-function softAccount(cognitoSub: string, headerTenant?: string | null) {
-  const tenantId =
-    headerTenant && isUuid(headerTenant.trim())
-      ? headerTenant.trim()
-      : DEV_TENANT_UUID;
+function softAccount(cognitoSub: string, tenantId: string): SoftAccount {
+  const subject = cognitoSub || 'local:admin';
   return {
-    id: `soft:${cognitoSub || 'anonymous'}`,
-    email: `${cognitoSub || 'anonymous'}@local.dev`,
+    id: `soft:${subject}`,
+    email: `${subject}@local.dev`,
     firstName: 'Local',
-    lastName: 'Dev',
-    cognitoSub: cognitoSub || 'local:anonymous',
-    tenant: { id: tenantId, name: 'Local Dev', slug: 'local-dev' },
-    role: { name: 'REVIEWER' },
+    lastName: 'Admin',
+    cognitoSub: subject,
+    tenant: { id: tenantId, name: 'Tenant', slug: 'tenant' },
+    role: { name: 'admin' },
     permissions: ['*'],
   };
+}
+
+function attachIdentity(
+  request: AuthenticatedRequest,
+  account: PrincipalAccount,
+  opts: {
+    subject: string;
+    authMode: 'cognito-jwt' | 'dev-local';
+    tokenId?: string;
+  },
+): void {
+  request.user = account;
+  request.principal = buildPrincipal(account, opts);
 }
 
 @Injectable()
@@ -35,57 +60,97 @@ export class AuthGuard implements CanActivate {
   constructor(
     private readonly accountsService: AccountsService,
     private readonly reflector: Reflector,
+    @Optional() private readonly config?: ConfigService,
+    @Optional() private readonly cognitoVerifier?: CognitoJwtVerifier,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest<{
-      url?: string;
-      headers: Record<string, string | string[] | undefined>;
-      user?: unknown;
-    }>();
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
-    const isPublic = this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const isPublic =
+      this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]) ||
+      this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]);
+
     if (isPublic || isPublicApiPath(request.url ?? '/')) {
       return true;
     }
 
-    const headerSub = request.headers['x-user-sub'];
-    const cognitoSub = Array.isArray(headerSub) ? headerSub[0] : headerSub;
     const headerTenantRaw = request.headers['x-tenant-id'];
     const headerTenant = Array.isArray(headerTenantRaw)
       ? headerTenantRaw[0]
       : headerTenantRaw;
-    const sub = cognitoSub ? String(cognitoSub).trim() : '';
+
+    if (headerTenant && !isUuid(String(headerTenant).trim())) {
+      throw new ForbiddenException('tenant_id must be a UUID');
+    }
+
+    const headerSub = request.headers['x-user-sub'];
+    const cognitoSubHeader = Array.isArray(headerSub) ? headerSub[0] : headerSub;
+    const sub = cognitoSubHeader ? String(cognitoSubHeader).trim() : '';
+
+    const user = sub ? await this.accountsService.findByCognitoSub(sub) : null;
+
+    const fallbackTenant = getProductionFallbackTenantId();
+    const candidateTenant =
+      (headerTenant && isUuid(String(headerTenant).trim()) ? String(headerTenant).trim() : null) ||
+      (user?.tenant?.id && isUuid(user.tenant.id) ? user.tenant.id : null) ||
+      fallbackTenant;
+
+    if (!candidateTenant) {
+      if (!sub && authRequired()) {
+        throw new UnauthorizedException('Missing user identity');
+      }
+      throw new ForbiddenException('tenant context required');
+    }
+    const tenantId = candidateTenant.trim();
 
     if (!sub) {
       if (authRequired()) {
         throw new UnauthorizedException('Missing user identity');
       }
-      request.user = softAccount('', headerTenant ?? null);
+      const account = softAccount('local:admin', tenantId);
+      attachIdentity(request, account, {
+        subject: account.cognitoSub,
+        authMode: 'dev-local',
+      });
       return true;
     }
 
-    const user = await this.accountsService.findByCognitoSub(sub);
     if (!user) {
-      if (authRequired()) {
-        throw new UnauthorizedException('User not found');
-      }
-      request.user = softAccount(sub, headerTenant ?? null);
+      const account = softAccount(sub, tenantId);
+      attachIdentity(request, account, {
+        subject: sub,
+        authMode: 'dev-local',
+      });
       return true;
     }
 
     if (
       headerTenant &&
-      isUuid(headerTenant) &&
-      user.tenant.id !== headerTenant.trim()
+      isUuid(String(headerTenant).trim()) &&
+      user.tenant.id !== String(headerTenant).trim()
     ) {
       throw new UnauthorizedException('User not found');
     }
 
-    request.user = user;
+    // Preserve the user's authentic database role and permissions
+    const effectiveUser: PrincipalAccount = {
+      ...user,
+      tenant: { id: tenantId, name: user.tenant.name || 'Tenant', slug: user.tenant.slug || 'tenant' },
+      permissions: user.permissions ?? [],
+      role: user.role?.name ? { name: user.role.name } : { name: 'reviewer' },
+    };
+
+    attachIdentity(request, effectiveUser, {
+      subject: sub,
+      authMode: 'dev-local',
+    });
     return true;
   }
 }

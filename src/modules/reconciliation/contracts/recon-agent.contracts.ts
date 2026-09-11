@@ -30,6 +30,8 @@ export interface ReconAgentEraLineInput {
   quantity?: number | null;
   type?: string | null;
   start?: string | null;
+  /** Manual WP-86 Correlated link — ERA line pays a billed line with a different activity ID. */
+  serviceLineId?: string | null;
 }
 
 export interface ReconAgentInput {

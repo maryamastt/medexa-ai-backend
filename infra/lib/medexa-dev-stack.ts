@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import {
+  ArnFormat,
   CfnOutput,
   Duration,
   RemovalPolicy,
@@ -49,20 +50,12 @@ const BACKEND_ENV_SECRET_KEYS = [
   'COGNITO_ISSUER',
   'STEP_FUNCTIONS_STATE_MACHINE_ARN',
   'SQS_AGENT_TASKS_URL',
-  'SQS_REMITTANCE_QUEUE_URL',
-  'SQS_REMITTANCE_DLQ_URL',
-  'SQS_APPEAL_GEN_QUEUE_URL',
-  'SQS_APPEAL_GEN_DLQ_URL',
   'S3_DOCUMENTS_BUCKET',
   'S3_DOCUMENTS_KMS_KEY_ID',
   'S3_UPLOAD_URL_EXPIRES_SECONDS',
   'S3_MAX_DOCUMENT_BYTES',
   'EVENT_BUS_NAME',
-  'EVENT_REMITTANCE_RECEIVED',
-  'EVENT_RECON_TO_APPEAL',
-  'RECON_DEFAULT_AGENT_MODE',
   'RECON_MATERIALITY_TOLERANCE_AED',
-  'RECON_ENABLE_QUEUE_CONSUMER',
   'DEFAULT_TENANT_HEADER',
   'OPS_ADMIN_USERNAME',
   'OPS_ADMIN_PASSWORD',
@@ -244,9 +237,46 @@ export class MedexaDevStack extends Stack {
       'ApiTaskDefinition',
       {
         family: 'medexa-dev-api',
-        cpu: 1024,
-        memoryLimitMiB: 2048,
+        cpu: 512,
+        memoryLimitMiB: 1024,
       },
+    );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['ecs:RunTask'],
+        resources: [taskDefinition.taskDefinitionArn],
+      }),
+    );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['ecs:DescribeServices', 'ecs:DescribeTasks'],
+        resources: ['*'],
+      }),
+    );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['logs:GetLogEvents'],
+        resources: [
+          this.formatArn({
+            service: 'logs',
+            resource: 'log-group',
+            resourceName: `${logGroup.logGroupName}:log-stream:api/ApiContainer/*`,
+            arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+          }),
+        ],
+      }),
+    );
+    githubDeployRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['iam:PassRole'],
+        resources: [
+          taskDefinition.taskRole.roleArn,
+          taskDefinition.obtainExecutionRole().roleArn,
+        ],
+        conditions: {
+          StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' },
+        },
+      }),
     );
 
     const transcribeDataAccessRole = new iam.Role(
@@ -358,19 +388,10 @@ export class MedexaDevStack extends Stack {
       BACKEND_ENV_SECRET_NAME,
     );
     backendEnvSecret.grantRead(taskDefinition.obtainExecutionRole());
-    backendEnvSecret.grantRead(githubDeployRole);
-    githubDeployRole.addToPolicy(
-      new iam.PolicyStatement({
-        actions: ['secretsmanager:PutSecretValue'],
-        resources: [backendEnvSecret.secretArn],
-      }),
-    );
     const infrastructureEnvironmentKeys = new Set([
       'S3_DOCUMENTS_BUCKET',
       'S3_DOCUMENTS_KMS_KEY_ID',
       'EVENT_BUS_NAME',
-      'PORT',
-      'NODE_ENV',
     ]);
     const containerSecrets = Object.fromEntries(
       BACKEND_ENV_SECRET_KEYS.filter(
@@ -390,15 +411,21 @@ export class MedexaDevStack extends Stack {
         streamPrefix: 'api',
       }),
       secrets: containerSecrets,
+      healthCheck: {
+        command: [
+          'CMD-SHELL',
+          'wget -qO- http://localhost:3000/api/v1/health/ready >/dev/null || exit 1',
+        ],
+        interval: Duration.seconds(30),
+        timeout: Duration.seconds(5),
+        retries: 3,
+        startPeriod: Duration.seconds(180),
+      },
     });
     container.addPortMappings({
       containerPort: 3000,
       protocol: ecs.Protocol.TCP,
     });
-    container.addEnvironment('PORT', '3000');
-    container.addEnvironment('NODE_ENV', 'production');
-    container.addEnvironment('AWS_REGION', this.region);
-    container.addEnvironment('AWS_DEFAULT_REGION', this.region);
     container.addEnvironment(
       'S3_DOCUMENTS_BUCKET',
       clinicalStorageBucket.bucketName,
@@ -425,7 +452,6 @@ export class MedexaDevStack extends Stack {
       circuitBreaker: {
         rollback: true,
       },
-      healthCheckGracePeriod: Duration.seconds(300),
       minHealthyPercent: 0,
       maxHealthyPercent: 200,
     });
@@ -476,14 +502,17 @@ export class MedexaDevStack extends Stack {
       securityGroups: [vpcLinkSecurityGroup],
     });
     const httpApi = new apigwv2.HttpApi(this, 'HttpApi', {
-      apiName: 'medexa-dev-health',
+      apiName: 'medexa-dev-api',
       description:
-        'Health/ops plus narrow Eligibility QA Check-In routes; other business APIs stay unpublished',
+        'Full Nest API via public catch-all proxy (no API Gateway authorizer)',
       corsPreflight: {
         allowOrigins: ['*'],
         allowMethods: [
           apigwv2.CorsHttpMethod.GET,
           apigwv2.CorsHttpMethod.POST,
+          apigwv2.CorsHttpMethod.PUT,
+          apigwv2.CorsHttpMethod.PATCH,
+          apigwv2.CorsHttpMethod.DELETE,
           apigwv2.CorsHttpMethod.OPTIONS,
         ],
         allowHeaders: [
@@ -493,6 +522,8 @@ export class MedexaDevStack extends Stack {
           'idempotency-key',
           'x-eligibility-scenario',
           'x-medexa-eligibility-qa-key',
+          'x-tenant-id',
+          'x-user-sub',
         ],
       },
     });
@@ -525,93 +556,21 @@ export class MedexaDevStack extends Stack {
       },
     );
 
-    for (const routePath of [
-      '/',
-      '/api/v1/health',
-      '/api/v1/health/ready',
-      '/ops',
-      '/api/v1/ops/summary',
-      '/api/v1/ops/logs',
-      '/api/v1/ops/live',
-      '/api/v1/ops/api-logs',
-      '/api/v1/ops/agents',
-      '/api/v1/ops/user-activity',
-      '/api/v1/ops/login-activity',
-      '/api/v1/ops/environment',
-    ]) {
-      httpApi.addRoutes({
-        path: routePath,
-        methods: [apigwv2.HttpMethod.GET],
-        integration: albIntegration,
-      });
-    }
+    // Root + catch-all — every Nest route is reachable publicly.
+    httpApi.addRoutes({
+      path: '/',
+      methods: [apigwv2.HttpMethod.ANY],
+      integration: albIntegration,
+    });
+    httpApi.addRoutes({
+      path: '/{proxy+}',
+      methods: [apigwv2.HttpMethod.ANY],
+      integration: albIntegration,
+    });
 
-    // Narrow Eligibility QA surface only. Nest EligibilityQaIngressMiddleware
-    // requires x-medexa-eligibility-qa-key and forces the QA user sub using
-    // temporary backend constants (Secrets Manager migration later).
-    const eligibilityQaRoutes: Array<{
-      path: string;
-      methods: apigwv2.HttpMethod[];
-    }> = [
-      {
-        path: '/api/v1/patients/lookup',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      { path: '/api/v1/facilities', methods: [apigwv2.HttpMethod.GET] },
-      { path: '/api/v1/coverages', methods: [apigwv2.HttpMethod.GET] },
-      {
-        path: '/api/v1/visits',
-        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
-      },
-      { path: '/api/v1/visits/{visitId}', methods: [apigwv2.HttpMethod.GET] },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility',
-        methods: [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/history',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/benefits',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/resolve',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/bypass',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/visits/{visitId}/eligibility/reconcile',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/reviewer-inbox/eligibility',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-      {
-        path: '/api/v1/reviewer-inbox/eligibility/{reviewId}/resolve',
-        methods: [apigwv2.HttpMethod.POST],
-      },
-      {
-        path: '/api/v1/eligibility/status',
-        methods: [apigwv2.HttpMethod.GET],
-      },
-    ];
-    for (const route of eligibilityQaRoutes) {
-      httpApi.addRoutes({
-        path: route.path,
-        methods: route.methods,
-        integration: albIntegration,
-      });
-    }
-
-    new CfnOutput(this, 'EligibilityQaApiNote', {
+    new CfnOutput(this, 'PublicApiNote', {
       value:
-        'Eligibility QA routes require the Nest temporary QA ingress header; FE aws-qa proxy injects it server-side from local env.',
+        'All /api/v1/* routes are public at API Gateway. Nest still enforces Eligibility QA key on check-in paths and AUTH_REQUIRED if set in secrets.',
     });
 
     container.addEnvironment('OPS_API_ID', httpApi.apiId);
@@ -747,7 +706,7 @@ export class MedexaDevStack extends Stack {
 
     new CfnOutput(this, 'ApiUrl', {
       value: httpApi.apiEndpoint,
-      description: 'Public health-only API Gateway endpoint',
+      description: 'Public API Gateway (catch-all; no JWT authorizer)',
     });
     new CfnOutput(this, 'HealthUrl', {
       value: `${httpApi.apiEndpoint}/api/v1/health/ready`,

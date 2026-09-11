@@ -17,17 +17,16 @@ export interface ClassifyLinesResult {
 
 /**
  * WP-81 Line Status Classification:
- * Evaluates line variance = (net_aed - payment_amount_aed) against materiality tolerance.
+ * Evaluates line variance = (net_aed - payment_amount_aed).
  * Statuses:
- *  - MATCHED: variance <= tolerance
- *  - UNDERPAID: variance > tolerance AND has denial code or adjustment reason
- *  - SHORT_PAID: variance > tolerance AND has NO stated reason
+ *  - MATCHED: variance === 0 only (no materiality threshold)
+ *  - UNDERPAID: variance !== 0 AND has denial code or adjustment reason
+ *  - SHORT_PAID: variance !== 0 AND has NO stated reason
  *  - UNMATCHED: serviceLineId is null
  */
 @Injectable()
 export class LineClassificationService {
   classifyLines(input: ClassifyLinesInput): ClassifyLinesResult {
-    const tolerance = input.materialityToleranceAed ?? 0.0;
     let matchedCount = 0;
     let underpaidCount = 0;
     let shortPaidCount = 0;
@@ -41,7 +40,7 @@ export class LineClassificationService {
         return { ...line, varianceAed, status: RemitLineStatus.UNMATCHED };
       }
 
-      if (varianceAed <= tolerance) {
+      if (varianceAed === 0) {
         matchedCount++;
         return { ...line, varianceAed, status: RemitLineStatus.MATCHED };
       }

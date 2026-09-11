@@ -1,9 +1,9 @@
-import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
 @Entity('eligibility_review')
 @Index(['tenantId', 'status', 'priority'])
 export class EligibilityReview {
-  @PrimaryGeneratedColumn('uuid') id: string;
+  @PrimaryColumn('uuid') id: string;
   @Column({ name: 'tenant_id', type: 'uuid' }) tenantId: string;
   @Column({ name: 'visit_id', type: 'uuid' }) visitId: string;
   @Column({ name: 'eligibility_check_id', type: 'uuid' }) eligibilityCheckId: string;
@@ -14,6 +14,8 @@ export class EligibilityReview {
   @Column({ length: 32, default: '' }) decision: string;
   @Column({ type: 'text', default: '' }) explanation: string;
   @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true }) resolvedAt: Date | null;
-  @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
-  @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+  @Column({ name: 'created_by', type: 'varchar', length: 128 }) createdBy: string;
+  @Column({ name: 'updated_by', type: 'varchar', length: 128 }) updatedBy: string;
+  @Column({ name: 'created_at', type: 'timestamptz' }) createdAt: Date;
+  @Column({ name: 'updated_at', type: 'timestamptz' }) updatedAt: Date;
 }

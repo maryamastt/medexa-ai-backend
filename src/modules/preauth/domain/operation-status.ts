@@ -100,3 +100,68 @@ export function completedOperation(input: {
     completedAt: completedAt.toISOString(),
   };
 }
+
+/**
+ * Honest in-flight status when work is bulkheaded off the request path (#15).
+ *
+ * Reports `PENDING` — API Spec §3.10's name for accepted-and-queued. The
+ * previous `QUEUED` was this module's own spelling of the same state; see
+ * `OperationPhase` for why one platform emitting two words for one phase is a
+ * cost paid by every polling client.
+ */
+export function queuedOperation(input: {
+  operationId: string;
+  startedAt: Date;
+  message?: string;
+}): OperationStatus {
+  return {
+    operationId: input.operationId,
+    phase: 'PENDING',
+    percentComplete: 0,
+    ...(input.message ? { message: input.message } : {}),
+    startedAt: input.startedAt.toISOString(),
+    updatedAt: input.startedAt.toISOString(),
+  };
+}
+
+/**
+ * The operation is parked at the WP-69 human-review gate.
+ *
+ * §3.10: *"`AWAITING_HUMAN` is a normal resting state, not a stall — it may
+ * persist for hours."* `percentComplete` deliberately stays where the machine
+ * work left it rather than advancing: nothing is progressing, and a bar that
+ * creeps forward while a case sits in a reviewer's queue tells the operator a
+ * story about throughput that is not happening.
+ */
+export function awaitingHumanOperation(input: {
+  operationId: string;
+  startedAt: Date;
+  percentComplete?: number;
+  message?: string;
+}): OperationStatus {
+  return {
+    operationId: input.operationId,
+    phase: 'AWAITING_HUMAN',
+    percentComplete: input.percentComplete ?? 100,
+    ...(input.message ? { message: input.message } : {}),
+    startedAt: input.startedAt.toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function runningOperation(input: {
+  operationId: string;
+  startedAt: Date;
+  percentComplete?: number;
+  message?: string;
+}): OperationStatus {
+  const updatedAt = new Date();
+  return {
+    operationId: input.operationId,
+    phase: 'RUNNING',
+    percentComplete: input.percentComplete ?? 50,
+    ...(input.message ? { message: input.message } : {}),
+    startedAt: input.startedAt.toISOString(),
+    updatedAt: updatedAt.toISOString(),
+  };
+}

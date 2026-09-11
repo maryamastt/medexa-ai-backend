@@ -15,6 +15,7 @@ import { Request, Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
+import { currentTenantId, getProductionFallbackTenantId } from '../../common/tenancy/tenant-context';
 import { CreateVisitDto } from '../encounters/dto/create-visit.dto';
 import { AuthenticatedUser } from '../eligibility/eligibility.types';
 import { isDemoRunEnabled } from './demo-run.constants';
@@ -39,7 +40,10 @@ export class DemoRunController {
   }
 
   private tenantId(req: Request): string {
-    const id = this.tenancy.resolveTenantId(req.headers as Record<string, string>);
+    const id =
+      currentTenantId() ??
+      this.tenancy.resolveTenantId(req.headers as Record<string, string>) ??
+      getProductionFallbackTenantId();
     if (!id) throw new ForbiddenException('Tenant required');
     return id;
   }
@@ -133,7 +137,7 @@ export class DemoRunController {
   }
 
   @Post('cases/:caseId/satisfy-clinical-docs')
-  @ApiOperation({ summary: 'Mark missing clinical document facts as SATISFIED (demo fact update)' })
+  @ApiOperation({ summary: 'Mark missing clinical docs as Provided (demo fact update)' })
   async satisfyDocs(
     @Param('caseId', ParseUUIDPipe) caseId: string,
     @Req() req: Request,

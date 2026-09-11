@@ -4,6 +4,12 @@ on:
   push:
     branches: [live-be]
   workflow_dispatch:
+    inputs:
+      run_live_demo_remediation:
+        description: Run narrow schema repair, canonical demo rules, readiness, and synthetic E2E
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -18,11 +24,15 @@ env:
   AWS_ACCOUNT_ID: "732681370746"
   ECR_REPOSITORY: medexa-dev-api
   DEPLOY_ROLE_ARN: arn:aws:iam::732681370746:role/medexa-live-be-github-deploy
+  # Jest OOM-safe parallelism (full --runInBand is much slower on CI).
+  NODE_OPTIONS: --max-old-space-size=4096
+  RUN_LIVE_DEMO_REMEDIATION: ${{ inputs.run_live_demo_remediation && 'true' || 'false' }}
 
 jobs:
   test-build-deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # ECS rollouts + Docker push easily exceed 30m when a task fails/retries.
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,12 +50,8 @@ jobs:
         run: npx prisma generate
 
       - name: Test
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: npm test -- --runInBand
-
-      - name: Build backend
-        run: npm run build
+        # maxWorkers=2 is faster than --runInBand and safer than unlimited parallel.
+        run: npm test -- --maxWorkers=2
 
       - name: Configure AWS credentials with OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -74,18 +80,98 @@ jobs:
         working-directory: infra
         run: npm ci
 
-      - name: Sync backend env secret contract keys
-        run: npm run secret:sync
-
       - name: Deploy immutable image
         working-directory: infra
         run: >-
-          npx cdk deploy
+          npx --no-install cdk deploy
           --require-approval never
           --concurrency 1
           -c imageTag=${{ github.sha }}
           -c enableCustomDomain=true
           --outputs-file cdk-outputs.json
+
+      # TEMPORARY: remove after the one-go live demo remediation is verified.
+      - name: Remediate and verify the live demo
+        if: ${{ github.event_name == 'workflow_dispatch' && env.RUN_LIVE_DEMO_REMEDIATION == 'true' }}
+        run: |
+          set -euo pipefail
+
+          CLUSTER_NAME=$(jq -r '.MedexaDevStack.EcsClusterName' infra/cdk-outputs.json)
+          SERVICE_NAME=$(jq -r '.MedexaDevStack.EcsServiceName' infra/cdk-outputs.json)
+          SERVICE_JSON=$(aws ecs describe-services --cluster "$CLUSTER_NAME" --services "$SERVICE_NAME")
+          TASK_DEFINITION=$(jq -r '.services[0].taskDefinition // empty' <<< "$SERVICE_JSON")
+          NETWORK_CONFIGURATION=$(jq -c '.services[0].networkConfiguration // empty' <<< "$SERVICE_JSON")
+
+          if [[ -z "$TASK_DEFINITION" || -z "$NETWORK_CONFIGURATION" ]]; then
+            echo "Unable to resolve deployed ECS task definition/network configuration" >&2
+            exit 1
+          fi
+
+          RUN_RESULT=$(aws ecs run-task \
+            --cluster "$CLUSTER_NAME" \
+            --task-definition "$TASK_DEFINITION" \
+            --launch-type FARGATE \
+            --count 1 \
+            --network-configuration "$NETWORK_CONFIGURATION" \
+            --started-by "live-demo-remediation-${GITHUB_RUN_ID}" \
+            --overrides '{"containerOverrides":[{"name":"ApiContainer","command":["npm","run","remediate:live-demo","--","--apply"]}]}')
+          TASK_ARN=$(jq -r '.tasks[0].taskArn // empty' <<< "$RUN_RESULT")
+
+          if [[ -z "$TASK_ARN" ]]; then
+            jq '.failures' <<< "$RUN_RESULT" >&2
+            exit 1
+          fi
+
+          echo "Live demo remediation task ARN: $TASK_ARN"
+          aws ecs wait tasks-stopped --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN"
+          TASK_RESULT=$(aws ecs describe-tasks --cluster "$CLUSTER_NAME" --tasks "$TASK_ARN")
+          EXIT_CODE=$(jq -r '.tasks[0].containers[] | select(.name == "ApiContainer") | .exitCode // empty' <<< "$TASK_RESULT")
+          STOPPED_REASON=$(jq -r '.tasks[0].stoppedReason // "not reported"' <<< "$TASK_RESULT")
+
+          TASK_ID=${TASK_ARN##*/}
+          LOG_STREAM_NAME="api/ApiContainer/$TASK_ID"
+          echo "----- Sanitized live demo remediation output (CloudWatch) -----"
+          LOG_RESULT=$(aws logs get-log-events \
+            --log-group-name /medexa/dev/api \
+            --log-stream-name "$LOG_STREAM_NAME" \
+            --start-from-head)
+          jq -r '.events[].message' <<< "$LOG_RESULT"
+          echo "----- End sanitized live demo remediation output -----"
+
+          {
+            echo "## Live demo remediation"
+            echo "- Task ARN: \`$TASK_ARN\`"
+            echo "- Container exit code: \`${EXIT_CODE:-not reported}\`"
+            echo "- Stopped reason: $STOPPED_REASON"
+            echo "- CloudWatch stream: \`/medexa/dev/api:$LOG_STREAM_NAME\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ -z "$EXIT_CODE" ]]; then
+            echo "ECS did not report a remediation container exit code" >&2
+            exit 1
+          fi
+          if [[ "$EXIT_CODE" != "0" ]]; then
+            echo "Live demo remediation failed; readiness and E2E were not started." >&2
+            exit "$EXIT_CODE"
+          fi
+
+          # Readiness invokes ensureTenantHydrated for the fixed demo tenant on
+          # every request, so no second forced ECS rollout is necessary.
+          aws ecs wait services-stable --cluster "$CLUSTER_NAME" --services "$SERVICE_NAME"
+
+          API_URL=$(jq -r '.MedexaDevStack.ApiUrl // empty' infra/cdk-outputs.json)
+          if [[ -z "$API_URL" ]]; then
+            echo "Unable to resolve the deployed API URL" >&2
+            exit 1
+          fi
+
+          export LIVE_PIPELINE_E2E_BASE_URL="${API_URL%/}/api/v1"
+          npm run live-pipeline:e2e
+
+          {
+            echo "- Readiness: blockers empty; executable >= 2; versions >= 2; BRVR >= 3"
+            echo "- Synthetic E2E: DEMO-1 posted; DEMO-2 document gate/resume; DEMO-3 appeal draft"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish deployment summary
         if: success()

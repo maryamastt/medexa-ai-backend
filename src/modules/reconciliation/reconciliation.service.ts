@@ -1,5 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   FlagVarianceDto,
   FlagVarianceResponseDto,
@@ -25,1278 +24,169 @@ import {
   ResolveVarianceResponseDto,
 } from './dto/resolve-variance.dto';
 import { ReviewAgentDecisionDto } from './dto/review-agent-decision.dto';
-import { isDemoRunEnabled } from '../demo_run/demo-run.constants';
-import { isDivergenceCategory } from './divergence-categories';
-import {
-  CaseReference,
-  ClaimSubmissionReference,
-  ReconciliationEntity,
-  ReconExceptionEntity,
-  RemitLineEntity,
-  RemittanceEntity,
-  VarianceEntity,
-} from './entities/reconciliation.types';
-import {
-  AgentMode,
-  InvestigationStatus,
-  PaymentStatus,
-  ReconExceptionResolutionKind,
-  ReconExceptionStatus,
-  ReconStatus,
-  RemitLineStatus,
-  SubmissionStatus,
-  VarianceReasonCode,
-  VarianceStatus,
-} from './enums';
-import { coerceResolutionKind, coerceVarianceReasonCode } from './compat';
-import { ExceptionGateService } from './services/exception-gate.service';
-import { DenialsService } from '../denials/denials.service';
-import { PaymentPostingService } from './services/payment-posting.service';
-import { ReconciliationAgent } from './services/reconciliation-agent';
-import { RemittanceIngestService } from './services/remittance-ingest.service';
-import { VarianceService } from './services/variance.service';
-import { GraduationService } from './services/graduation.service';
-import { toAgentRecommendation } from './services/agent-recommendation.serializer';
-import { maybeBedrockExplain } from './services/recon-bedrock-explain';
-import { publishPaymentReconciliationFhir } from './services/recon-fhir-payment-publish';
-import { ReconciliationRepository } from './reconciliation.repository';
-import { isUuid } from '../../common/tenancy/tenant-context';
-import { SqsClient } from '../../infrastructure/queue/sqs.client';
-import {
-  agentOutputToApiFields,
-  eraMetaFromRemittance,
-} from './services/recon-agent-payload';
-import {
-  deriveReconNextAction,
-  mapAppealStatusToWorklist,
-} from './services/derive-recon-next-action';
+import { ReviewCrossEraSuggestionDto } from './dto/review-cross-era.dto';
+import { ReconciliationExecutionContext } from './reconciliation-execution-context';
+import { AgentMode } from './enums';
+import { DomainEventEnvelope } from '../../common/contracts/domain-events';
+import { ReconStateService } from './services/recon-state.service';
+import { ReconWorklistService } from './services/recon-worklist.service';
+import { ReconExecutionService } from './services/recon-execution.service';
+import { ReconVarianceManagerService } from './services/recon-variance-manager.service';
+import { ReconExceptionResolutionService } from './services/recon-exception-resolution.service';
+import { ReconReviewService } from './services/recon-review.service';
 
 /**
- * Reconciliation Domain Facade Service:
- * Coordinates domain services and manages in-memory/repository state during the skeleton phase.
+ * ReconciliationService
+ *
+ * Facade coordinating domain operations across sub-services:
+ * - ReconWorklistService: Worklist, remittance details, status, aggregation
+ * - ReconExecutionService: Ingest, rerun, auto-posting, agent evaluation
+ * - ReconVarianceManagerService: Variance flagging, resolution, denial routing
+ * - ReconExceptionResolutionService: Exception investigation and gate clearance
+ * - ReconReviewService: Human review, assist graduation, divergences, learning feed
+ * - ReconStateService: Shared tenant/claim state and event dispatching
  */
 @Injectable()
 export class ReconciliationService {
   private readonly logger = new Logger(ReconciliationService.name);
 
-  // ponytail: process-local Maps — single-instance skeleton; upgrade → Prisma-only when canPersist
-  private readonly remittances = new Map<string, RemittanceEntity>();
-  private readonly reconciliations = new Map<string, ReconciliationEntity>();
-  private readonly variances = new Map<string, VarianceEntity>();
-  private readonly exceptions = new Map<string, ReconExceptionEntity>();
-  private readonly cases = new Map<string, CaseReference>();
-  private readonly submissions = new Map<string, ClaimSubmissionReference>();
-  private readonly txRefs = new Set<string>();
-  private readonly audits: Record<string, unknown>[] = [];
-  /** Populated during worklist load — variance id → persisted DenialCase id. */
-  private readonly denialCaseByVarianceId = new Map<string, string>();
-  /** Populated during worklist load — variance id → denial/appeal status for worklist. */
-  private readonly denialMetaByVarianceId = new Map<
-    string,
-    { denialStatus: string | null; appealStatus: string | null }
-  >();
-  /** WP-85 — routed variance where ensureDenialForVariance failed (surfaced on worklist). */
-  private readonly denialMaterializationFailed = new Map<string, string>();
-
   constructor(
-    private readonly agent: ReconciliationAgent,
-    private readonly ingestService: RemittanceIngestService,
-    private readonly exceptionGate: ExceptionGateService,
-    private readonly paymentPosting: PaymentPostingService,
-    private readonly varianceService: VarianceService,
-    private readonly denialsService: DenialsService,
-    private readonly repo: ReconciliationRepository,
-    private readonly sqs: SqsClient,
-    private readonly graduation: GraduationService,
+    private readonly state: ReconStateService,
+    private readonly worklist: ReconWorklistService,
+    private readonly execution: ReconExecutionService,
+    private readonly varianceManager: ReconVarianceManagerService,
+    private readonly exceptionResolution: ReconExceptionResolutionService,
+    private readonly review: ReconReviewService,
   ) {}
 
-  /**
-   * Prisma-only fail-closed in production (or RECON_REQUIRE_PRISMA=true).
-   * Jest/test keeps Map-only writes when !canPersist.
-   */
-  private assertPersistAllowed(tenantId: string): boolean {
-    const ok = this.repo.canPersist(tenantId);
-    if (
-      !ok &&
-      (process.env.NODE_ENV === 'production' ||
-        process.env.RECON_REQUIRE_PRISMA === 'true')
-    ) {
-      throw new ServiceUnavailableException(
-        'Reconciliation persistence unavailable (Prisma required).',
-      );
-    }
-    return ok;
+  // Backwards-compatible accessors to in-memory state
+  get remittances() { return this.state.remittances; }
+  get reconciliations() { return this.state.reconciliations; }
+  get variances() { return this.state.variances; }
+  get exceptions() { return this.state.exceptions; }
+  get audits() { return this.state.audits; }
+  get cases() { return this.state.cases; }
+  get submissions() { return this.state.submissions; }
+  get reconEvents() { return this.state.reconEvents; }
+
+  getEmittedReconEvents(): DomainEventEnvelope[] {
+    return this.state.getEmittedReconEvents();
   }
 
-  private countOpenExceptions(reconciliationId: string): number {
-    return this.exceptionsForRecon(reconciliationId).filter(
-      (e) => e.status === ReconExceptionStatus.OPEN,
-    ).length;
-  }
-
-  private exceptionsForRecon(reconciliationId: string): ReconExceptionEntity[] {
-    return Array.from(this.exceptions.values()).filter(
-      (e) => e.reconciliationId === reconciliationId,
-    );
+  async loadRecon(caseId: string, tenantId = 'tenant-default') {
+    return this.state.loadRecon(caseId, tenantId);
   }
 
   status() {
-    return {
-      status: 'ready',
-      module: 'reconciliation',
-      remittancesCount: this.remittances.size,
-      reconciliationsCount: this.reconciliations.size,
-      variancesCount: this.variances.size,
-      openExceptionsCount: Array.from(this.exceptions.values()).filter(
-        (e) => e.status === 'OPEN',
-      ).length,
-    };
+    return this.worklist.status();
   }
 
-  /**
-   * WP-79 Ingest Remittance Advice:
-   * Deduplicates, isolates malformed rows, and executes WP-80..82 reconciliation pipeline.
-   */
   async ingestRemittance(
     dto: RemittanceIngestDto,
     tenantId = 'tenant-default',
+    executionContext?: ReconciliationExecutionContext,
   ): Promise<RemittanceIngestResponseDto> {
-    const claimRef =
-      dto.claimRef ?? dto.claim_ref ?? dto.claim_id ?? 'UNKNOWN-CLAIM';
-    const idPayer = dto.idPayer ?? dto.id_payer ?? 'INS026';
-    const transactionReference =
-      dto.transactionReference ?? dto.transaction_reference;
-    const lines = dto.lines ?? [];
-    const submittedActivities = dto.submittedActivities ?? dto.submitted_activities ?? [];
-    const persist = this.assertPersistAllowed(tenantId);
-    const allowSynthetic =
-      dto.allowSyntheticClaim === true ||
-      dto.allow_synthetic_claim === true ||
-      process.env.RECON_ALLOW_SYNTHETIC_SPINE === 'true';
-
-    const mapActivities = (
-      rows: typeof submittedActivities | typeof lines,
-      caseId: string,
-      serviceLines?: { id: string; activityId: string; code: string; netAed: number }[],
-    ) =>
-      rows.map((l: any, idx: number) => {
-        const activityId = String(l.activityId ?? l.activity_id ?? idx + 1);
-        const fromSpine = serviceLines?.find((s) => s.activityId === activityId);
-        return {
-          id: fromSpine?.id ?? `sline-${caseId}-${idx + 1}`,
-          caseId,
-          activityId,
-          code: String(l.code ?? l.cpt_code ?? fromSpine?.code ?? 'UNKNOWN'),
-          netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? fromSpine?.netAed ?? 0),
-        };
-      });
-
-    // Agent input from real ACK'd claim (docs/reconciliation_agent_input.json). Synthetic only for ops smoke.
-    let spine = null as Awaited<ReturnType<ReconciliationRepository['ensureSpine']>> | null;
-    if (persist) {
-      spine = await this.repo.findAcknowledgedSpine(tenantId, claimRef);
-      if (!spine && allowSynthetic) {
-        const billedPreview =
-          submittedActivities.length > 0
-            ? submittedActivities.map((l: any, idx: number) => ({
-                activityId: String(l.activityId ?? l.activity_id ?? idx + 1),
-                code: String(l.code ?? l.cpt_code ?? 'UNKNOWN'),
-                netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? 0),
-              }))
-            : lines.map((l: any, idx: number) => ({
-                activityId: String(l.activityId ?? l.activity_id ?? idx + 1),
-                code: String(l.code ?? l.cpt_code ?? 'UNKNOWN'),
-                netAed: Number(l.netAed ?? l.net_aed ?? l.billed_amount ?? 0),
-              }));
-        spine = await this.repo.ensureSpine(tenantId, claimRef, idPayer, billedPreview);
-      } else if (!spine) {
-        throw new BadRequestException(
-          `No ACKNOWLEDGED claim submission for "${claimRef}". ` +
-            `Submit+ACK via Claim Submission first, or pass allowSyntheticClaim=true for ops smoke.`,
-        );
-      }
-    }
-
-    let submission = this.submissions.get(claimRef);
-    if (spine) {
-      submission = this.repo.toSubmission(spine, claimRef);
-      this.submissions.set(claimRef, submission);
-    } else if (!submission) {
-      if (!allowSynthetic) {
-        throw new BadRequestException(
-          `No ACKNOWLEDGED claim for "${claimRef}" in tenant memory. ` +
-            `Pass allowSyntheticClaim=true for unit/smoke synthetic ACK spine.`,
-        );
-      }
-      submission = {
-        id: `sub-${claimRef}`,
-        tenantId,
-        caseId: `case-${claimRef}`,
-        claimId: claimRef,
-        payerId: idPayer,
-        submissionStatus: SubmissionStatus.ACKNOWLEDGED,
-      };
-      this.submissions.set(claimRef, submission);
-    }
-
-    let caseRef = this.cases.get(submission.caseId);
-    const billedLines =
-      spine?.serviceLines ??
-      (submittedActivities.length > 0
-        ? mapActivities(submittedActivities, submission.caseId)
-        : mapActivities(lines, submission.caseId));
-    if (spine) {
-      caseRef = this.repo.toCaseRef(spine, claimRef);
-      this.cases.set(caseRef.id, caseRef);
-    } else if (!caseRef) {
-      caseRef = {
-        id: submission.caseId,
-        caseRef: claimRef,
-        tenantId,
-        payerId: submission.payerId,
-        paymentStatus: PaymentStatus.NOT_DUE,
-        status: 'PENDING',
-        submissionStatus: submission.submissionStatus,
-        serviceLines: billedLines,
-      };
-      this.cases.set(caseRef.id, caseRef);
-    } else if (submittedActivities.length > 0) {
-      caseRef.serviceLines = billedLines;
-      this.cases.set(caseRef.id, caseRef);
-    }
-
-    const existingTxRefs = new Set(this.txRefs);
-    if (persist && transactionReference) {
-      if (await this.repo.hasTransactionReference(tenantId, transactionReference)) {
-        existingTxRefs.add(transactionReference);
-      }
-    }
-
-    // 2. Parse ERA (WP-79 quarantine)
-    const ingestResult = this.ingestService.ingest(dto, {
-      tenantId,
-      claimSubmission: submission,
-      allowReplay: dto.allowReplay ?? dto.allow_replay,
-      existingTransactionReferences: existingTxRefs,
-    });
-
-    if (transactionReference) {
-      this.txRefs.add(transactionReference);
-    }
-
-    // Attach claim submission FK for Prisma Remittance
-    ingestResult.remittance.claimSubmissionId = submission.id;
-    if (!isUuid(ingestResult.remittance.claimSubmissionId) && spine) {
-      ingestResult.remittance.claimSubmissionId = spine.claimSubmissionId;
-    }
-
-    // 3. Save ERA first (docs: store remittance, then strip from DB into agent input)
-    let remittanceForAgent = ingestResult.remittance;
-    remittanceForAgent.eraMeta = eraMetaFromRemittance(
-      remittanceForAgent,
-      ingestResult.quarantinedErrors,
-    );
-    if (persist) {
-      remittanceForAgent = await this.repo.saveRemittanceArrival(
-        tenantId,
-        remittanceForAgent,
-        ingestResult.quarantinedErrors,
-      );
-    }
-    this.remittances.set(remittanceForAgent.id, remittanceForAgent);
-
-    // 4. Agent: build input from saved ERA + ACK claim → evaluate → parse output
-    const mode = await this.resolveAgentMode(tenantId, submission.payerId);
-    const autonomous = mode === AgentMode.AUTONOMOUS;
-    const existingOpenVariance = this.findOpenVarianceForClaim(tenantId, claimRef);
-    const existingOpenVarianceFlag = Boolean(existingOpenVariance);
-
-    const agentResult = this.agent.executeReconciliation({
-      tenantId,
-      remittance: remittanceForAgent,
-      remitLines: remittanceForAgent.lines ?? [],
-      claimSubmission: submission,
-      caseRef: caseRef!,
-      mode,
-      parseErrors:
-        remittanceForAgent.eraMeta?.parseErrors ?? ingestResult.quarantinedErrors,
-      reconciliation: ingestResult.reconciliation,
-      hasOpenVariance: existingOpenVarianceFlag,
-      existingOpenVariance,
-    });
-
-    // Always keep ERA + decision surface (HITL / shadow comparison)
-    this.remittances.set(agentResult.remittance.id, agentResult.remittance);
-    this.reconciliations.set(agentResult.reconciliation.id, agentResult.reconciliation);
-    for (const ex of agentResult.exceptions) {
-      this.exceptions.set(ex.id, ex);
-    }
-
-    // Operational mutations (variance case + payment axis) — AUTONOMOUS only
-    let variance: VarianceEntity | null = null;
-    if (autonomous && agentResult.variance) {
-      variance = agentResult.variance;
-      this.variances.set(variance.id, variance);
-      caseRef!.paymentStatus = PaymentStatus.PARTIALLY_PAID;
-      this.cases.set(caseRef!.id, caseRef!);
-    }
-
-    if (persist) {
-      const saved = await this.repo.saveIngestGraph({
-        tenantId,
-        remittance: {
-          ...agentResult.remittance,
-          eraMeta: remittanceForAgent.eraMeta,
-          claimSubmissionId: spine!.claimSubmissionId,
-        },
-        reconciliation: {
-          ...agentResult.reconciliation,
-          payerId: spine!.payerId,
-          caseId: spine!.caseId,
-        },
-        exceptions: agentResult.exceptions,
-        variance: autonomous ? variance : null,
-        caseRef: caseRef!,
-        agentOutput: agentResult.agentOutput,
-      });
-      if (saved.agentDecisionId) {
-        agentResult.reconciliation.agentDecisionId = saved.agentDecisionId;
-        this.reconciliations.set(
-          agentResult.reconciliation.id,
-          agentResult.reconciliation,
-        );
-      }
-      if (autonomous && variance && isUuid(variance.id)) {
-        await this.repo.upsertVariance(tenantId, variance);
-      }
-    }
-
-    const denialRecord = await this.applyAgentSideEffects({
-      autonomous,
-      tenantId,
-      agentOutput: agentResult.agentOutput,
-      variance,
-      caseRef: caseRef!,
-      reconciliation: agentResult.reconciliation,
-    });
-
-    await this.graduation.writeShadowAfterDecide({
-      tenantId,
-      caseId: caseRef!.id,
-      agentDecision: String(agentResult.agentOutput.decision ?? ''),
-      mode,
-    });
-    await maybeBedrockExplain({
-      decision: String(agentResult.agentOutput.decision ?? ''),
-      explanation: String(agentResult.agentOutput.explanation ?? ''),
-      claimId: claimRef,
-    });
-
-    return {
-      status: 'Ingested',
-      remittanceId: agentResult.remittance.id,
-      claimId: claimRef,
-      lineCount: agentResult.lines.length,
-      parseErrors:
-        ingestResult.quarantinedErrors.length > 0
-          ? ingestResult.quarantinedErrors
-          : undefined,
-      denialRouted: Boolean(denialRecord),
-      ...agentOutputToApiFields(agentResult.agentOutput),
-    };
+    return this.execution.ingestRemittance(dto, tenantId, executionContext);
   }
 
-  private findOpenVarianceForClaim(
-    tenantId: string,
-    claimRef: string,
-  ): VarianceEntity | null {
-    return (
-      Array.from(this.variances.values()).find(
-        (v) =>
-          v.tenantId === tenantId &&
-          v.status === VarianceStatus.INVESTIGATING &&
-          this.reconciliations.get(v.reconciliationId)?.claimId === claimRef,
-      ) ?? null
-    );
-  }
-
-  private findOpenVarianceForRecon(reconciliationId: string): VarianceEntity | null {
-    return (
-      Array.from(this.variances.values()).find(
-        (v) =>
-          v.reconciliationId === reconciliationId &&
-          v.status === VarianceStatus.INVESTIGATING,
-      ) ?? null
-    );
-  }
-
-  /**
-   * Denial handoff + auto-post — AUTONOMOUS only. Logs known gate failures; does not swallow unknowns.
-   */
-  /**
-   * Apply post / variance / denial from agent actions.
-   * AUTONOMOUS: called on ingest. ASSIST: called only after human Accept (`forceApply`).
-   * SHADOW: never.
-   */
-  private async applyAgentSideEffects(params: {
-    autonomous: boolean;
-    forceApply?: boolean;
-    tenantId: string;
-    agentOutput: {
-      actions: {
-        shouldPost: boolean;
-        varianceCase?: {
-          amountAed: number;
-          reasonCode: string;
-          denialCodeId: string | null;
-          reason: string;
-        } | null;
-        denialHandoff: {
-          claimId: string;
-          caseId: string;
-          payerId: string;
-          amountAed: number;
-          denialCode: string;
-          denialReason: string;
-          reasonCode: string;
-          remittanceId: string;
-        } | null;
-      };
-    };
-    variance: VarianceEntity | null;
-    caseRef: CaseReference;
-    reconciliation: ReconciliationEntity;
-  }): Promise<Record<string, unknown> | null> {
-    if (!params.autonomous && !params.forceApply) return null;
-
-    let variance = params.variance;
-    const vc = params.agentOutput.actions.varianceCase;
-    if (!variance && vc) {
-      const now = new Date();
-      variance = {
-        id: randomUUID(),
-        tenantId: params.tenantId,
-        reconciliationId: params.reconciliation.id,
-        remitLineId: null,
-        serviceLineId: null,
-        amountAed: vc.amountAed,
-        denialCodeId: vc.denialCodeId,
-        reason: vc.reason,
-        reasonCode: vc.reasonCode as VarianceReasonCode,
-        status: VarianceStatus.INVESTIGATING,
-        ownerId: null,
-        ownerDisplayName: 'system:reconciliation-agent',
-        dueAt: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
-        resolvedAed: null,
-        resolvedAt: null,
-        routedToAppeal: false,
-        appealId: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      this.variances.set(variance.id, variance);
-      params.caseRef.paymentStatus =
-        params.reconciliation.paidAed > 0
-          ? PaymentStatus.PARTIALLY_PAID
-          : PaymentStatus.DENIED;
-      this.cases.set(params.caseRef.id, params.caseRef);
-      if (this.repo.canPersist(params.tenantId) && isUuid(variance.id)) {
-        await this.repo.upsertVariance(params.tenantId, variance);
-      }
-    }
-
-    let denialRecord: Record<string, unknown> | null = null;
-    if (params.agentOutput.actions.denialHandoff && variance) {
-      denialRecord = await this.applyDenialHandoff(
-        params.tenantId,
-        params.agentOutput.actions.denialHandoff,
-        variance,
-        params.caseRef,
-        params.reconciliation,
-      );
-    }
-
-    if (params.agentOutput.actions.shouldPost) {
-      try {
-        await this.postPayment(
-          params.reconciliation.caseId,
-          {
-            note: params.forceApply
-              ? 'Posted after Assist Accept of reconciliation agent'
-              : 'Auto-posted by reconciliation agent (Matched)',
-          },
-          params.tenantId,
-          params.forceApply ? 'assist-accept' : 'recon-agent',
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/Investigation Gate|already posted/i.test(msg)) {
-          this.logger.warn(
-            `Auto-post skipped for ${params.reconciliation.claimId}: ${msg}`,
-          );
-        } else {
-          this.logger.error(
-            `Auto-post failed for ${params.reconciliation.claimId}: ${msg}`,
-          );
-          throw err;
-        }
-      }
-    }
-
-    return denialRecord;
-  }
-
-  private async resolveAgentMode(
-    tenantId: string,
-    payerId: string,
-  ): Promise<AgentMode> {
-    if (isDemoRunEnabled()) return AgentMode.AUTONOMOUS;
-    return this.graduation.resolveAgentMode(tenantId, payerId);
-  }
-
-  private async applyDenialHandoff(
-    tenantId: string,
-    handoff: {
-      claimId: string;
-      caseId: string;
-      payerId: string;
-      amountAed: number;
-      denialCode: string;
-      denialReason: string;
-      reasonCode: string;
-      remittanceId: string;
-    },
-    variance: VarianceEntity,
-    caseRef: CaseReference,
-    recon: ReconciliationEntity,
-  ): Promise<Record<string, unknown>> {
-    if (this.repo.canPersist(tenantId) && isUuid(variance.id)) {
-      try {
-        const denial = await this.repo.withTenantDb(tenantId, async (db) => {
-          await this.repo.upsertVarianceOnDb(db, tenantId, variance);
-          return this.denialsService.createDenialFromVariance(variance.id, tenantId, db);
-        });
-        variance.routedToAppeal = true;
-        variance.appealId =
-          (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id ?? variance.appealId;
-        this.variances.set(variance.id, variance);
-        await this.repo.upsertVariance(tenantId, variance);
-        await this.sqs.enqueueAppealGen({
-          detailType: process.env.EVENT_RECON_TO_APPEAL ?? 'reconciliation.appeal_handoff',
-          tenantId,
-          denialId: denial.id,
-          claimId: handoff.claimId,
-          caseId: handoff.caseId,
-          payerId: handoff.payerId,
-          amountAed: handoff.amountAed,
-          denialCode: handoff.denialCode,
-          reasonCode: handoff.reasonCode,
-          remittanceId: handoff.remittanceId,
-          varianceId: variance.id,
-        });
-        return {
-          id: denial.id,
-          claimId: denial.claimId,
-          denialCode: denial.denialCodeId,
-          amountAed: Number(denial.amountAed),
-          status: denial.status,
-        };
-      } catch (err) {
-        this.logger.warn(
-          `createDenialFromVariance failed for ${variance.id}; falling back to ingestReconHandoff: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
-    }
-
-    const d = await this.denialsService.ingestReconHandoff({
-      ...handoff,
-      tenantId,
-      varianceId: variance.id,
-      patientName: caseRef.patientName ?? '—',
-      payerName: caseRef.payerName ?? recon.payerId,
-    });
-    variance.routedToAppeal = true;
-    variance.appealId = d.id;
-    this.variances.set(variance.id, variance);
-    // P3: optional appeal-gen-q (docs — denial route remains actions.denialHandoff; queue is async gen).
-    await this.sqs.enqueueAppealGen({
-      detailType: process.env.EVENT_RECON_TO_APPEAL ?? 'reconciliation.appeal_handoff',
-      tenantId,
-      denialId: d.id,
-      claimId: handoff.claimId,
-      caseId: handoff.caseId,
-      payerId: handoff.payerId,
-      amountAed: handoff.amountAed,
-      denialCode: handoff.denialCode,
-      reasonCode: handoff.reasonCode,
-      remittanceId: handoff.remittanceId,
-      varianceId: variance.id,
-    });
-    return d as unknown as Record<string, unknown>;
-  }
-
-  /**
-   * List Remittances Worklist
-   */
   async getRemittanceWorklist(
     tenantId = 'tenant-default',
     query?: RemittanceWorklistQueryDto,
-  ) {
-    if (this.repo.canPersist(tenantId)) {
-      const ctx = await this.repo.loadWorklistContext(tenantId);
-      for (const rem of ctx.remittances) this.remittances.set(rem.id, rem);
-      for (const rec of ctx.reconciliations) this.reconciliations.set(rec.id, rec);
-      for (const c of ctx.cases) this.cases.set(c.id, c);
-      for (const v of ctx.variances) this.variances.set(v.id, v);
-      for (const e of ctx.exceptions) this.exceptions.set(e.id, e);
-      await this.materializeRoutedDenials(tenantId, ctx.variances);
-      return this.attachWorklistContext(ctx.remittances, query);
-    }
-
-    let list = Array.from(this.remittances.values()).filter(
-      (r) =>
-        !tenantId ||
-        tenantId === 'tenant-default' ||
-        r.tenantId === tenantId ||
-        r.tenantId === 'tenant-default',
-    );
-    // Never fall open to other tenants when the filter matches nothing
-    return this.attachWorklistContext(list, query);
+  ): Promise<RemittanceWorklistSummaryDto[]> {
+    return this.worklist.getRemittanceWorklist(tenantId, query);
   }
 
-  /**
-   * Retrieve Remittance Detail
-   */
-  async getRemittanceById(id: string, tenantId = 'tenant-default'): Promise<RemittanceEntity> {
-    if (this.repo.canPersist(tenantId)) {
-      const fromDb = await this.repo.getRemittance(tenantId, id);
-      if (fromDb) {
-        this.remittances.set(fromDb.id, fromDb);
-        return fromDb;
-      }
-    }
-    const remittance = this.remittances.get(id);
-    if (!remittance) {
-      throw new NotFoundException(`Remittance ${id} not found.`);
-    }
-    return remittance;
+  async getRemittanceDetail(remittanceId: string, tenantId = 'tenant-default') {
+    return this.worklist.getRemittanceDetail(remittanceId, tenantId);
   }
 
-  /**
-   * Retrieve Claim Reconciliation Comparison
-   */
+  async getRemittanceById(remittanceId: string, tenantId = 'tenant-default') {
+    return this.worklist.getRemittanceById(remittanceId, tenantId);
+  }
+
   async getCaseReconciliation(caseId: string, tenantId = 'tenant-default') {
-    const recon = await this.loadRecon(caseId, tenantId);
-    return this.formatReconDetail(recon);
-  }
-
-  private async loadRecon(caseId: string, tenantId?: string): Promise<ReconciliationEntity> {
-    if (tenantId && this.repo.canPersist(tenantId)) {
-      const found = await this.repo.findReconciliation(tenantId, caseId);
-      if (found) {
-        this.reconciliations.set(found.recon.id, found.recon);
-        if (found.remittance) this.remittances.set(found.remittance.id, found.remittance);
-        if (found.caseRef) this.cases.set(found.caseRef.id, found.caseRef);
-        if (found.variance) this.variances.set(found.variance.id, found.variance);
-        for (const e of found.exceptions) this.exceptions.set(e.id, e);
-        return found.recon;
-      }
-    }
-    const matchingRecons = Array.from(this.reconciliations.values()).filter(
-      (r) =>
-        r.caseId === caseId ||
-        r.claimId === caseId ||
-        r.id === caseId ||
-        r.remittanceId === caseId,
+    return this.worklist.getCaseReconciliation(
+      caseId,
+      tenantId,
+      (id, tId) => this.loadRecon(id, tId),
     );
-    const recon = matchingRecons[matchingRecons.length - 1];
-    if (!recon) {
-      throw new NotFoundException(`No reconciliation found for case ${caseId}.`);
-    }
-    return recon;
   }
 
-  private formatReconDetail(recon: ReconciliationEntity) {
-
-    const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
-    const remitLines = remittance?.lines ?? [];
-    const caseRef = this.cases.get(recon.caseId);
-    const varianceCase = Array.from(this.variances.values()).find(
-      (v) => v.reconciliationId === recon.id,
-    );
-
-    const formattedLines = remitLines.map((l) => ({
-      id: l.id,
-      activity_id: l.activityId,
-      code: l.code,
-      cpt_code: l.code,
-      billed_amount: l.netAed,
-      paid_amount: l.paymentAmountAed,
-      variance: l.varianceAed ?? Math.round((l.netAed - l.paymentAmountAed) * 100) / 100,
-      denial_code: l.denialCodeId ?? '',
-      adjustment_reason: l.adjustmentReason ?? '',
-      inferred_reason:
-        l.adjustmentReason ?? (l.denialCodeId ? `Denial ${l.denialCodeId}` : 'Service payment'),
-      line_status: l.status,
-      status: l.status,
-    }));
-
-    const agentRecommendation = toAgentRecommendation({
-      decision: recon.decision,
-      confidence: recon.confidence,
-      explanation: recon.explanation,
-      recommendedAction: recon.recommendedAction,
-      citedRuleIds: recon.citedRuleIds,
-      riskFlags: recon.riskFlags,
-      mode: undefined,
-    });
-
-    return {
-      ...recon,
-      id: recon.id,
-      remittance_number: remittance?.paymentReference ?? `REC-${recon.id}`,
-      /** FE claimPk / route key — must be case UUID (worklist claim_id), not claim number. */
-      claim_id: recon.caseId,
-      claim_number: recon.claimId,
-      claim_ref: recon.claimId,
-      case_id: recon.caseId,
-      patient_name: caseRef?.patientName ?? '—',
-      payer_name: caseRef?.payerName ?? '—',
-      billed_amount: recon.billedAed,
-      paid_amount: recon.paidAed,
-      variance_amount: recon.varianceAed,
-      lines: formattedLines,
-      remittance,
-      decision: recon.decision ?? null,
-      confidence: recon.confidence ?? null,
-      recommended_action: recon.recommendedAction ?? null,
-      recommendedAction: recon.recommendedAction ?? null,
-      explanation: recon.explanation ?? null,
-      cited_rule_ids: recon.citedRuleIds ?? [],
-      citedRuleIds: recon.citedRuleIds ?? [],
-      human_review_status: recon.humanReviewStatus ?? null,
-      agent_decision_id: recon.agentDecisionId ?? null,
-      agentRecommendation,
-      agent_recommendation: agentRecommendation,
-      variance_case: varianceCase
-        ? {
-            id: varianceCase.id,
-            reconciliation: varianceCase.reconciliationId,
-            remit_line: varianceCase.remitLineId,
-            amount_aed: varianceCase.amountAed,
-            denial_code: varianceCase.denialCodeId,
-            reason: varianceCase.reason,
-            reason_code: varianceCase.reasonCode,
-            status: varianceCase.status,
-            owner: varianceCase.ownerDisplayName ?? varianceCase.ownerId,
-            due_at: varianceCase.dueAt?.toISOString() ?? null,
-            resolved_aed: varianceCase.resolvedAed,
-            routed_to_appeal: varianceCase.routedToAppeal,
-            appeal_id: varianceCase.appealId,
-            created_at: varianceCase.createdAt?.toISOString() ?? new Date().toISOString(),
-          }
-        : null,
-    };
-  }
-
-  /**
-   * Re-run Reconciliation Pipeline
-   */
   async rerunReconciliation(
     caseId: string,
     remittanceId?: string,
     tenantId = 'tenant-default',
   ) {
-    const recon = await this.loadRecon(caseId, tenantId);
-    const resolvedRemitId = remittanceId ?? recon.remittanceId;
-    const remittance = resolvedRemitId ? this.remittances.get(resolvedRemitId) : null;
-    if (!remittance) {
-      throw new NotFoundException(`Remittance ${resolvedRemitId} not found.`);
-    }
-
-    const submission = this.submissions.get(recon.claimId) ?? {
-      id: `sub-${recon.claimId}`,
+    return this.execution.rerunReconciliation(
+      caseId,
+      remittanceId,
       tenantId,
-      caseId: recon.caseId,
-      claimId: recon.claimId,
-      payerId: recon.payerId,
-      submissionStatus: SubmissionStatus.ACKNOWLEDGED,
-    };
-
-    const caseRef = this.cases.get(recon.caseId) ?? {
-      id: recon.caseId,
-      caseRef: recon.claimId,
-      tenantId,
-      payerId: recon.payerId,
-      paymentStatus: PaymentStatus.NOT_DUE,
-      status: 'PENDING',
-      submissionStatus: submission.submissionStatus,
-    };
-
-    const mode = await this.resolveAgentMode(tenantId, recon.payerId);
-    const autonomous = mode === AgentMode.AUTONOMOUS;
-    const existingOpenVariance = this.findOpenVarianceForRecon(recon.id);
-    const existingExceptions = this.exceptionsForRecon(recon.id);
-
-    if (this.repo.canPersist(tenantId)) {
-      // Prefer remittance reloaded from DB (same path as ingest)
-      const fromDb = remittance.id
-        ? await this.repo.getRemittance(tenantId, remittance.id)
-        : null;
-      const remittanceForAgent = fromDb ?? remittance;
-      const agentResult = this.agent.executeReconciliation({
-        tenantId,
-        remittance: remittanceForAgent,
-        remitLines: remittanceForAgent.lines ?? [],
-        claimSubmission: submission,
-        caseRef,
-        mode,
-        reconciliation: recon,
-        hasOpenVariance: Boolean(existingOpenVariance),
-        existingOpenVariance,
-        existingExceptions,
-        parseErrors: remittanceForAgent.eraMeta?.parseErrors,
-      });
-
-      this.remittances.set(agentResult.remittance.id, agentResult.remittance);
-      this.reconciliations.set(agentResult.reconciliation.id, agentResult.reconciliation);
-      for (const ex of agentResult.exceptions) {
-        this.exceptions.set(ex.id, ex);
-      }
-
-      let variance: VarianceEntity | null = null;
-      if (autonomous && agentResult.variance) {
-        variance = agentResult.variance;
-        this.variances.set(variance.id, variance);
-      }
-
-      const saved = await this.repo.saveIngestGraph({
-        tenantId,
-        remittance: agentResult.remittance,
-        reconciliation: agentResult.reconciliation,
-        exceptions: agentResult.exceptions,
-        variance: autonomous ? variance : null,
-        caseRef,
-        agentOutput: agentResult.agentOutput,
-      });
-      if (saved.agentDecisionId) {
-        agentResult.reconciliation.agentDecisionId = saved.agentDecisionId;
-      }
-
-      await this.applyAgentSideEffects({
-        autonomous,
-        tenantId,
-        agentOutput: agentResult.agentOutput,
-        variance,
-        caseRef,
-        reconciliation: agentResult.reconciliation,
-      });
-
-      return {
-        status: 'ok',
-        claimId: recon.claimId,
-        reconciliationId: agentResult.reconciliation.id,
-        varianceAed: agentResult.reconciliation.varianceAed,
-        reconciliationStatus: agentResult.reconciliation.status,
-        ...agentOutputToApiFields(agentResult.agentOutput),
-      };
-    }
-
-    const agentResult = this.agent.executeReconciliation({
-      tenantId,
-      remittance,
-      remitLines: remittance.lines ?? [],
-      claimSubmission: submission,
-      caseRef,
-      mode,
-      reconciliation: recon,
-      hasOpenVariance: Boolean(existingOpenVariance),
-      existingOpenVariance,
-      existingExceptions,
-      parseErrors: remittance.eraMeta?.parseErrors,
-    });
-
-    this.remittances.set(agentResult.remittance.id, agentResult.remittance);
-    this.reconciliations.set(agentResult.reconciliation.id, agentResult.reconciliation);
-    for (const ex of agentResult.exceptions) {
-      this.exceptions.set(ex.id, ex);
-    }
-
-    let variance: VarianceEntity | null = null;
-    if (autonomous && agentResult.variance) {
-      variance = agentResult.variance;
-      this.variances.set(variance.id, variance);
-    }
-
-    await this.applyAgentSideEffects({
-      autonomous,
-      tenantId,
-      agentOutput: agentResult.agentOutput,
-      variance,
-      caseRef,
-      reconciliation: agentResult.reconciliation,
-    });
-
-    return {
-      status: 'ok',
-      claimId: recon.claimId,
-      reconciliationId: agentResult.reconciliation.id,
-      varianceAed: agentResult.reconciliation.varianceAed,
-      reconciliationStatus: agentResult.reconciliation.status,
-      ...agentOutputToApiFields(agentResult.agentOutput),
-    };
+      (id, tId) => this.worklist.loadRecon(id, tId),
+    );
   }
 
-  /**
-   * WP-83 Post Payment Settlement
-   */
   async postPayment(
     caseId: string,
     dto: PostPaymentDto,
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ): Promise<PostPaymentResponseDto> {
-    const recon = await this.loadRecon(caseId, tenantId);
-    const caseRef = this.cases.get(recon.caseId) ?? {
-      id: recon.caseId,
-      caseRef: recon.claimId,
+    return this.execution.postPayment(
+      caseId,
+      dto,
       tenantId,
-      payerId: recon.payerId,
-      paymentStatus: PaymentStatus.NOT_DUE,
-      status: 'PENDING',
-      submissionStatus: SubmissionStatus.ACKNOWLEDGED,
-    };
-
-    const result = this.paymentPosting.postPayment({
-      reconciliation: recon,
-      caseRef,
       reviewerId,
-      note: dto.note,
-      openExceptionCount: this.countOpenExceptions(recon.id),
-    });
-
-    this.reconciliations.set(recon.id, result.updatedReconciliation);
-    this.cases.set(caseRef.id, result.updatedCase);
-    this.audits.push(result.auditPayload);
-
-    if (this.assertPersistAllowed(tenantId)) {
-      await this.repo.updateReconciliation(tenantId, result.updatedReconciliation);
-      if (isUuid(caseRef.id)) {
-        await this.repo.updateCasePayment(
-          tenantId,
-          caseRef.id,
-          result.updatedCase.paymentStatus,
-          result.updatedCase.status,
-        );
-      }
-    }
-
-    const fhir = publishPaymentReconciliationFhir({
-      tenantId,
-      claimId: recon.claimId,
-      reconciliationId: recon.id,
-      postedAt: result.postedAt,
-      paidAed: result.updatedReconciliation.paidAed,
-    });
-
-    return {
-      claim_status: 'Paid',
-      payment_status: 'Paid',
-      posted_at: result.postedAt.toISOString(),
-      reconciliation_id: recon.id,
-      paymentStatus: result.newPaymentStatus,
-      postedAt: result.postedAt.toISOString(),
-      reconciliationId: recon.id,
-      claimId: recon.claimId,
-      fhirPaymentReconciliation: fhir as unknown as Record<string, unknown>,
-    };
+      (id, tId) => this.worklist.loadRecon(id, tId),
+    );
   }
 
-  /**
-   * WP-84 Flag Variance & WP-85 Route to Appeal
-   */
   async flagVariance(
     caseId: string,
     dto: FlagVarianceDto,
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
-  ): Promise<any> {
-    const recon = await this.loadRecon(caseId, tenantId);
-    const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
-    const remitLines = remittance?.lines ?? [];
-
-    const caseRef = this.cases.get(recon.caseId) ?? {
-      id: recon.caseId,
-      caseRef: recon.claimId,
+  ): Promise<FlagVarianceResponseDto> {
+    return this.varianceManager.flagVariance(
+      caseId,
+      dto,
       tenantId,
-      payerId: recon.payerId,
-      paymentStatus: PaymentStatus.NOT_DUE,
-      status: 'PENDING',
-      submissionStatus: SubmissionStatus.ACKNOWLEDGED,
-    };
-
-    const existingOpenVariance = Array.from(this.variances.values()).find(
-      (v) => v.reconciliationId === recon.id && v.status === VarianceStatus.INVESTIGATING,
-    );
-
-    const reasonCode =
-      dto.reasonCode ??
-      coerceVarianceReasonCode(
-        dto.reason_code ?? dto.variance_reason ?? dto.varianceReason,
-      ) ??
-      VarianceReasonCode.GENUINE_UNDERPAYMENT;
-
-    const reasoning = dto.reasoning ?? '';
-    const dueDate = dto.dueDate ?? dto.due_date;
-
-    const result = this.varianceService.flagVariance({
-      reconciliation: recon,
-      remitLines,
-      caseRef,
       reviewerId,
-      reasonCode,
-      reasoning,
-      ownerId: dto.ownerId,
-      ownerDisplayName: dto.ownerName ?? dto.owner_name,
-      dueDate,
-      existingOpenVariance,
-      openExceptionCount: this.countOpenExceptions(recon.id),
-    });
-
-    this.variances.set(result.variance.id, result.variance);
-    this.cases.set(caseRef.id, result.updatedCase);
-    this.audits.push(result.auditPayload);
-
-    if (this.repo.canPersist(tenantId)) {
-      await this.repo.upsertVariance(tenantId, result.variance);
-      if (isUuid(caseRef.id)) {
-        await this.repo.updateCasePayment(
-          tenantId,
-          caseRef.id,
-          result.updatedCase.paymentStatus,
-          result.updatedCase.status,
-        );
-      }
-    }
-
-    const denialDisplayId = recon.claimId.startsWith('APL-')
-      ? recon.claimId
-      : `APL-${recon.claimId.replace(/^(CLM|clm)[-_]?/, '')}`;
-
-    const payload = {
-      claim_status: result.updatedCase.status || 'Pending',
-      payment_status:
-        result.updatedCase.paymentStatus === PaymentStatus.PAID
-          ? 'Paid'
-          : result.updatedCase.paymentStatus === PaymentStatus.RECONCILED
-          ? 'Reconciled'
-          : 'PartiallyPaid',
-      variance: {
-        id: result.variance.id,
-        reconciliation: result.variance.reconciliationId,
-        remit_line: result.variance.remitLineId,
-        amount_aed: result.variance.amountAed,
-        denial_code: result.variance.denialCodeId,
-        reason: result.variance.reason,
-        reason_code: result.variance.reasonCode,
-        status: result.variance.status,
-        owner: result.variance.ownerDisplayName ?? result.variance.ownerId,
-        due_at: result.variance.dueAt?.toISOString() ?? null,
-        resolved_aed: result.variance.resolvedAed,
-        routed_to_appeal: result.variance.routedToAppeal,
-        appeal_id: result.variance.appealId,
-        created_at: result.variance.createdAt.toISOString(),
-      },
-      denial_routed: result.variance.routedToAppeal,
-      appeal_id: denialDisplayId,
-      denial: null as Record<string, unknown> | null,
-      paymentStatus: result.updatedCase.paymentStatus,
-      varianceId: result.variance.id,
-      amountAed: result.variance.amountAed,
-      denialRouted: result.variance.routedToAppeal,
-      appealId: result.variance.appealId,
-    };
-
-    if (result.variance.routedToAppeal) {
-      const denialCaseId = await this.ensureDenialForVariance(tenantId, result.variance);
-      if (denialCaseId) {
-        const serialized = this.denialsService.serializeDenial(
-          await this.denialsService.getById(denialCaseId),
-        );
-        payload.denial = serialized.fe_case;
-        payload.appeal_id = serialized.fe_case.appeal_id;
-        payload.appealId = serialized.fe_case.appeal_id;
-        payload.denial_routed = true;
-      } else if (!this.repo.canPersist(tenantId)) {
-        const handoffDenial = (await this.denialsService.ingestReconHandoff({
-          claimId: recon.claimId,
-          caseId: recon.caseId,
-          payerId: recon.payerId,
-          amountAed: result.variance.amountAed,
-          denialCode: result.variance.denialCodeId ?? 'PRCE-002',
-          denialReason: result.variance.reason ?? 'Disputed shortfall',
-          reasonCode: String(result.variance.reasonCode),
-          remittanceId: remittance?.id ?? '',
-          tenantId,
-          varianceId: result.variance.id,
-          patientName: caseRef.patientName ?? '—',
-          payerName: caseRef.payerName ?? recon.payerId,
-        })) as unknown as Record<string, unknown>;
-        payload.denial = {
-          id: handoffDenial.denial_number ?? handoffDenial.id,
-          denial_id: handoffDenial.denial_id ?? handoffDenial.id,
-          denial_number: handoffDenial.denial_number,
-          claimId: handoffDenial.claimId,
-          patientName: handoffDenial.patientName,
-          payer: handoffDenial.payer,
-          amountAed: handoffDenial.amountAed,
-          denialCode: handoffDenial.denialCode,
-          denialReason: handoffDenial.denialReason,
-          status: handoffDenial.status,
-          filedAt: handoffDenial.filedAt,
-        };
-        payload.appeal_id = String(handoffDenial.id ?? '');
-        payload.appealId = String(handoffDenial.id ?? '');
-      }
-    }
-
-    return payload;
+      (id, tId) => this.worklist.loadRecon(id, tId),
+    );
   }
 
-  /**
-   * Resolve Disputed Variance by Case ID (FE compatibility)
-   */
-  async resolveVarianceForCase(
-    caseId: string,
-    body: any,
-    tenantId = 'tenant-default',
-    actorId = 'user-reviewer',
-  ) {
-    const recon = await this.loadRecon(caseId, tenantId);
-    const variance = Array.from(this.variances.values()).find(
-      (v) => v.reconciliationId === recon.id && v.status === VarianceStatus.INVESTIGATING,
-    );
-    if (!variance) {
-      throw new NotFoundException(`No open investigating variance found for case ${caseId}.`);
-    }
-
-    const outcome = body.outcome ?? body.resolution ?? 'recovered';
-    const resolution =
-      String(outcome).toLowerCase() === 'written_off' || String(outcome).toLowerCase() === 'writtenoff'
-        ? VarianceStatus.WRITTEN_OFF
-        : VarianceStatus.RECOVERED;
-
-    const resolvedAed = body.resolved_amount ?? body.resolvedAed ?? (resolution === VarianceStatus.RECOVERED ? variance.amountAed : 0);
-
-    const resolveRes = await this.resolveVariance(
-      variance.id,
-      {
-        resolution,
-        resolvedAed,
-        notes: body.notes ?? body.reasoning ?? 'Resolved via dashboard',
-      },
-      tenantId,
-      actorId,
-    );
-
-    return {
-      claim_status: resolution === VarianceStatus.RECOVERED ? 'Paid' : 'Reconciled',
-      payment_status: resolution === VarianceStatus.RECOVERED ? 'Paid' : 'Reconciled',
-      variance: {
-        id: variance.id,
-        status: resolveRes.status,
-        resolved_aed: resolveRes.resolvedAed,
-      },
-      outcome,
-    };
-  }
-
-  /**
-   * Resolve Disputed Variance
-   */
   async resolveVariance(
     varianceId: string,
     dto: ResolveVarianceDto,
     tenantId = 'tenant-default',
     actorId = 'user-reviewer',
   ): Promise<ResolveVarianceResponseDto> {
-    const variance = this.variances.get(varianceId);
-    if (!variance || variance.tenantId !== tenantId) {
-      throw new NotFoundException(`Variance ${varianceId} not found.`);
-    }
+    return this.varianceManager.resolveVariance(varianceId, dto, tenantId, actorId);
+  }
 
-    if (
-      variance.routedToAppeal &&
-      variance.status === VarianceStatus.INVESTIGATING
-    ) {
-      throw new BadRequestException(
-        'Variance is in the denials appeal workflow. Record Won/Lost on the Denials worklist (WP-93).',
-      );
-    }
-
-    const result = this.varianceService.resolveVariance({
-      variance,
-      resolution: dto.resolution,
-      resolvedAed: dto.resolvedAed,
-      notes: dto.notes,
+  async resolveVarianceForCase(
+    caseId: string,
+    dto: ResolveVarianceDto & Record<string, unknown>,
+    tenantId = 'tenant-default',
+    actorId = 'user-reviewer',
+  ) {
+    return this.varianceManager.resolveVarianceForCase(
+      caseId,
+      dto,
+      tenantId,
       actorId,
-    });
-
-    this.variances.set(varianceId, result.resolvedVariance);
-
-    const recon = this.reconciliations.get(variance.reconciliationId);
-    if (recon) {
-      if (!recon.postedAt) {
-        recon.postedAt = result.resolvedVariance.resolvedAt ?? new Date();
-        recon.updatedAt = new Date();
-        this.reconciliations.set(recon.id, recon);
-      }
-      const caseRef = this.cases.get(recon.caseId);
-      if (caseRef) {
-        caseRef.paymentStatus =
-          result.resolvedVariance.status === VarianceStatus.RECOVERED
-            ? PaymentStatus.PAID
-            : PaymentStatus.RECONCILED;
-        this.cases.set(caseRef.id, caseRef);
-        if (this.repo.canPersist(tenantId) && isUuid(caseRef.id)) {
-          await this.repo.updateCasePayment(
-            tenantId,
-            caseRef.id,
-            caseRef.paymentStatus,
-            caseRef.status,
-          );
-        }
-      }
-      if (this.repo.canPersist(tenantId)) {
-        await this.repo.updateReconciliation(tenantId, recon);
-      }
-    }
-
-    if (this.repo.canPersist(tenantId)) {
-      await this.repo.upsertVariance(tenantId, result.resolvedVariance);
-    }
-
-    return {
-      varianceId,
-      status: result.resolvedVariance.status,
-      resolvedAed: result.resolvedVariance.resolvedAed,
-      resolvedAt: result.resolvedVariance.resolvedAt?.toISOString() ?? new Date().toISOString(),
-    };
+      (id, tId) => this.worklist.loadRecon(id, tId),
+    );
   }
 
-  /**
-   * WP-86 Get Exceptions for Claim
-   */
-  async getExceptions(caseId: string, tenantId = 'tenant-default'): Promise<ReconExceptionEntity[]> {
-    const recon = await this.loadRecon(caseId, tenantId);
-    return Array.from(this.exceptions.values()).filter((e) => e.reconciliationId === recon.id);
+  async listVariances(tenantId: string) {
+    return this.varianceManager.listVariances(tenantId);
   }
 
-  /**
-   * WP-86 Resolve Exception & Clear Gate
-   */
+  async getExceptions(caseId: string, tenantId = 'tenant-default') {
+    return this.exceptionResolution.getExceptions(caseId, tenantId);
+  }
+
   async resolveException(
     caseId: string,
     exceptionId: string,
@@ -1304,220 +194,55 @@ export class ReconciliationService {
     tenantId = 'tenant-default',
     actorId = 'user-investigator',
   ): Promise<ResolveExceptionResponseDto> {
-    const recon = await this.loadRecon(caseId, tenantId);
-    const exception = this.exceptions.get(exceptionId);
-
-    if (!exception || exception.reconciliationId !== recon.id) {
-      throw new NotFoundException(`Exception ${exceptionId} not found for case ${caseId}.`);
-    }
-
-    const allExceptions = Array.from(this.exceptions.values()).filter(
-      (e) => e.reconciliationId === recon.id,
-    );
-
-    const resolutionKind =
-      dto.resolutionKind ??
-      coerceResolutionKind(dto.resolution_kind) ??
-      ReconExceptionResolutionKind.CORRELATED;
-
-    const result = this.exceptionGate.resolveException({
-      exception,
-      resolutionKind,
-      notes: dto.notes,
-      resolvedById: actorId,
-      allExceptionsForRecon: allExceptions,
-    });
-
-    this.exceptions.set(exceptionId, result.resolvedException);
-    recon.investigationStatus = result.updatedInvestigationStatus;
-    this.reconciliations.set(recon.id, recon);
-
-    if (this.repo.canPersist(tenantId)) {
-      await this.repo.upsertException(tenantId, result.resolvedException);
-      await this.repo.updateReconciliation(tenantId, recon);
-    }
-
-    if (resolutionKind === ReconExceptionResolutionKind.CORRELATED) {
-      await this.recomputeAfterException(recon, result.resolvedException, tenantId);
-    }
-
-    return {
+    return this.exceptionResolution.resolveException(
+      caseId,
       exceptionId,
-      status: result.resolvedException.status,
-      resolutionKind: String(result.resolvedException.resolutionKind),
-      resolvedAt: result.resolvedException.resolvedAt?.toISOString() ?? new Date().toISOString(),
-      reconciliationInvestigationStatus: result.updatedInvestigationStatus,
-    };
+      dto,
+      tenantId,
+      actorId,
+    );
   }
 
-  /**
-   * Human review of agent recommendation (HLD Assist / Group L).
-   * Accept → apply stored actions + accuracy bump.
-   * Reject/Override → no apply + divergence (eight categories required).
-   * Escalate → status only; no money/denial mutation.
-   */
   async reviewAgentDecision(
     caseId: string,
     dto: ReviewAgentDecisionDto,
     tenantId = 'tenant-default',
     reviewerId = 'user-reviewer',
   ) {
-    const recon = await this.loadRecon(caseId, tenantId);
-    const raw = String(dto.decision ?? '').toLowerCase().trim();
-    const accepted =
-      raw === 'accept' ||
-      raw === 'accepted' ||
-      raw === 'agree' ||
-      raw === 'approve';
-    const escalated = raw === 'escalate' || raw === 'escalated';
-    const rejected =
-      raw === 'reject' ||
-      raw === 'rejected' ||
-      raw === 'override' ||
-      raw === 'disagree';
-    if (!accepted && !rejected && !escalated) {
-      throw new BadRequestException(
-        `Invalid review decision "${dto.decision}". Use accept, reject, override, or escalate.`,
-      );
-    }
-
-    const { isDivergenceCategory } = await import('./divergence-categories');
-    if (rejected) {
-      const cat = String(dto.reasonCategory ?? dto.reason_category ?? '').trim();
-      if (!isDivergenceCategory(cat)) {
-        throw new BadRequestException(
-          'reject/override requires reasonCategory (one of eight WP-111 categories). Free-text alone is not enough.',
-        );
-      }
-      if (!String(dto.overrideReason ?? dto.rejection_reason ?? '').trim()) {
-        throw new BadRequestException(
-          'reject/override requires overrideReason notes with the category.',
-        );
-      }
-    }
-
-    const decision = accepted ? 'accept' : escalated ? 'escalate' : 'reject';
-    recon.humanDecision = decision;
-    recon.overrideReason = dto.overrideReason ?? '';
-    recon.humanReviewStatus = accepted
-      ? 'accepted'
-      : escalated
-        ? 'escalated'
-        : 'rejected';
-    recon.reviewedById = reviewerId;
-    recon.reviewedAt = new Date();
-    recon.updatedAt = recon.reviewedAt;
-
-    let denialRouted = false;
-    if (accepted) {
-      const actions = recon.pendingActions ?? {
-        shouldPost: false,
-        varianceCase: null,
-        denialHandoff: null,
-      };
-      let caseRef = this.cases.get(recon.caseId);
-      if (!caseRef && this.repo.canPersist(tenantId)) {
-        const found = await this.repo.findReconciliation(tenantId, caseId);
-        caseRef = found?.caseRef ?? undefined;
-        if (caseRef) this.cases.set(caseRef.id, caseRef);
-      }
-      if (!caseRef) {
-        throw new BadRequestException(
-          'Cannot Accept: claim case spine missing for side-effect apply.',
-        );
-      }
-      const existingVariance = this.findOpenVarianceForRecon(recon.id);
-      const denialRecord = await this.applyAgentSideEffects({
-        autonomous: false,
-        forceApply: true,
-        tenantId,
-        agentOutput: { actions },
-        variance: existingVariance,
-        caseRef,
-        reconciliation: recon,
-      });
-      denialRouted = Boolean(denialRecord);
-      await this.graduation.recordReviewOutcome({
-        tenantId,
-        payerId: recon.payerId,
-        agreed: true,
-      });
-    } else if (rejected) {
-      await this.recordDivergence(
-        tenantId,
-        recon,
-        reviewerId,
-        dto.overrideReason ?? '',
-        dto.reasonCategory!,
-      );
-      await this.graduation.recordReviewOutcome({
-        tenantId,
-        payerId: recon.payerId,
-        agreed: false,
-      });
-    }
-    // escalate: status only — SLA clock continues; no apply / no divergence mint
-
-    this.reconciliations.set(recon.id, recon);
-
-    if (this.assertPersistAllowed(tenantId)) {
-      await this.repo.updateReconciliation(tenantId, recon);
-      await this.repo.saveAgentDecisionFeedback(tenantId, {
-        caseId: isUuid(recon.caseId) ? recon.caseId : null,
-        claimId: recon.claimId,
-        payerId: recon.payerId,
-        decision: recon.decision ?? 'OPEN_VARIANCE',
-        explanation: recon.explanation ?? '',
-        humanDecision: decision,
-        overrideReason: dto.overrideReason ?? '',
-        reasonCategory: dto.reasonCategory,
-        humanReviewStatus: recon.humanReviewStatus ?? undefined,
-        accepted,
-        pendingActions: recon.pendingActions ?? undefined,
-        agentDecisionId: recon.agentDecisionId,
-      });
-    }
-
-    this.audits.push({
+    return this.review.reviewAgentDecision(
+      caseId,
+      dto,
       tenantId,
-      claimId: recon.claimId,
-      actor: reviewerId,
-      action: accepted
-        ? 'agent_decision_accepted'
-        : escalated
-          ? 'agent_decision_escalated'
-          : 'agent_decision_rejected',
-      detail: [dto.reasonCategory, dto.overrideReason].filter(Boolean).join(': '),
-      timestamp: recon.reviewedAt.toISOString(),
-    });
-
-    return {
-      reconciliationId: recon.id,
-      claimId: recon.claimId,
-      humanDecision: decision,
-      human_review_status: recon.humanReviewStatus,
-      overrideReason: dto.overrideReason ?? '',
-      reasonCategory: dto.reasonCategory ?? null,
-      reviewedBy: reviewerId,
-      reviewedAt: recon.reviewedAt.toISOString(),
-      status: 'Reviewed',
-      action: decision,
-      denialRouted,
-    };
+      reviewerId,
+      (id, tId) => this.loadRecon(id, tId),
+    );
   }
 
-  private readonly divergences: Record<string, unknown>[] = [];
+  async reviewCrossEraSuggestion(
+    caseId: string,
+    dto: ReviewCrossEraSuggestionDto,
+    tenantId = 'tenant-default',
+    reviewerId = 'user-reviewer',
+  ) {
+    return this.review.reviewCrossEraSuggestion(
+      caseId,
+      dto,
+      tenantId,
+      reviewerId,
+      (id, tId) => this.loadRecon(id, tId),
+    );
+  }
 
   listTrustCells(tenantId: string) {
-    return this.graduation.listCells(tenantId);
+    return this.review.listTrustCells(tenantId);
   }
 
   listDivergences(tenantId: string, status?: string) {
-    return this.graduation.listDivergences(tenantId, status);
+    return this.review.listDivergences(tenantId, status);
   }
 
   getDivergence(tenantId: string, id: string) {
-    return this.graduation.getDivergence(tenantId, id);
+    return this.review.getDivergence(tenantId, id);
   }
 
   resolveDivergence(
@@ -1526,435 +251,18 @@ export class ReconciliationService {
     body: { category: string; notes: string },
     resolvedBy: string,
   ) {
-    return this.graduation.resolveDivergence(tenantId, id, {
-      category: body.category,
-      notes: body.notes,
-      resolvedBy,
-    });
+    return this.review.resolveDivergence(tenantId, id, body, resolvedBy);
   }
 
   listLearningEvents(tenantId: string, limit?: number) {
-    return this.graduation.listLearningEvents(tenantId, limit);
+    return this.review.listLearningEvents(tenantId, limit);
   }
 
-  listVariances(tenantId: string) {
-    return Array.from(this.variances.values()).filter((v) => v.tenantId === tenantId);
-  }
-
-  private async recordDivergence(
+  async resolveAgentMode(
     tenantId: string,
-    recon: ReconciliationEntity,
-    reviewerId: string,
-    notes: string,
-    reasonCategory: string,
-  ) {
-    const row = {
-      id: `div-${recon.id}-${Date.now()}`,
-      tenantId,
-      caseId: recon.caseId,
-      claimId: recon.claimId,
-      agent: 'reconciliation',
-      payer: recon.payerId,
-      agentDecision: recon.decision ?? '',
-      humanDecision: 'reject',
-      reasonCategory,
-      notes,
-      status: 'OPEN',
-      detectedAt: new Date().toISOString(),
-      createdBy: reviewerId,
-    };
-    this.divergences.push(row);
-    this.assertPersistAllowed(tenantId);
-    await this.repo.createDivergenceRecord(tenantId, {
-        caseId: recon.caseId,
-        payer: recon.payerId,
-        agentDecision: String(recon.decision ?? ''),
-        humanDecision: 'reject',
-        notes: `[${reasonCategory}] ${notes}`,
-        reasonCategory,
-        createdBy: reviewerId,
-      });
-  }
-
-  /**
-   * WP-86: after a Correlated resolution, re-match/classify/rollup so claim-level variance updates.
-   */
-  private async recomputeAfterException(
-    recon: ReconciliationEntity,
-    exception: ReconExceptionEntity,
-    tenantId: string,
-  ) {
-    const remittance = recon.remittanceId ? this.remittances.get(recon.remittanceId) : null;
-    const caseRef = this.cases.get(recon.caseId);
-    if (!remittance || !caseRef) return;
-
-    const extraLine = (remittance.lines ?? []).find((l) => l.activityId === exception.activityId);
-    if (extraLine && !(caseRef.serviceLines ?? []).some((s) => s.activityId === extraLine.activityId)) {
-      caseRef.serviceLines = [
-        ...(caseRef.serviceLines ?? []),
-        {
-          id: `sline-correlated-${extraLine.activityId}`,
-          caseId: caseRef.id,
-          activityId: extraLine.activityId,
-          code: extraLine.code,
-          netAed: extraLine.netAed,
-        },
-      ];
-      this.cases.set(caseRef.id, caseRef);
-    }
-
-    const submission = this.submissions.get(recon.claimId) ?? {
-      id: `sub-${recon.claimId}`,
-      tenantId,
-      caseId: recon.caseId,
-      claimId: recon.claimId,
-      payerId: recon.payerId,
-      submissionStatus: SubmissionStatus.ACKNOWLEDGED,
-    };
-
-    const mode = await this.resolveAgentMode(tenantId, recon.payerId);
-    const autonomous = mode === AgentMode.AUTONOMOUS;
-    const existingOpenVariance = this.findOpenVarianceForRecon(recon.id);
-
-    const agentResult = this.agent.executeReconciliation({
-      tenantId,
-      remittance,
-      remitLines: remittance.lines ?? [],
-      claimSubmission: submission,
-      caseRef,
-      mode,
-      reconciliation: recon,
-      existingExceptions: Array.from(this.exceptions.values()).filter(
-        (e) => e.reconciliationId === recon.id,
-      ),
-      hasOpenVariance: Boolean(existingOpenVariance),
-      existingOpenVariance,
-    });
-
-    this.remittances.set(agentResult.remittance.id, agentResult.remittance);
-    this.reconciliations.set(recon.id, {
-      ...agentResult.reconciliation,
-      id: recon.id,
-    });
-
-    let variance: VarianceEntity | null = null;
-    if (autonomous && agentResult.variance) {
-      variance = agentResult.variance;
-      this.variances.set(variance.id, variance);
-    }
-
-    if (this.repo.canPersist(tenantId)) {
-      await this.repo.saveIngestGraph({
-        tenantId,
-        remittance: agentResult.remittance,
-        reconciliation: { ...agentResult.reconciliation, id: recon.id },
-        exceptions: agentResult.exceptions,
-        variance: autonomous ? variance : null,
-        caseRef,
-        agentOutput: agentResult.agentOutput,
-      });
-    }
-
-    await this.applyAgentSideEffects({
-      autonomous,
-      tenantId,
-      agentOutput: agentResult.agentOutput,
-      variance,
-      caseRef,
-      reconciliation: { ...agentResult.reconciliation, id: recon.id },
-    });
-  }
-
-  /**
-   * Attaches worklist aggregation context
-   */
-  private async materializeRoutedDenials(
-    tenantId: string,
-    variances: VarianceEntity[],
-  ): Promise<void> {
-    this.denialCaseByVarianceId.clear();
-    this.denialMetaByVarianceId.clear();
-    this.denialMaterializationFailed.clear();
-    for (const v of variances) {
-      if (!v.routedToAppeal) continue;
-      const denialCaseId = await this.ensureDenialForVariance(tenantId, v);
-      if (!denialCaseId) {
-        if (this.repo.canPersist(tenantId)) {
-          this.denialMaterializationFailed.set(
-            v.id,
-            'Denial case could not be created — retry from Denials or contact support',
-          );
-        }
-        continue;
-      }
-      this.denialCaseByVarianceId.set(v.id, denialCaseId);
-      try {
-        const denial = await this.denialsService.getById(denialCaseId);
-        const appealStatus = denial.appeals?.[0]?.status ?? null;
-        const denialStatus = mapAppealStatusToWorklist(denial.status, appealStatus);
-        this.denialMetaByVarianceId.set(v.id, {
-          denialStatus,
-          appealStatus: appealStatus ? String(appealStatus) : null,
-        });
-      } catch (err) {
-        this.logger.warn(
-          `denialMeta ${denialCaseId}: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
-    }
-  }
-
-  /** Idempotent DenialCase + Appeal for routed variances (recon → denials handoff). */
-  private async ensureDenialForVariance(
-    tenantId: string,
-    variance: VarianceEntity,
-  ): Promise<string | null> {
-    if (!variance.routedToAppeal || !this.repo.canPersist(tenantId) || !isUuid(variance.id)) {
-      return null;
-    }
-    try {
-      const denial = await this.denialsService.createDenialFromVariance(
-        variance.id,
-        tenantId,
-      );
-      const appealId = (denial as { appeals?: { id: string }[] }).appeals?.[0]?.id;
-      if (appealId) {
-        variance.appealId = appealId;
-        variance.routedToAppeal = true;
-        this.variances.set(variance.id, variance);
-        await this.repo.upsertVariance(tenantId, variance);
-      }
-      return String((denial as { id: string }).id);
-    } catch (err) {
-      this.logger.warn(
-        `ensureDenialForVariance ${variance.id}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-      return null;
-    }
-  }
-
-  private attachWorklistContext(
-    remittances: RemittanceEntity[],
-    query?: RemittanceWorklistQueryDto,
-  ): any[] {
-    const results: any[] = [];
-
-    for (const rem of remittances) {
-      const recon = Array.from(this.reconciliations.values()).find((r) => r.remittanceId === rem.id);
-      const status = recon?.status ?? ReconStatus.UNMATCHED;
-      const investigationStatus = recon?.investigationStatus ?? InvestigationStatus.NONE;
-      const caseRef = recon ? this.cases.get(recon.caseId) : null;
-      const varianceCase = recon
-        ? Array.from(this.variances.values()).find((v) => v.reconciliationId === recon.id)
-        : null;
-      const exceptionsForRecon = recon
-        ? Array.from(this.exceptions.values()).filter(
-            (e) =>
-              e.reconciliationId === recon.id &&
-              e.status === ReconExceptionStatus.OPEN,
-          )
-        : [];
-
-      const hasShortfallLines = (rem.lines ?? []).some(
-        (l) =>
-          l.status === RemitLineStatus.UNDERPAID ||
-          l.status === RemitLineStatus.SHORT_PAID,
-      );
-
-      // Filter evaluation
-      if (query?.status && status !== query.status) continue;
-      if (query?.payer && rem.idPayer !== query.payer) continue;
-      if (query?.investigationStatus && investigationStatus !== query.investigationStatus) continue;
-
-      const denialCodes = (rem.lines ?? [])
-        .map((l) => l.denialCodeId)
-        .filter(Boolean) as string[];
-
-      const formattedStatus =
-        status === ReconStatus.MATCHED
-          ? 'Matched'
-          : status === ReconStatus.UNDERPAID
-          ? 'Underpaid'
-          : status === ReconStatus.SHORT_PAID
-          ? 'Short-paid'
-          : 'Unmatched';
-
-      const isPaid = Boolean(recon?.postedAt || caseRef?.paymentStatus === PaymentStatus.PAID);
-      const isReconciled = caseRef?.paymentStatus === PaymentStatus.RECONCILED;
-      const isPartiallyPaid =
-        caseRef?.paymentStatus === PaymentStatus.PARTIALLY_PAID ||
-        (recon?.varianceAed != null && recon.varianceAed > 0);
-
-      const paymentStatusStr = isPaid
-        ? 'Paid'
-        : isReconciled
-        ? 'Reconciled'
-        : isPartiallyPaid
-        ? 'PartiallyPaid'
-        : 'Pending';
-
-      const claimStatusStr = isPaid
-        ? 'Paid'
-        : isReconciled
-        ? 'Reconciled'
-        : caseRef?.status ?? (status === ReconStatus.MATCHED ? 'Approved' : 'Adjudicated');
-
-      const denialCaseId = varianceCase
-        ? this.denialCaseByVarianceId.get(varianceCase.id) ?? null
-        : null;
-
-      const denialMeta = varianceCase
-        ? this.denialMetaByVarianceId.get(varianceCase.id)
-        : null;
-
-      const denialStatus =
-        denialMeta?.denialStatus ??
-        (varianceCase?.status === VarianceStatus.WRITTEN_OFF
-          ? 'written_off'
-          : varianceCase?.status === VarianceStatus.RECOVERED
-            ? 'won'
-            : null);
-
-      const appealStatus =
-        denialMeta?.appealStatus ??
-        (denialCaseId && varianceCase?.routedToAppeal ? 'PENDING' : null);
-
-      const nextAction = deriveReconNextAction({
-        postedAt: recon?.postedAt,
-        openExceptionCount: exceptionsForRecon.length,
-        investigationStatus,
-        rollupStatus: status,
-        varianceStatus: varianceCase?.status ?? null,
-        denialStatus,
-        denialCaseId,
-        routedToAppeal: varianceCase?.routedToAppeal,
-        hasShortfallLines,
-      });
-
-      const canPost =
-        !recon?.postedAt &&
-        exceptionsForRecon.length === 0 &&
-        (nextAction === 'POST_PAYMENT' ||
-          (Boolean(recon?.paidAed && recon.paidAed > 0) &&
-            varianceCase?.status === VarianceStatus.INVESTIGATING));
-
-      const formattedInvestigationStatus =
-        investigationStatus === InvestigationStatus.OPEN ||
-        String(investigationStatus).toUpperCase() === 'OPEN' ||
-        exceptionsForRecon.length > 0
-          ? 'Open'
-          : investigationStatus === InvestigationStatus.RESOLVED ||
-            String(investigationStatus).toUpperCase() === 'RESOLVED'
-          ? 'Resolved'
-          : 'None';
-
-      const denialNumber = denialCaseId
-        ? recon?.claimId?.startsWith('APL-')
-          ? recon.claimId
-          : `APL-${recon?.claimId?.replace(/^(CLM|clm)[-_]?/, '') ?? '—'}`
-        : null;
-
-      const agentRecommendation = toAgentRecommendation({
-        decision: recon?.decision,
-        confidence: recon?.confidence,
-        explanation: recon?.explanation,
-        recommendedAction: recon?.recommendedAction,
-        citedRuleIds: recon?.citedRuleIds,
-        riskFlags: recon?.riskFlags,
-      });
-
-      results.push({
-        id: rem.id,
-        remittance_number: rem.paymentReference,
-        paymentReference: rem.paymentReference,
-        claim_id: recon?.caseId ?? null,
-        claimId: recon?.claimId ?? '—',
-        claim_number: recon?.claimId ?? '—',
-        claim_ref: recon?.claimId ?? '—',
-        patient_name: caseRef?.patientName ?? '—',
-        payer_name: caseRef?.payerName ?? rem.idPayer ?? '—',
-        payerCode: rem.idPayer ?? '—',
-        billed_amount: recon?.billedAed ?? 0.0,
-        billedAed: recon?.billedAed ?? 0.0,
-        paid_amount: recon?.paidAed ?? 0.0,
-        paidAed: recon?.paidAed ?? 0.0,
-        variance_amount: recon?.varianceAed ?? 0.0,
-        varianceAed: recon?.varianceAed ?? 0.0,
-        status: formattedStatus,
-        claim_status: claimStatusStr,
-        payment_status: paymentStatusStr,
-        posted_at: recon?.postedAt?.toISOString() ?? null,
-        paid_at: rem.dateSettlement?.toISOString() ?? null,
-        created_at: rem.createdAt?.toISOString() ?? new Date().toISOString(),
-        decision: recon?.decision ?? null,
-        confidence: recon?.confidence ?? null,
-        recommended_action: recon?.recommendedAction ?? null,
-        explanation: recon?.explanation ?? null,
-        risk_flags: recon?.riskFlags ?? [],
-        cited_rule_ids: recon?.citedRuleIds ?? [],
-        agentRecommendation,
-        agent_recommendation: agentRecommendation,
-        human_review_status:
-          recon?.humanReviewStatus ??
-          (recon?.humanDecision === 'accept' || recon?.humanDecision === 'accepted'
-            ? 'accepted'
-            : recon?.humanDecision === 'reject' || recon?.humanDecision === 'rejected'
-              ? 'rejected'
-              : null),
-        denial_id: denialCaseId,
-        denial_number: denialNumber,
-        denial_status: denialStatus,
-        appeal_status: appealStatus,
-        denial_materialization_pending: Boolean(
-          varianceCase?.routedToAppeal && !denialCaseId,
-        ),
-        denialMaterializationPending: Boolean(
-          varianceCase?.routedToAppeal && !denialCaseId,
-        ),
-        denial_materialization_error: varianceCase
-          ? this.denialMaterializationFailed.get(varianceCase.id) ?? null
-          : null,
-        denialMaterializationError: varianceCase
-          ? this.denialMaterializationFailed.get(varianceCase.id) ?? null
-          : null,
-        next_action: nextAction,
-        has_shortfall_lines: hasShortfallLines,
-        hasShortfallLines,
-        can_post: canPost,
-        canPost,
-        investigation_status: formattedInvestigationStatus,
-        investigationStatus: formattedInvestigationStatus,
-        open_exception_count: exceptionsForRecon.length,
-        openExceptionCount: exceptionsForRecon.length,
-        denial_codes: denialCodes,
-        denialCodes,
-        lineCount: rem.lines?.length ?? 0,
-        receivedAt: rem.receivedAt.toISOString(),
-        variance_case: varianceCase
-          ? {
-              id: varianceCase.id,
-              reconciliation: varianceCase.reconciliationId,
-              remit_line: varianceCase.remitLineId,
-              amount_aed: varianceCase.amountAed,
-              denial_code: varianceCase.denialCodeId,
-              reason: varianceCase.reason,
-              reason_code: varianceCase.reasonCode,
-              status: varianceCase.status,
-              owner: varianceCase.ownerDisplayName ?? varianceCase.ownerId,
-              due_at: varianceCase.dueAt?.toISOString() ?? null,
-              resolved_aed: varianceCase.resolvedAed,
-              routed_to_appeal: varianceCase.routedToAppeal,
-              appeal_id: varianceCase.appealId,
-              created_at: varianceCase.createdAt?.toISOString() ?? new Date().toISOString(),
-            }
-          : null,
-      });
-    }
-
-    return results;
+    payerId: string,
+    executionContext?: ReconciliationExecutionContext,
+  ): Promise<AgentMode> {
+    return this.execution.resolveAgentMode(tenantId, payerId, executionContext);
   }
 }

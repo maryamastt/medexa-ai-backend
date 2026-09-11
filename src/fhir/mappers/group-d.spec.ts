@@ -29,6 +29,7 @@ describe('Group D FHIR (WP-32/33/35/37/39/40/41)', () => {
       updatedBy: '',
       fhirPatientId: null,
       contactPhoneEnc: null,
+      contact_phone: null,
       passportNumberEnc: null,
       createdAt: new Date('2026-01-01'),
       updatedAt: new Date('2026-01-01'),

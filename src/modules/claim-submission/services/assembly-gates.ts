@@ -1,7 +1,5 @@
 import {
-  CaseStatus,
   EligibilityOutcome,
-  QueryStatus,
   type Case,
   type Coverage,
   type Diagnosis,
@@ -11,6 +9,7 @@ import {
   type Visit,
   type Tpa,
 } from '@prisma/client';
+import { CaseStatus, QueryStatus } from '../../../common/enums';
 
 export type CaseAssemblyContext = Pick<
   Case,
@@ -197,13 +196,6 @@ export function openDocumentationQueryBlockers(
       }
       return `QUERY_BLOCKING: documentation query ${q.id} (${q.reason}) blocks claim progression.`;
     });
-}
-
-/** WP-175 — reusable deterministic blocker for any non-CLOSED documentation query. */
-export function assertNoOpenDocumentationQueries(
-  caseRow: CaseAssemblyContext,
-): string[] {
-  return openDocumentationQueryBlockers(caseRow);
 }
 
 export function collectUpstreamBlockers(caseRow: CaseAssemblyContext): string[] {

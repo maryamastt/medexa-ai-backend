@@ -4,6 +4,7 @@ import { VisitType } from '../../eligibility/eligibility.types';
 export class CreateVisitDto {
   @IsString() @MaxLength(64) emiratesId: string;
   @IsOptional() @IsUUID() coverageId?: string | null;
+  /** Accepted for FE compatibility; self-pay is inferred from coverageId === null. */
   @IsOptional() @IsBoolean() selfPay?: boolean;
   @IsString() @MaxLength(128) facilityId: string;
   @IsString() @MaxLength(128) department: string;

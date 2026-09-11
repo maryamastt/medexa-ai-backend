@@ -8,12 +8,15 @@ import { EligibilityQaIngressMiddleware } from './tenancy/eligibility-qa-ingress
 import { TenancyService } from './tenancy/tenancy.service';
 import { TenantContextMiddleware } from './tenancy/tenant-context.middleware';
 
+import { IdempotencyInterceptor } from './interceptors/idempotency.interceptor';
+
 @Module({
   imports: [PrismaModule],
   providers: [
     TenancyService,
     TenantContextMiddleware,
     EligibilityQaIngressMiddleware,
+    IdempotencyInterceptor,
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TenantContextInterceptor },
@@ -22,6 +25,7 @@ import { TenantContextMiddleware } from './tenancy/tenant-context.middleware';
     TenancyService,
     TenantContextMiddleware,
     EligibilityQaIngressMiddleware,
+    IdempotencyInterceptor,
   ],
 })
 export class CommonModule {}

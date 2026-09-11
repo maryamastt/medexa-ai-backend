@@ -1,9 +1,8 @@
 import {
-  CaseStatus,
   DiagnosisType,
   EligibilityOutcome,
-  QueryStatus,
 } from '@prisma/client';
+import { CaseStatus, QueryStatus } from '../../../common/enums';
 import {
   assertCaseApproved,
   collectUpstreamBlockers,
@@ -126,7 +125,7 @@ describe('assembly-gates (WP-71)', () => {
       baseCase({
         documentationQueries: [
           {
-            id: 'q-answered',
+            id: 'q-2',
             tenantId: 'tenant-1',
             caseId: 'case-1',
             reason: 'MissingMDM',
@@ -140,12 +139,12 @@ describe('assembly-gates (WP-71)', () => {
     expect(blockers[0]).toMatch(/^QUERY_ANSWERED:/);
   });
 
-  it('does not block closed documentation query', () => {
-    const blockers = collectUpstreamBlockers(
+  it('does not block closed documentation queries', () => {
+    const blockers = openDocumentationQueryBlockers(
       baseCase({
         documentationQueries: [
           {
-            id: 'q-closed',
+            id: 'q-3',
             tenantId: 'tenant-1',
             caseId: 'case-1',
             reason: 'MissingMDM',
@@ -156,7 +155,7 @@ describe('assembly-gates (WP-71)', () => {
         ],
       }),
     );
-    expect(blockers.some((b) => b.startsWith('QUERY_'))).toBe(false);
+    expect(blockers).toEqual([]);
   });
 
   it('blocks when no service lines', () => {
@@ -220,7 +219,13 @@ describe('assembly-gates (WP-71)', () => {
       status: QueryStatus.Open,
       createdAt: new Date(),
       updatedAt: new Date(),
-    };
-    expect(openDocumentationQueryBlockers(baseCase({ documentationQueries: [q] }))).toHaveLength(1);
+};
+    expect(
+      openDocumentationQueryBlockers(
+        baseCase({
+          documentationQueries: [q as CaseAssemblyContext['documentationQueries'][number]],
+        }),
+      ),
+    ).toHaveLength(1);
   });
 });

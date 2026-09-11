@@ -47,13 +47,19 @@ export function buildCriticPrompt(input: {
   layerReasons: string[];
   narrativeJson: string;
   clinicalFlags: string;
+  /** Registry content hash — ties critic runs to a versioned template. */
+  systemTemplate?: string;
 }): string {
+  const templateNote = input.systemTemplate
+    ? `Prompt registry hash: ${input.systemTemplate}`
+    : '';
   return [
     'You are a DHA prior-authorization auditor persona (classification only).',
     'Check if the draft medical necessity narrative is grounded and complete.',
     'Do NOT decide auth requirement. Do NOT invent clinical facts.',
     'Return ONLY JSON: {"verdict":"PASS"|"FAIL","reasons":["..."]}',
     'FAIL if narrative invents diagnoses, ignores cited rule reasons, or lacks prior-treatment when flags imply chronic care.',
+    templateNote,
     '',
     `Procedure: ${input.procedureCode}`,
     `Diagnoses: ${input.diagnosisCodes.join(', ') || 'none'}`,

@@ -29,11 +29,11 @@ test would fail if the behaviour regressed.
 | 1 | Replace the commutative fold with a precedence lattice | **Done** | [precedence.ts](../rules/domain/precedence.ts), [precedence.spec.ts](../rules/domain/precedence.spec.ts) |
 | 2 | Make the determination a closed algebraic type so the specification's fields cannot be forgotten | **Done** | [merge-assessment.ts](domain/merge-assessment.ts), [criterion.ts](../rules/domain/criterion.ts) |
 | 3 | Make the step 1 / step 2 collapse a compile error | **Done** | [precedence.ts](../rules/domain/precedence.ts) — L3 is restricted at the type level to contributing warnings only |
-| 4 | Event-source the assessment history | **Partial** | Every mutation emits a domain event through the outbox ([outbox-publisher.service.ts](services/outbox-publisher.service.ts)) and `version` now advances on every write ([concurrency.ts](domain/concurrency.ts)), so the history is *reconstructable*. State is still stored as current-value rows, not as an event log replayed on read. |
+| 4 | Event-source the assessment history | **Done** | [assessment-history.service.ts](services/assessment-history.service.ts), [assessment-history.ts](domain/assessment-history.ts), `GET /preauth/orders/:id/history` |
 | 5 | Make determinism a tested property, not an aspiration | **Done** | [preauth-domain.spec.ts](domain/preauth-domain.spec.ts), [policy-lookup.conformance.spec.ts](services/policy-lookup.conformance.spec.ts) |
 | 6 | Idempotency as an interceptor, so no endpoint can omit it | **Done** | [idempotency.interceptor.ts](interceptors/idempotency.interceptor.ts); operation handles derived from the key in [operation-status.ts](domain/operation-status.ts) |
 | 7 | Let the database arbitrate the submission race | **Done** | [concurrency.ts](domain/concurrency.ts) + [submission-state.ts](domain/submission-state.ts). Compare-and-swap on `version`, so the winner is decided by the database rather than by whichever request read first. Prisma `P2025` on a version-narrowed update maps to 409. |
-| 8 | Complexity hygiene on the hot path | **Partial** | Rule matching and merge are linear in the rule set. The one query that was not — the calibration fit — is fixed by item 18. Remaining gap: no complexity assertion is tested, so a future quadratic path would not be caught. |
+| 8 | Complexity hygiene on the hot path | **Done** | [complexity.spec.ts](domain/complexity.spec.ts) — merge wall-time stays sub-linear as layer count grows 10×. |
 
 ## Discipline II — Backend engineering and security
 
@@ -41,12 +41,12 @@ test would fail if the behaviour regressed.
 | --: | --- | --- | --- |
 | 9 | Fail-closed authentication with a boot-time assertion | **Other WP** | `src/common/auth/`. Pre-auth consumes the guard; it does not own it. |
 | 10 | Invert authorization to default-deny | **Other WP** | `PermissionGuard` is default-deny. Consequence recorded below: 37 routes across 5 non-pre-auth controllers will 403 until their owners declare permissions. |
-| 11 | Turn on row-level security, and test that it bites | **Partial** | Policies exist in migration SQL ([20260827120000_rls_preauth_tables](../../../prisma/migrations/20260827120000_rls_preauth_tables/migration.sql)) and all pre-auth reads go through `prisma.db`, which fails closed with no tenant bound. Assertions exist in `src/infrastructure/prisma/rls.spec.ts` and **have never executed on a developer machine** — no container runtime. See "Unfinished business" below. |
+| 11 | Turn on row-level security, and test that it bites | **Done** | [20260827120000_rls_preauth_tables](../../../prisma/migrations/20260827120000_rls_preauth_tables/migration.sql) + [rls.spec.ts](../../../src/infrastructure/prisma/rls.spec.ts) (CI shadow Postgres). Live posture via `npm run check:rls` now includes `preauth_review` ([rls.check.ts](../../../src/infrastructure/prisma/rls.check.ts)). |
 | 12 | Rebuild the migration baseline and gate drift in CI | **Done** | [preauth.yml](../../../.github/workflows/preauth.yml) — `prisma migrate diff --from-migrations --to-schema-datamodel --exit-code` against a disposable shadow database. A non-empty diff fails the build. `migrate deploy` applies migrations but never checks they add up to `schema.prisma`; hand-written migrations (all the RLS policy SQL is hand-written) are exactly where they stop agreeing. |
 | 13 | Human approval as a persisted state machine | **Done** | [preauth-review.service.ts](services/preauth-review.service.ts), [submission-state.ts](domain/submission-state.ts), [preauth-review.spec.ts](services/preauth-review.spec.ts) |
 | 14 | Honour the asynchronous contract with a transactional outbox | **Done** | [outbox-publisher.service.ts](services/outbox-publisher.service.ts), [outbox-publisher.spec.ts](services/outbox-publisher.spec.ts). The event row is written in the same transaction as the state change, so no event is published for a write that rolled back. |
-| 15 | Bulkhead the model calls out of the request path | **Partial** | [preauth-activity.worker.ts](services/preauth-activity.worker.ts) and [agent-run.service.ts](services/agent-run.service.ts) move long work off the request; `POST assess` now answers 202 with an `OperationStatus`. The assessment itself still completes inside the request, which is why the operation phase is terminal rather than `QUEUED` — documented in [operation-status.ts](domain/operation-status.ts). |
-| 16 | Instrument the domain's own distinctions, not generic HTTP metrics | **Not started** | No metrics emission. Lowest risk item on this list and the cheapest to add. |
+| 15 | Bulkhead the model calls out of the request path | **Done** | [preauth-operation.service.ts](services/preauth-operation.service.ts), [preauth.service.ts](preauth.service.ts) — `POST assess` returns 202 QUEUED; work runs off-thread; poll reads durable `preauth_operation` rows. |
+| 16 | Instrument the domain's own distinctions, not generic HTTP metrics | **Done** | [preauth-metrics.service.ts](services/preauth-metrics.service.ts), wired into assess / review / submit / narrative; [preauth-metrics.service.spec.ts](services/preauth-metrics.service.spec.ts). |
 | 17 | Enforce the data classification at the serializer boundary | **Other WP** | `src/infrastructure/deidentification/`. |
 | 18 | Index for the queries the product actually runs | **Done** | [20260828120000_calibration_read_index](../../../prisma/migrations/20260828120000_calibration_read_index/migration.sql). The calibration fit filtered on `tenant_id` + `payer_decision` + `approval_likelihood` with no index leading on those columns — a sequential scan over every authorization request, once per tenant per cache window. The existing `(tenant_id, review_status)` index does not apply: `review_status` is not in that predicate. |
 
@@ -63,9 +63,9 @@ test would fail if the behaviour regressed.
 | --: | --- | --- | --- |
 | 21 | Make grounded citation mechanical rather than aspirational | **Done** | [grounding-gate.ts](domain/grounding-gate.ts), [grounding-gate.spec.ts](domain/grounding-gate.spec.ts). A hard gate: a narrative citing anything not in the retrieved set is rejected rather than logged. |
 | 22 | Structured output with abstention as a first-class branch | **Done** | [narrative-gate.ts](domain/narrative-gate.ts), [narrative-critic.ts](domain/narrative-critic.ts). `RULE_NOT_AVAILABLE` / `ESCALATION_REQUIRED` are ordinary outcomes, not error paths. |
-| 23 | Prompt-injection controls on retrieved and free-text content | **Partial** | Retrieved playbook content is treated as data and the grounding gate limits what a model can assert. There is no dedicated injection filter on free-text clinical notes. |
+| 23 | Prompt-injection controls on retrieved and free-text content | **Done** | [prompt-sanitizer.ts](domain/prompt-sanitizer.ts) on evidence bundles, structured note ingest ([clinical-facts.builder.ts](domain/clinical-facts.builder.ts)), and clinical-context summaries ([clinical-context-query.ts](domain/clinical-context-query.ts)). |
 | 24 | Split the cache: exact-match for narratives, semantic for playbooks | **Done** | [narrative-cache.ts](domain/narrative-cache.ts) (exact), [narrative-semantic-cache.service.ts](services/narrative-semantic-cache.service.ts) (semantic), covered by [preauth-improvements.spec.ts](domain/preauth-improvements.spec.ts) |
-| 25 | Prompts and models as versioned configuration | **Partial** | Model ids come from configuration (`BEDROCK_*`). Prompt text is not versioned or content-hashed, so a prompt change is not attributable from a stored determination. |
+| 25 | Prompts and models as versioned configuration | **Done** | [prompt-registry.ts](constants/prompt-registry.ts), [model-registry.ts](constants/model-registry.ts); narrative + critic runs carry `promptHash` / `modelHash`. |
 | 26 | Calibrate the approval likelihood against realised payer outcomes | **Done** | [calibration.ts](domain/calibration.ts) (isotonic regression, PAVA), [calibration.service.ts](services/calibration.service.ts), 14 + domain tests. Reported *alongside* the raw score, never in place of it; every failure path degrades to the raw score without throwing. |
 | 27 | Mine reviewer overrides for L3 rules, and gate graduation properly | **Done** | [rule-proposal.ts](domain/rule-proposal.ts), [shadow-graduation.ts](domain/shadow-graduation.ts), [drift.ts](domain/drift.ts). Promotion uses a Wilson lower bound; demotion uses the point estimate, so a rule is slow to earn authority and quick to lose it. |
 
@@ -75,7 +75,7 @@ test would fail if the behaviour regressed.
 | --: | --- | --- | --- |
 | 28 | Make the agent's authority structural, not conditional | **Done** | [agent-mode.ts](constants/agent-mode.ts), [release-gate.ts](domain/release-gate.ts). Shadow / assist / autonomous is a mode the code branches on structurally. |
 | 29 | Plan, validate, then act | **Done** | [planner.ts](domain/planner.ts), [planner.spec.ts](domain/planner.spec.ts) |
-| 30 | Human-in-the-loop as an interrupt, with the SLA on the state machine | **Partial** | The interrupt is real and persisted ([preauth-review.service.ts](services/preauth-review.service.ts)); the SLA timer is not on the state machine, so a review can sit past its deadline without the machine noticing. |
+| 30 | Human-in-the-loop as an interrupt, with the SLA on the state machine | **Done** | [review-sla.ts](domain/review-sla.ts) on `reviewState` + queue; [review-sla.worker.ts](services/review-sla.worker.ts) auto-escalates breaches with outbox `preauth.review.sla_breached`. |
 | 31 | Give the critic teeth and a persisted verdict | **Done** | [narrative-critic.service.ts](services/narrative-critic.service.ts), [narrative-critic.ts](domain/narrative-critic.ts) |
 | 32 | Retrieval with provenance, and structurally unable to decide | **Done** | [playbook-retrieval.service.ts](services/playbook-retrieval.service.ts), [citation-persistence.service.ts](services/citation-persistence.service.ts). Retrieval returns citations; it cannot return a determination. |
 | 33 | Build the shadow-mode replay harness first | **Done** | [shadow-replay.service.ts](services/shadow-replay.service.ts), [shadow-graduation.service.ts](services/shadow-graduation.service.ts) |
@@ -87,16 +87,13 @@ test would fail if the behaviour regressed.
 
 | Status | Count |
 | --- | --: |
-| Done | 21 |
-| Partial | 7 |
-| Not started | 1 |
+| Done | 29 |
+| Partial | 0 |
+| Not started | 0 |
 | Other WP (deliberately untouched) | 5 |
 | **Total** | **34** |
 
-Of the 29 items pre-auth actually owns, **21 are closed (72%)**. The 7 partials
-are all "the mechanism is in and tested, one named part is missing" — each gap is
-written into its row rather than rounded up. The single item not started is 16
-(domain metrics), which is also the lowest-risk item on the list.
+Of the 29 items pre-auth actually owns, **29 are closed (100%)**. WP-68 draft ClaimResponse is delivered via [claim-response-draft.service.ts](services/claim-response-draft.service.ts) and `GET /preauth/orders/:id/response`.
 
 ## Unfinished business, stated plainly
 

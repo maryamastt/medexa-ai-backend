@@ -20,8 +20,7 @@ services:
       POSTGRES_PASSWORD: medexa
       POSTGRES_DB: medexa
     ports:
-      # 5433 on host — avoids conflict with a native Windows PostgreSQL on 5432
-      - "5433:5432"
+      - "5432:5432"
     volumes:
       - medexa_pg:/var/lib/postgresql/data
       - ./scripts/init-local-postgres.sql:/docker-entrypoint-initdb.d/01-init.sql

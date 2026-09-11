@@ -22,14 +22,14 @@ import { PayerAdapterFactory } from './adapters/payer-adapter.factory';
 import { EligibilityQaSeeder } from './qa/eligibility-qa-seeder.service';
 import { QueueModule } from '../../infrastructure/queue/queue.module';
 import { PrismaModule } from '../../infrastructure/database/prisma.module';
-import { EventsModule } from '../../infrastructure/events/events.module';
 import { DemoRunModule } from '../demo_run/demo-run.module';
+import { EventsModule } from '../../infrastructure/events/events.module';
 
 @Module({
   imports: [
     QueueModule,
-    PrismaModule,
     EventsModule,
+    PrismaModule,
     forwardRef(() => DemoRunModule),
     TypeOrmModule.forFeature([
       Facility, Patient, Payer, Coverage, Visit, EligibilityCheck, EligibilityCheckItem,

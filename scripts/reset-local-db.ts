@@ -62,26 +62,6 @@ function poolOptsForUrl(): { ssl?: { rejectUnauthorized: boolean }; max: number 
   };
 }
 
-async function ensurePgvectorExtension(): Promise<void> {
-  const pool = new Pool({ connectionString: databaseUrl, ...poolOptsForUrl() });
-  const client = await pool.connect();
-  try {
-    await client.query('CREATE EXTENSION IF NOT EXISTS vector');
-    console.log('pgvector extension enabled.');
-  } catch (err) {
-    throw new Error(
-      `${err instanceof Error ? err.message : String(err)}\n\n` +
-        'RagEmbedding needs pgvector. Use the project Postgres image:\n' +
-        '  cd backend && docker compose up -d postgres\n' +
-        '  $env:DATABASE_URL="postgresql://medexa:medexa@localhost:5432/medexa"\n' +
-        'Or install pgvector on your local PostgreSQL server.',
-    );
-  } finally {
-    client.release();
-    await pool.end();
-  }
-}
-
 async function wipePublicSchema(): Promise<void> {
   const poolOpts = poolOptsForUrl();
 
@@ -180,7 +160,6 @@ async function main(): Promise<void> {
   assertLocalhost(databaseUrl);
   console.log(`Target: ${databaseUrl.replace(/:[^:@/]+@/, ':***@')}`);
   await wipePublicSchema();
-  await ensurePgvectorExtension();
   // Migrations are incremental only (no full baseline) — db push creates schema.prisma on empty DB.
   run('npx prisma db push --accept-data-loss');
   run('npx prisma generate');

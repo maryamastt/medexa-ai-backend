@@ -64,7 +64,7 @@ describe('ConsultationNoteService WP-175 addendum immutability', () => {
 
   it('rejects section PATCH on submitted ADDENDUM', async () => {
     await expect(
-      service.updateSection(TENANT_A, NOTE_ID, 'ChiefComplaint', actor, {
+      service.updateSection(TENANT_A, NOTE_ID, 'CHIEF_COMPLAINT', actor, {
         narrative: 'changed',
       }),
     ).rejects.toThrow('Submitted addendum responses cannot be edited.');
@@ -77,7 +77,7 @@ describe('ConsultationNoteService WP-175 addendum immutability', () => {
     note.signedAt = new Date();
 
     await expect(
-      service.updateSection(TENANT_A, NOTE_ID, 'ChiefComplaint', actor, {
+      service.updateSection(TENANT_A, NOTE_ID, 'CHIEF_COMPLAINT', actor, {
         narrative: 'changed',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);

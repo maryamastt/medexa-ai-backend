@@ -1,4 +1,5 @@
 import {
+  CaseSubmissionStatus,
   ClaimSubmissionStatus,
   EclaimTransactionType,
   PrismaClient,
@@ -8,6 +9,7 @@ import {
   DiagnosisType,
   EligibilityOutcome,
 } from '@prisma/client';
+import { CaseStatus } from '../../common/enums';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 
@@ -93,6 +95,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         emiratesIdEnc: Buffer.from(`EID-${caseRef}`),
         emiratesIdHash: `eid-${caseRef}`,
         fullNameEnc: Buffer.from('Persistence Patient'),
+        source: 'TEST',
       },
     });
     const coverage = await prisma.coverage.create({
@@ -102,6 +105,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         patientId: patient.id,
         memberIdEnc: Buffer.from(`MEM-${caseRef}`),
         memberIdHash: `member-${caseRef}`,
+        status: 'ACTIVE',
       },
     });
     const visit = await prisma.visit.create({
@@ -123,6 +127,8 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         patientId: patient.id,
         coverageId: coverage.id,
         visitId: visit.id,
+        facilityId: 'FAC-TEST',
+        clinicianId: 'DOC-1',
         startAt: new Date(),
       },
     });
@@ -151,6 +157,8 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         agentDecision: 'SUBMIT',
         agentExplanation: 'Persistence fixture',
         slaMinutesRemaining: 120,
+        status: CaseStatus.Approved,
+        submissionStatus: CaseSubmissionStatus.Ready,
       },
     });
   }
@@ -191,6 +199,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
           object: 'Claim',
           element: 'Net',
           rule: 'Test rule',
+          transactions: ['Claim.Submission'],
           local: true,
         },
       });
@@ -216,13 +225,14 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
 
       await prisma.dictCpt.upsert({
         where: { code: '99213' },
-        create: { code: '99213', description: 'Office visit' },
-        update: {},
+        create: { code: '99213', description: 'Office visit', active: true },
+        update: { active: true },
       });
       await prisma.serviceLine.create({
         data: {
           tenantId,
           caseId,
+          activityId: 'ACT-1',
           code: '99213',
           description: 'Office visit',
           netAed: 100,
@@ -342,6 +352,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
           payerId,
           grossAed: 1,
           netAed: 1,
+          status: ClaimSubmissionStatus.Scrubbing,
         },
       }),
     ).rejects.toMatchObject({ code: 'P2002' });
@@ -363,6 +374,7 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         payerId,
         grossAed: 50,
         netAed: 50,
+        status: ClaimSubmissionStatus.Scrubbing,
       },
     });
 
@@ -433,6 +445,8 @@ describe('Claim Submission Prisma persistence (Step 0)', () => {
         caseId,
         action: 'CLAIM_ASSEMBLED',
         detail: 'step0',
+        actor: 'tester',
+        sequence: 1,
       },
     });
 

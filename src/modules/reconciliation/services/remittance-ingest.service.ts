@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { RemittanceIngestDto } from '../dto/ingest-remittance.dto';
+import { RemittanceIngestDto, PlbAdjustmentIngestDto } from '../dto/ingest-remittance.dto';
 import {
   ClaimSubmissionReference,
+  PlbAdjustmentEntity,
   ReconciliationEntity,
   RemitLineEntity,
   RemittanceEntity,
@@ -67,6 +68,21 @@ export class RemittanceIngestService {
     const remitLines: RemitLineEntity[] = [];
 
     const lines = dto.lines ?? [];
+    const plbRaw = dto.plbAdjustments ?? dto.plb_adjustments ?? [];
+    const plbAdjustments: PlbAdjustmentEntity[] = plbRaw
+      .map((p: PlbAdjustmentIngestDto) => {
+        const amount = Number(p.amountAed ?? p.amount_aed);
+        if (Number.isNaN(amount)) return null;
+        return {
+          reason: String(p.reason ?? '').trim(),
+          reference: p.reference ? String(p.reference).trim() : null,
+          amountAed: Math.round(amount * 100) / 100,
+          claimRef: (p.claimRef ?? p.claim_ref)
+            ? String(p.claimRef ?? p.claim_ref).trim()
+            : null,
+        };
+      })
+      .filter(Boolean) as PlbAdjustmentEntity[];
 
     // 2. Resilient Line Item Parsing
     for (let idx = 0; idx < lines.length; idx++) {
@@ -145,6 +161,7 @@ export class RemittanceIngestService {
       createdAt: now,
       updatedAt: now,
       lines: remitLines,
+      plbAdjustments: plbAdjustments.length > 0 ? plbAdjustments : undefined,
     };
 
     const reconciliation: ReconciliationEntity = {

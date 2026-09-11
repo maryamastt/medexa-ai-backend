@@ -11,7 +11,26 @@ export class ResolveVarianceDto {
   })
   @TransformResolution()
   @IsEnum(VarianceStatus)
-  resolution!: VarianceStatus;
+  @IsOptional()
+  resolution?: VarianceStatus;
+
+  @ApiPropertyOptional({
+    description: 'Variance resolution action (ROUTE_TO_APPEAL | WRITE_OFF | OPEN_INVESTIGATION)',
+    example: 'WRITE_OFF',
+  })
+  @IsString()
+  @IsOptional()
+  action?: string;
+
+  @ApiPropertyOptional({ description: 'Mandatory on WRITE_OFF' })
+  @IsString()
+  @IsOptional()
+  reason?: string;
+
+  @ApiPropertyOptional({ description: 'Owner for an investigation' })
+  @IsString()
+  @IsOptional()
+  assigneeId?: string;
 
   @ApiPropertyOptional({ description: 'Actual amount recovered in AED', example: 210.0 })
   @IsNumber()

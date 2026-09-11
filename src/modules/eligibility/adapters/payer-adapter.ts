@@ -7,10 +7,10 @@ export interface PayerEligibilityRecord {
   memberId: string;
   policyNumber: string;
   networkId: string;
-  membershipActive: boolean;
+  membershipActive?: boolean | null;
   coverageEffectiveFrom: string | null;
   coverageEffectiveTo: string | null;
-  coveredServices: string[];
+  coveredServices?: string[] | null;
   benefitDetails: PayerBenefitDetails;
 }
 

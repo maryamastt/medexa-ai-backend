@@ -47,9 +47,7 @@ export function canProceed(outcome: EligibilityOutcome | string): boolean {
   const value = String(outcome);
   return (
     value === EligibilityOutcome.ELIGIBLE ||
-    value === EligibilityOutcome.BYPASSED ||
-    value === 'Eligible' ||
-    value === 'Bypassed'
+    value === EligibilityOutcome.BYPASSED
   );
 }
 
@@ -59,6 +57,20 @@ export interface EligibilityCheckDecision {
   rule: string;
   evidence: Record<string, unknown>;
   failureReason: string | null;
+}
+
+export interface EligibilityRuleCitation {
+  ruleId: string;
+  source: 'MEDEXA' | 'LEARNED' | 'BRVR' | 'REGULATORY' | 'INPATIENT';
+  text?: string;
+}
+
+export interface EligibilityAgentRecommendation {
+  agentId: string;
+  action: 'PROCEED' | 'HOLD' | 'ESCALATE';
+  confidence: number;
+  rationale: string;
+  citations: EligibilityRuleCitation[];
 }
 
 export interface EligibilityScoreFactor {

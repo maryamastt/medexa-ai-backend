@@ -20,7 +20,7 @@ BASELINE = MIGRATIONS / "0_squashed_baseline" / "migration.sql"
 SCHEMA = ROOT / "prisma" / "schema.prisma"
 
 CREATE_TYPE_RE = re.compile(r'CREATE TYPE "([^"]+)"')
-CREATE_TABLE_RE = re.compile(r'CREATE TABLE "([^"]+)"')
+CREATE_TABLE_RE = re.compile(r'CREATE TABLE(?: IF NOT EXISTS)? "([^"]+)"')
 TABLE_REF_RE = re.compile(r'(?:ALTER TABLE|ON)\s+"([^"]+)"', re.IGNORECASE)
 POLICY_RE = re.compile(r'CREATE POLICY "([^"]+)" ON "([^"]+)"', re.IGNORECASE)
 
@@ -75,6 +75,7 @@ def main() -> None:
 
     base_types, base_tables = baseline_objects()
     maps = schema_maps()
+    known_tables = set(base_tables)
     errors: list[str] = []
     seen_policies: dict[tuple[str, str], str] = {}
 
@@ -92,6 +93,8 @@ def main() -> None:
         if is_noop_migration(text):
             continue
 
+        created_here = set(CREATE_TABLE_RE.findall(text))
+
         if not is_idempotent_rls(text):
             for policy, table in POLICY_RE.findall(text):
                 key = (table, policy)
@@ -106,21 +109,24 @@ def main() -> None:
         for typ in CREATE_TYPE_RE.findall(text):
             if typ in base_types and "IF NOT EXISTS" not in text:
                 errors.append(f"{rel}: CREATE TYPE \"{typ}\" already in baseline")
-        for tbl in CREATE_TABLE_RE.findall(text):
+        for tbl in created_here:
             if "IF NOT EXISTS" in text:
                 continue
             if tbl in base_tables:
                 errors.append(f"{rel}: CREATE TABLE \"{tbl}\" already in baseline")
 
+        allowed_refs = known_tables | created_here
         for ref in TABLE_REF_RE.findall(text):
-            if ref in base_tables:
+            if ref in allowed_refs:
                 continue
-            if ref in maps and maps[ref] in base_tables:
+            if ref in maps and maps[ref] in allowed_refs:
                 errors.append(
                     f"{rel}: table ref \"{ref}\" should be \"{maps[ref]}\" (@@map)",
                 )
-            elif ref not in base_tables and ref not in maps:
+            elif ref not in known_tables and ref not in maps:
                 errors.append(f"{rel}: table ref \"{ref}\" not in baseline")
+
+        known_tables |= created_here
 
     if errors:
         print("Migration validation failed:\n", file=sys.stderr)

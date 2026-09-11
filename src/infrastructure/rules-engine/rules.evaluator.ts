@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DecisionOutcome } from '../../common/enums';
 import { RULES_CATALOG, type RulesCatalog } from './catalog';
 import { evaluateRules, type GroupKEvaluation } from './evaluation';
@@ -9,6 +9,7 @@ import {
   workflowStepFromRuleSetKey,
 } from './types';
 import type { RuleContext } from './selectors';
+import { RulesPrismaSync } from './prisma-sync';
 
 export interface RuleEvaluationInput {
   ruleSetKey?: string;
@@ -56,16 +57,22 @@ function resolveAsOf(input: RuleEvaluationInput): Date | string {
 
 @Injectable()
 export class RulesEvaluator {
-  constructor(@Inject(RULES_CATALOG) private readonly catalog: RulesCatalog) {}
+  constructor(
+    @Inject(RULES_CATALOG) private readonly catalog: RulesCatalog,
+    @Optional() private readonly sync?: RulesPrismaSync,
+  ) {}
 
-  evaluate(input: RuleEvaluationInput): RuleEvaluationResult {
+  async evaluate(input: RuleEvaluationInput): Promise<RuleEvaluationResult> {
     const context: RuleContext = {
       workflowStep: resolveStep(input),
       tenantId: input.tenantId ?? null,
       payer: (input.payer as string | undefined) ?? (input.facts.payer as string | undefined) ?? null,
       facts: input.facts,
     };
-    const evaluation = evaluateRules(this.catalog.snapshot(), context, {
+    if (context.tenantId) {
+      await this.sync?.ensureTenantHydrated(context.tenantId);
+    }
+    const evaluation = evaluateRules(this.catalog.snapshot(context.tenantId), context, {
       asOf: resolveAsOf(input),
       includeAdmission: input.includeAdmission,
       brvrTransaction: input.brvrTransaction,

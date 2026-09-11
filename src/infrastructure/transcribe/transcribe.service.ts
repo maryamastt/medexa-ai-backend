@@ -2,16 +2,20 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   GetTranscriptionJobCommand,
+  LanguageCode,
   StartTranscriptionJobCommand,
   TranscribeClient,
   TranscriptionJobStatus,
 } from '@aws-sdk/client-transcribe';
+import { ScribeLocale } from '../../modules/ambient-listening/ambient-listening.enums';
+import { TranscriptSegment } from '../../modules/ambient-listening/services/transcript-storage';
 import { S3ClientService } from '../storage/s3.client';
 
 export type TranscribeJobResult = {
   transcript: string;
   confidence: number;
   stub: boolean;
+  segments?: TranscriptSegment[];
 };
 
 @Injectable()
@@ -31,10 +35,21 @@ export class TranscribeService {
     );
   }
 
+  resolveLanguageCode(locale: ScribeLocale = ScribeLocale.EN): LanguageCode {
+    switch (locale) {
+      case ScribeLocale.AR:
+        return LanguageCode.AR_AE;
+      case ScribeLocale.EN:
+      default:
+        return LanguageCode.EN_US;
+    }
+  }
+
   async transcribeMediaFile(input: {
     sessionId: string;
     mediaUri: string;
     mediaFormat: 'webm' | 'mp4' | 'wav' | 'mp3';
+    locale?: ScribeLocale;
   }): Promise<TranscribeJobResult | null> {
     if (!this.isConfigured()) return null;
 
@@ -43,11 +58,12 @@ export class TranscribeService {
     const kmsKeyId = this.config.get<string>('s3.kmsKeyId') || undefined;
     const jobName = this.jobName(input.sessionId);
     const outputKey = `scribe-transcripts/${jobName}.json`;
+    const languageCode = this.resolveLanguageCode(input.locale);
 
     await this.sdk().send(
       new StartTranscriptionJobCommand({
         TranscriptionJobName: jobName,
-        LanguageCode: 'en-US',
+        LanguageCode: languageCode,
         MediaFormat: input.mediaFormat,
         Media: { MediaFileUri: input.mediaUri },
         OutputBucketName: bucket,
@@ -147,11 +163,93 @@ export class TranscribeService {
           confidences.length
         : 0.85;
 
+    const segments = this.parseSpeakerSegments(results, items);
+
     return {
       transcript: transcript || '',
       confidence,
       stub: false,
+      segments,
     };
+  }
+
+  private parseSpeakerSegments(
+    results: Record<string, unknown> | null,
+    items: unknown[],
+  ): TranscriptSegment[] {
+    const speakerLabels =
+      results?.speaker_labels !== null &&
+      typeof results?.speaker_labels === 'object'
+        ? (results.speaker_labels as Record<string, unknown>)
+        : null;
+    const rawSegments = Array.isArray(speakerLabels?.segments)
+      ? speakerLabels.segments
+      : [];
+    if (rawSegments.length === 0) return [];
+
+    const itemTextByIndex = new Map<number, string>();
+    items.forEach((item, index) => {
+      if (
+        item !== null &&
+        typeof item === 'object' &&
+        'type' in item &&
+        (item as { type?: string }).type === 'pronunciation' &&
+        'alternatives' in item &&
+        Array.isArray((item as { alternatives?: unknown }).alternatives)
+      ) {
+        const content = (
+          (item as { alternatives: Array<{ content?: string }> })
+            .alternatives[0] ?? {}
+        ).content;
+        if (content) itemTextByIndex.set(index, content);
+      }
+    });
+
+    return rawSegments
+      .map((segment) => {
+        if (segment === null || typeof segment !== 'object') return null;
+        const speaker =
+          'speaker_label' in segment &&
+          typeof (segment as { speaker_label?: unknown }).speaker_label ===
+            'string'
+            ? (segment as { speaker_label: string }).speaker_label
+            : 'unknown';
+        const startSec = Number(
+          (segment as { start_time?: string }).start_time ?? 0,
+        );
+        const endSec = Number(
+          (segment as { end_time?: string }).end_time ?? startSec,
+        );
+        const segmentItems = Array.isArray(
+          (segment as { items?: unknown }).items,
+        )
+          ? (segment as { items: Array<{ start_time?: string }> }).items
+          : [];
+        const text = segmentItems
+          .map((entry) => {
+            const startTime = Number(entry.start_time ?? NaN);
+            const idx = items.findIndex(
+              (item) =>
+                item !== null &&
+                typeof item === 'object' &&
+                'start_time' in item &&
+                Number((item as { start_time?: string }).start_time) ===
+                  startTime,
+            );
+            return idx >= 0 ? itemTextByIndex.get(idx) ?? '' : '';
+          })
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        if (!text) return null;
+        return {
+          startMs: Math.round(startSec * 1000),
+          endMs: Math.round(endSec * 1000),
+          speaker,
+          text,
+        };
+      })
+      .filter((segment): segment is TranscriptSegment => segment !== null);
   }
 
   private jobName(sessionId: string): string {

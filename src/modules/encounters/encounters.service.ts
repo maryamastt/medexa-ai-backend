@@ -7,7 +7,6 @@ import {
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import {
   apiError,
-  domainRuleViolation,
   idempotencyConflict,
   invalidState,
   missingTenant,
@@ -26,7 +25,6 @@ import {
 import { FhirStructuralValidator } from './ports/fhir-structural.validator';
 import { TerminologyValidator } from './ports/terminology.validator';
 import { EncounterIdempotencyStore } from './services/idempotency.store';
-import { isPassingEligibilityState } from '../eligibility/services/eligibility-outcome-sync';
 import {
   API_CLASS_TO_DB,
   API_CODE_SYSTEM_TO_DB,
@@ -98,14 +96,12 @@ export class EncountersService {
 
     await this.assertPatient(tid, dto.patientId);
     if (dto.coverageId) await this.assertCoverage(tid, dto.coverageId);
-    await this.assertVisitCanProceed(tid, dto.visitId, dto.patientId);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const encounter = await tx.encounter.create({
         data: {
           tenantId: tid,
           patientId: dto.patientId,
-          visitId: dto.visitId,
           coverageId: dto.coverageId ?? null,
           facilityId: dto.facilityId,
           clinicianId: dto.clinician,
@@ -332,29 +328,6 @@ export class EncountersService {
     });
     if (!coverage) {
       throw notFoundError(`Coverage ${coverageId} not found for this tenant.`);
-    }
-  }
-
-  /** WP-167/168/169 → WP-24: only ELIGIBLE or BYPASSED visits may open an encounter. */
-  private async assertVisitCanProceed(
-    tenantId: string,
-    visitId: string,
-    patientId: string,
-  ): Promise<void> {
-    const visit = await this.prisma.visit.findFirst({
-      where: { id: visitId, tenantId, deletedAt: null },
-    });
-    if (!visit) {
-      throw notFoundError(`Visit ${visitId} not found for this tenant.`);
-    }
-    if (visit.patientId !== patientId) {
-      throw validationFailed('Encounter patientId does not match the linked Visit.');
-    }
-    if (!isPassingEligibilityState(String(visit.eligibilityState))) {
-      throw domainRuleViolation(
-        `Visit eligibility state ${visit.eligibilityState} does not permit encounter creation. ELIGIBLE or BYPASSED is required.`,
-        [{ visitId, eligibilityState: String(visit.eligibilityState) }],
-      );
     }
   }
 

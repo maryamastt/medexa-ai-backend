@@ -4,6 +4,8 @@
  * Never invents PHI; never changes auth requirement.
  */
 
+import { sanitizePromptInput } from './prompt-sanitizer';
+
 export interface ClinicalContextHit {
   key: string;
   value: string;
@@ -51,13 +53,18 @@ export function queryClinicalContext(
   });
 
   // Cap to avoid prompt bloat
-  const capped = hits.slice(0, 12);
+  const capped = hits.slice(0, 12).map((hit) => ({
+    ...hit,
+    value: sanitizePromptInput(hit.value).text,
+  }));
   return {
     found: capped.length > 0,
     hits: capped,
-    summary: capped.length
-      ? capped.map((h) => `${h.key}=${h.value} (~${h.matchedKeyword})`).join('; ')
-      : 'No matching structured clinical evidence found in loaded facts',
+    summary: sanitizePromptInput(
+      capped.length
+        ? capped.map((h) => `${h.key}=${h.value} (~${h.matchedKeyword})`).join('; ')
+        : 'No matching structured clinical evidence found in loaded facts',
+    ).text,
   };
 }
 

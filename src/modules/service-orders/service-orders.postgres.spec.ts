@@ -13,7 +13,9 @@ import {
 } from './service-orders.constants';
 import type { AuthenticatedAccount } from '../accounts/accounts.service';
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl =
+  process.env.TEST_DATABASE_URL ??
+  process.env.DATABASE_URL;
 const requested = process.env.RUN_WP172_POSTGRES === 'true';
 const safeLocalDatabase =
   requested
@@ -88,6 +90,7 @@ async function bootstrapSqlOrderFixture(
       facilityLicense: 'DHA-F-WP172-SQL',
     },
   });
+  await prisma.$executeRaw`SELECT set_config('app.tenant_id', ${tenant.id}, false)`;
   const user = await prisma.appUser.create({
     data: {
       tenantId: tenant.id,
@@ -130,11 +133,11 @@ async function bootstrapSqlOrderFixture(
     INSERT INTO visit (
       id, tenant_id, patient_id, facility_id, department, department_key, visit_type,
       registered_on, requested_cpt_code, service_description, benefit_category, service_context_source,
-      checked_in_at, checked_in_by, created_by, updated_by${eligibilitySql}
+      checked_in_at, checked_in_by, created_by, updated_by, created_at, updated_at${eligibilitySql}
     ) VALUES (
       '${visitId}', '${tenant.id}', '${patient.id}', 'DHA-F-WP172-SQL', 'OPD', 'OPD', 'OUTPATIENT',
       CURRENT_DATE, '', '', '', 'MANUAL',
-      NOW(), '${user.id}', 'wp172-sql', 'wp172-sql'${eligibilityValue}
+      NOW(), '${user.id}', 'wp172-sql', 'wp172-sql', NOW(), NOW()${eligibilityValue}
     )
   `);
   await prisma.$executeRawUnsafe(`
@@ -142,7 +145,7 @@ async function bootstrapSqlOrderFixture(
       id, tenant_id, patient_id, visit_id, facility_id, clinician_id, encounter_type,
       start_at, created_by, updated_by, created_at, updated_at
     ) VALUES (
-      '${encounterId}', '${tenant.id}', '${patient.id}', '${visitId}', 'DHA-F-WP172-SQL', '${user.id}', 'Outpatient',
+      '${encounterId}', '${tenant.id}', '${patient.id}', '${visitId}', 'DHA-F-WP172-SQL', 'DHA-P-1234567', 'Outpatient',
       NOW(), 'wp172-sql', 'wp172-sql', NOW(), NOW()
     )
   `);
@@ -192,14 +195,9 @@ describePostgres('WP-172 service orders (PostgreSQL)', () => {
   jest.setTimeout(120_000);
 
   const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
-  const { prisma, pool } = createTestPrisma(
-    databaseUrl ?? 'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
-  );
-  const service = new ServiceOrdersService(
-    prisma as never,
-    new TimeBasedCptService(),
-    new TimeBasedUnitsService(),
-  );
+  let prisma!: PrismaClient;
+  let pool!: Pool;
+  let service!: ServiceOrdersService;
 
   let migrationReady = false;
   let fixtureReady = false;
@@ -291,6 +289,13 @@ describePostgres('WP-172 service orders (PostgreSQL)', () => {
       );
       return;
     }
+
+    ({ prisma, pool } = createTestPrisma(databaseUrl!));
+    service = new ServiceOrdersService(
+      prisma as never,
+      new TimeBasedCptService(),
+      new TimeBasedUnitsService(),
+    );
 
     await prisma.$connect();
     const prismaFixtureReady = await wp172PrismaFixtureReady(prisma);
@@ -424,7 +429,7 @@ describePostgres('WP-172 service orders (PostgreSQL)', () => {
 
   afterAll(async () => {
     if (!fixtureReady || !tenantId) {
-      await pool.end().catch(() => undefined);
+      await pool?.end().catch(() => undefined);
       return;
     }
     try {
@@ -655,9 +660,8 @@ describePostgres('WP-172 service orders (PostgreSQL)', () => {
 describePostgres('WP-174 patient notification (PostgreSQL)', () => {
   jest.setTimeout(120_000);
 
-  const { prisma, pool } = createTestPrisma(
-    databaseUrl ?? 'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
-  );
+  let prisma!: PrismaClient;
+  let pool!: Pool;
 
   let migrationReady = false;
   let fixtureReady = false;
@@ -666,6 +670,7 @@ describePostgres('WP-174 patient notification (PostgreSQL)', () => {
   beforeAll(async () => {
     migrationReady = await databaseReachable();
     if (!migrationReady) return;
+    ({ prisma, pool } = createTestPrisma(databaseUrl!));
     await prisma.$connect();
     const wp174Ready = await prisma.$queryRaw<Array<{ ok: boolean }>>`
       SELECT EXISTS (
@@ -675,11 +680,18 @@ describePostgres('WP-174 patient notification (PostgreSQL)', () => {
     migrationReady = Boolean(wp174Ready[0]?.ok);
     if (!migrationReady) return;
 
+    await prisma.$executeRaw`
+      INSERT INTO dict_cpt (code, description, active)
+      VALUES ('99213', 'Office visit, established patient', true)
+      ON CONFLICT (code) DO NOTHING
+    `;
+
     try {
       minimalOrder = (await bootstrapSqlOrderFixture(prisma, `wp174-${Date.now()}`))!;
       fixtureReady = true;
-    } catch {
+    } catch (error) {
       fixtureReady = false;
+      console.warn('[wp174] SQL fixture setup failed', error);
     }
   });
 
@@ -693,8 +705,8 @@ describePostgres('WP-174 patient notification (PostgreSQL)', () => {
       await prisma.appUser.deleteMany({ where: { tenantId: minimalOrder.tenantId } });
       await prisma.tenant.delete({ where: { id: minimalOrder.tenantId } });
     }
-    await prisma.$disconnect().catch(() => undefined);
-    await pool.end().catch(() => undefined);
+    await prisma?.$disconnect().catch(() => undefined);
+    await pool?.end().catch(() => undefined);
   });
 
   async function insertOrder(): Promise<string> {
@@ -728,10 +740,8 @@ describePostgres('WP-174 patient notification (PostgreSQL)', () => {
   }
 
   it('rejects patient_decision without patient_notified_at', async () => {
-    if (!migrationReady || !fixtureReady) {
-      console.warn('[wp174][SKIPPED] patient decision consistency — fixture/migration unavailable');
-      return;
-    }
+    expect(migrationReady).toBe(true);
+    expect(fixtureReady).toBe(true);
     const orderId = await insertOrder();
     await expect(
       prisma.$executeRaw`
@@ -742,10 +752,8 @@ describePostgres('WP-174 patient notification (PostgreSQL)', () => {
   });
 
   it('rejects performed_at before patient_notified_at', async () => {
-    if (!migrationReady || !fixtureReady) {
-      console.warn('[wp174][SKIPPED] performed after notification — fixture/migration unavailable');
-      return;
-    }
+    expect(migrationReady).toBe(true);
+    expect(fixtureReady).toBe(true);
     const orderId = await insertOrder();
     await expect(
       prisma.$executeRaw`

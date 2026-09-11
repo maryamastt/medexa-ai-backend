@@ -10,7 +10,6 @@ import { EncounterIdempotencyStore } from './services/idempotency.store';
 describe('WP-26 -> WP-27 -> WP-24 ingestion order', () => {
   const tenantId = '11111111-1111-4111-8111-111111111111';
   const patientId = '22222222-2222-4222-8222-222222222222';
-  const visitId = '44444444-4444-4444-8444-444444444444';
   const encounterId = '33333333-3333-4333-8333-333333333333';
 
   function setup() {
@@ -43,7 +42,7 @@ describe('WP-26 -> WP-27 -> WP-24 ingestion order', () => {
       id: encounterId,
       tenantId,
       patientId,
-      visitId,
+      visitId: null,
       coverageId: null,
       caseId: null,
       facilityId: 'FAC-1',
@@ -71,15 +70,6 @@ describe('WP-26 -> WP-27 -> WP-24 ingestion order', () => {
     const prisma = {
       patient: { findFirst: jest.fn().mockResolvedValue({ id: patientId }) },
       coverage: { findFirst: jest.fn().mockResolvedValue(null) },
-      visit: {
-        findFirst: jest.fn().mockResolvedValue({
-          id: visitId,
-          tenantId,
-          patientId,
-          eligibilityState: 'Eligible',
-          deletedAt: null,
-        }),
-      },
       encounter: { findFirst: jest.fn().mockResolvedValue(detail) },
       $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
     };
@@ -95,7 +85,6 @@ describe('WP-26 -> WP-27 -> WP-24 ingestion order', () => {
 
   const validDto = () => ({
     patientId,
-    visitId,
     class: 'OUTPATIENT' as const,
     facilityId: 'FAC-1',
     clinician: 'DHA-P-1234567',

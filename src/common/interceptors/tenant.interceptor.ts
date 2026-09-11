@@ -1,7 +1,6 @@
 import {
   CallHandler,
   ExecutionContext,
-  ForbiddenException,
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
@@ -33,19 +32,7 @@ export class TenantContextInterceptor implements NestInterceptor {
     const headerTenant = this.tenancy.resolveTenantId(
       request.headers as Record<string, string | string[] | undefined>,
     );
-    const jwtTenant =
-      request.user?.tenant_id ?? request.user?.['custom:tenant_id'] ?? null;
-
-    let tenantId: string;
-    try {
-      tenantId = this.tenancy.resolveForRequest({
-        headerTenant,
-        jwtTenant,
-      });
-    } catch (err) {
-      if (err instanceof ForbiddenException) throw err;
-      throw new ForbiddenException('tenant context required');
-    }
+    const tenantId = this.tenancy.resolveForRequest({ headerTenant });
 
     const userHeader = request.headers['x-user-id'];
     const userId = Array.isArray(userHeader)

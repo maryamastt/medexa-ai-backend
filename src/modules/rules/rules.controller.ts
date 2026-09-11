@@ -1,10 +1,11 @@
-﻿import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentTenant } from '../../common/decorators/current-tenant.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import {
   EvaluateRulesDto,
+  ImportBrvrDto,
   PromoteLearnedDto,
   PublishRuleDto,
   ResolveDivergenceDto,
@@ -49,6 +50,18 @@ export class RulesController {
   @RequirePermission('rules:read')
   categories() {
     return this.service.categories();
+  }
+
+  @Get('brvr')
+  @RequirePermission('rules:read')
+  brvr() {
+    return this.service.listBrvr();
+  }
+
+  @Post('brvr/import')
+  @RequirePermission('rules:author')
+  importBrvr(@Body() dto: ImportBrvrDto) {
+    return this.service.importBrvr(dto);
   }
 
   @Post('evaluate')

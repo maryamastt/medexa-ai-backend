@@ -13,7 +13,7 @@ import { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/permissions.decorator';
 import { TenancyService } from '../../common/tenancy/tenancy.service';
-import { isUuid } from '../../common/tenancy/tenant-context';
+import { currentTenantId, getProductionFallbackTenantId, isUuid } from '../../common/tenancy/tenant-context';
 import { AuthenticatedAccount } from '../accounts/accounts.service';
 import { RcmPipelineHandoffService } from './rcm-pipeline-handoff.service';
 
@@ -26,7 +26,10 @@ export class RcmPipelineHandoffController {
   ) {}
 
   private tenantId(req: Request): string {
-    const resolved = this.tenancy.resolveTenantId(req.headers as Record<string, string>);
+    const resolved =
+      currentTenantId() ??
+      this.tenancy.resolveTenantId(req.headers as Record<string, string>) ??
+      getProductionFallbackTenantId();
     if (!resolved) {
       throw new BadRequestException('Tenant context is required.');
     }

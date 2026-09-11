@@ -7,6 +7,7 @@ import { EligibilityQaIngressMiddleware } from './common/tenancy/eligibility-qa-
 import { TenantContextMiddleware } from './common/tenancy/tenant-context.middleware';
 import { AuthGuard } from './common/guards/auth.guard';
 import { TenantGuard } from './common/guards/tenant.guard';
+import { ScopeGuard } from './common/guards/scope.guard';
 import { PermissionGuard } from './common/guards/permission.guard';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
@@ -27,11 +28,11 @@ import { RagModule } from './modules/rag/rag.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { AmbientListeningModule } from './modules/ambient-listening/ambient-listening.module';
-import { ConsultationNotesModule } from './modules/consultation-notes/consultation-notes.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { FhirModule } from './fhir/fhir.module';
 import { OpsModule } from './modules/ops/ops.module';
 import { DemoRunModule } from './modules/demo_run/demo-run.module';
+import { LivePipelineModule } from './modules/live_pipeline/live-pipeline.module';
 import { ClinicalDocumentationModule } from './modules/clinical-documentation/clinical-documentation.module';
 import { ServiceOrdersModule } from './modules/service-orders/service-orders.module';
 import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
@@ -60,17 +61,18 @@ import { RcmPipelineModule } from './modules/rcm-pipeline/rcm-pipeline.module';
     AuditModule,
     AnalyticsModule,
     AmbientListeningModule,
-    ConsultationNotesModule,
-    IntegrationsModule,
-    OpsModule,
-    DemoRunModule,
     ClinicalDocumentationModule,
     ServiceOrdersModule,
     RcmPipelineModule,
+    IntegrationsModule,
+    OpsModule,
+    DemoRunModule,
+    LivePipelineModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: TenantGuard },
+    { provide: APP_GUARD, useClass: ScopeGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
   ],

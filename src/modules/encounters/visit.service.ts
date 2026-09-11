@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
 import { IsNull, Repository } from 'typeorm';
 import { findPatientRowByEmiratesId } from '../../modules/patients/utils/emirates-id-lookup.util';
-import { validateEmiratesId } from '../../modules/patients/utils/emirates-id.util';
 import { persistVisitEligibilityState, toApiEligibilityOutcome } from '../eligibility/services/eligibility-outcome-sync';
 import { EligibilityError } from '../eligibility/eligibility.error';
 import { EligibilityOutcome } from '../eligibility/eligibility.types';
@@ -42,17 +42,6 @@ export class VisitService {
   }
 
   async create(tenantId: string, userId: string, input: CreateVisitDto): Promise<{ visit: Visit; reused: boolean }> {
-    if (!validateEmiratesId(input.emiratesId)) {
-      throw new EligibilityError('INVALID_CODE', 'Emirates ID format or check digit is invalid.', 422);
-    }
-    const selfPay = input.selfPay === true;
-    if (!input.coverageId && !selfPay) {
-      throw new EligibilityError(
-        'DOMAIN_RULE_VIOLATION',
-        'Coverage is required unless the visit is marked self-pay.',
-        422,
-      );
-    }
     const department = normalizeDepartment(input.department);
     if (!department) throw new EligibilityError('INVALID_DEPARTMENT', 'Department is required.', 400);
     const facility = await this.facilities.findOne({ where: { tenantId, code: input.facilityId.trim(), active: true } });
@@ -83,24 +72,56 @@ export class VisitService {
       order: { checkedInAt: 'DESC' },
     });
     if (existing) {
-      existing.patient = patient;
       return { visit: existing, reused: true };
     }
 
-    const initialOutcome = selfPay && !coverage
-      ? EligibilityOutcome.ELIGIBLE
-      : EligibilityOutcome.PENDING;
-
-    const visit = this.visits.create({
-      tenantId, patientId: patient.id, patient, coverageId: coverage?.id ?? null, coverage,
-      facilityId: facility.code, department, departmentKey, visitType: input.visitType,
-      requestedCptCode: service.code, serviceDescription: service.description,
-      benefitCategory: service.category, serviceContextSource: input.serviceContextSource,
-      registeredOn, checkedInAt: new Date(), checkedInBy: userId,
-      eligibilityState: persistVisitEligibilityState(initialOutcome) as EligibilityOutcome,
-      eligibilityReference: null, bypassReason: null, bypassReconciledAt: null, closedAt: null,
-    });
-    return { visit: await this.visits.save(visit), reused: false };
+    // Prisma owns the visit table; TypeORM save/insert has been omitting audit
+    // columns (created_by) even when set on the entity. Use an explicit INSERT.
+    const now = new Date();
+    const id = randomUUID();
+    await this.visits.query(
+      `INSERT INTO visit (
+         id, tenant_id, patient_id, coverage_id, facility_id, department, department_key,
+         visit_type, requested_cpt_code, service_description, benefit_category, service_context_source,
+         registered_on, checked_in_at, checked_in_by, eligibility_state,
+         eligibility_reference, bypass_reason, bypass_reconciled_at, closed_at,
+         created_by, updated_by, created_at, updated_at
+       ) VALUES (
+         $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7,
+         $8, $9, $10, $11, $12,
+         $13::date, $14::timestamptz, $15::uuid, $16,
+         $17, $18, $19::timestamptz, $20::timestamptz,
+         $21, $22, $23::timestamptz, $24::timestamptz
+       )`,
+      [
+        id,
+        tenantId,
+        patient.id,
+        coverage?.id ?? null,
+        facility.code,
+        department,
+        departmentKey,
+        input.visitType,
+        service.code,
+        service.description,
+        service.category,
+        input.serviceContextSource,
+        registeredOn,
+        now.toISOString(),
+        userId,
+        persistVisitEligibilityState(EligibilityOutcome.PENDING),
+        null,
+        null,
+        null,
+        null,
+        userId,
+        userId,
+        now.toISOString(),
+        now.toISOString(),
+      ],
+    );
+    const visit = await this.visits.findOneOrFail({ where: { tenantId, id } });
+    return { visit, reused: false };
   }
 }
 
@@ -117,16 +138,12 @@ function parseService(value: string): { code: string; description: string; categ
 
 export function mapVisit(visit: Visit): Record<string, unknown> {
   return {
-    id: visit.id, tenantId: visit.tenantId, patientId: visit.patientId,
-    emiratesId: visit.patient?.emiratesId ?? null,
-    coverageId: visit.coverageId,
+    id: visit.id, tenantId: visit.tenantId, patientId: visit.patientId, coverageId: visit.coverageId,
     facilityId: visit.facilityId, department: visit.department,
     requestedService: visit.requestedCptCode ? { cptCode: visit.requestedCptCode, serviceDescription: visit.serviceDescription, benefitCategory: visit.benefitCategory, source: visit.serviceContextSource } : null,
     visitType: visit.visitType, registeredAt: visit.checkedInAt.toISOString(), registeredOn: visit.registeredOn,
-    checkedInAt: visit.checkedInAt.toISOString(), checkedInBy: visit.checkedInBy,
     registeredBy: visit.checkedInBy, eligibilityState: toApiEligibilityOutcome(visit.eligibilityState),
-    eligibilityId: visit.eligibilityReference, eligibilityReference: visit.eligibilityReference,
-    bypass: visit.bypassReason ? { justification: visit.bypassReason, reconciledAt: visit.bypassReconciledAt?.toISOString() ?? null } : null,
-    closedAt: visit.closedAt?.toISOString() ?? null,
+    eligibilityReference: visit.eligibilityReference, closedAt: visit.closedAt?.toISOString() ?? null,
   };
 }
+

@@ -12,7 +12,9 @@ import { ConsultationNoteDraftMapperService } from './services/consultation-note
 import { ConsultationNoteSectionCryptoService } from './services/consultation-note-section-crypto.service';
 import type { AuthenticatedAccount } from '../accounts/accounts.service';
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl =
+  process.env.TEST_DATABASE_URL ??
+  process.env.DATABASE_URL;
 const requested = process.env.RUN_WP170_POSTGRES === 'true';
 const safeLocalDatabase =
   requested
@@ -79,16 +81,10 @@ describePostgres('WP-170 consultation note (PostgreSQL)', () => {
   jest.setTimeout(90_000);
 
   const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
-  const { prisma, pool } = createTestPrisma(
-    databaseUrl ?? 'postgresql://medexa:medexa@127.0.0.1:5432/medexa',
-  );
+  let prisma!: PrismaClient;
+  let pool!: Pool;
   const crypto = new ConsultationNoteSectionCryptoService();
-  const service = new ConsultationNoteService(
-    prisma as never,
-    crypto,
-    new ConsultationNoteCompletenessService(),
-    new ConsultationNoteDraftMapperService(),
-  );
+  let service!: ConsultationNoteService;
 
   let ready = false;
   let tenantId = '';
@@ -112,6 +108,14 @@ describePostgres('WP-170 consultation note (PostgreSQL)', () => {
       );
       return;
     }
+
+    ({ prisma, pool } = createTestPrisma(databaseUrl!));
+    service = new ConsultationNoteService(
+      prisma as never,
+      crypto,
+      new ConsultationNoteCompletenessService(),
+      new ConsultationNoteDraftMapperService(),
+    );
 
     try {
       await prisma.$connect();
@@ -190,7 +194,7 @@ describePostgres('WP-170 consultation note (PostgreSQL)', () => {
 
   afterAll(async () => {
     if (!ready || !tenantId) {
-      await pool.end().catch(() => undefined);
+      await pool?.end().catch(() => undefined);
       return;
     }
     try {

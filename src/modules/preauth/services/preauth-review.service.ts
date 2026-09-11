@@ -10,9 +10,23 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Principal } from '../../../common/auth/principal';
+import {
+  makeDomainEvent,
+  type PreauthReviewSlaBreachedPayload,
+} from '../../../common/contracts/domain-events';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
-import { ReviewStatus, SubmissionStatus } from '../constants/preauth-enums';
+import {
+  REVIEW_STATES_AWAITING_HUMAN,
+  ReviewStatus,
+  SubmissionStatus,
+} from '../constants/preauth-enums';
+import {
+  PREAUTH_SLA_SYSTEM_ACTOR_ID,
+  SLA_ESCALATION_RATIONALE,
+} from '../constants/preauth-system';
 import { ReviewAction, type ReviewDecisionDto } from '../dto/review.dto';
+import { computeReviewSla, reviewSlaForStatus } from '../domain/review-sla';
+import { PreauthMetricsService } from './preauth-metrics.service';
 import { canSubmitPacket } from '../domain/submission-state';
 import {
   ConflictingPreconditionError,
@@ -52,7 +66,10 @@ import {
 export class PreauthReviewService {
   private readonly logger = new Logger(PreauthReviewService.name);
 
-  constructor(@Optional() private readonly prisma?: PrismaService) {}
+  constructor(
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly metrics?: PreauthMetricsService,
+  ) {}
 
   private requireDb(): PrismaService {
     if (!this.prisma?.enabled) {
@@ -231,6 +248,12 @@ export class PreauthReviewService {
       `preauth review ${dto.action} recorded for order ${serviceOrderId} by ${actorId} (v${updated.version})`,
     );
 
+    this.metrics?.record({
+      name: 'preauth_review_total',
+      tenantId,
+      dimensions: { action: dto.action, reviewStatus: updated.reviewStatus },
+    });
+
     const missingDocCount = auth.documentRequirements.filter(
       (d) => d.state !== 'Provided',
     ).length;
@@ -296,6 +319,18 @@ export class PreauthReviewService {
       (r) => r.decision === ReviewAction.APPROVE,
     );
 
+    const sla = reviewSlaForStatus({
+      reviewStatus: auth.reviewStatus,
+      startedAt: auth.createdAt,
+    });
+    if (sla?.breached) {
+      this.metrics?.record({
+        name: 'preauth_review_sla_breach',
+        tenantId,
+        dimensions: { serviceOrderId },
+      });
+    }
+
     return {
       serviceOrderId,
       authorizationRequestId: auth.id,
@@ -305,6 +340,7 @@ export class PreauthReviewService {
       submissionStatus: auth.submissionStatus,
       decisionCode: auth.decisionCode,
       approved: approvals.length > 0,
+      sla,
       /** Full history — HLD §7 wants override status, not just the last word. */
       reviews: auth.preauthReviews.map((r) => ({
         id: r.id,
@@ -326,6 +362,158 @@ export class PreauthReviewService {
       }),
     };
   }
+
+  /**
+   * Scan pending reviews and auto-escalate on SLA breach (IMPROVEMENTS #30).
+   *
+   * Idempotent: already-escalated rows and rows with a prior system escalation
+   * are skipped. Emits `preauth.review.sla_breached` through the outbox so SFN
+   * waitForTaskToken gates can interrupt without polling reviewState.
+   */
+  async processSlaEscalations(input?: { now?: Date; tenantId?: string }): Promise<{
+    scanned: number;
+    escalated: number;
+    skipped: number;
+  }> {
+    const db = this.requireDb();
+    const now = input?.now ?? new Date();
+
+    const rows = await db.db.authorizationRequest.findMany({
+      where: {
+        deletedAt: null,
+        reviewStatus: { in: [...REVIEW_STATES_AWAITING_HUMAN] },
+        submissionStatus: { not: SubmissionStatus.SUBMITTED },
+        ...(input?.tenantId ? { tenantId: input.tenantId } : {}),
+      },
+      include: {
+        preauthReviews: {
+          where: { actorId: PREAUTH_SLA_SYSTEM_ACTOR_ID },
+          take: 1,
+        },
+        serviceOrder: { select: { id: true } },
+      },
+      take: 200,
+      orderBy: { createdAt: 'asc' },
+    });
+
+    let escalated = 0;
+    let skipped = 0;
+
+    for (const auth of rows) {
+      const sla = reviewSlaForStatus({
+        reviewStatus: auth.reviewStatus,
+        startedAt: auth.createdAt,
+        now,
+      });
+      if (!sla?.breached) {
+        skipped += 1;
+        continue;
+      }
+      if (
+        auth.reviewStatus === ReviewStatus.ESCALATED ||
+        auth.preauthReviews.length > 0
+      ) {
+        skipped += 1;
+        continue;
+      }
+
+      const didEscalate = await this.escalateOnSlaBreach({
+        tenantId: auth.tenantId,
+        authorizationRequestId: auth.id,
+        serviceOrderId: auth.serviceOrderId ?? '',
+        version: auth.version,
+        reviewStatus: auth.reviewStatus,
+        dueAt: sla.dueAt,
+        now,
+      });
+      if (didEscalate) escalated += 1;
+      else skipped += 1;
+    }
+
+    return { scanned: rows.length, escalated, skipped };
+  }
+
+  /**
+   * Persist SLA escalation atomically with outbox notification.
+   * Returns false when another writer won the version race.
+   */
+  async escalateOnSlaBreach(input: {
+    tenantId: string;
+    authorizationRequestId: string;
+    serviceOrderId: string;
+    version: number;
+    reviewStatus: string;
+    dueAt: string;
+    now: Date;
+  }): Promise<boolean> {
+    const db = this.requireDb();
+    const minutesOverdue = Math.ceil(
+      (input.now.getTime() - new Date(input.dueAt).getTime()) / 60_000,
+    );
+
+    const event = makeDomainEvent<PreauthReviewSlaBreachedPayload>(
+      'preauth.review.sla_breached',
+      input.tenantId,
+      {
+        authorizationRequestId: input.authorizationRequestId,
+        serviceOrderId: input.serviceOrderId,
+        reviewStatus: input.reviewStatus,
+        dueAt: input.dueAt,
+        minutesOverdue: Math.max(0, minutesOverdue),
+        escalatedTo: ReviewStatus.ESCALATED,
+      },
+    );
+
+    try {
+      await this.casTx(input.authorizationRequestId, input.version, async (tx) => {
+        await tx.preauthReview.create({
+          data: {
+            tenantId: input.tenantId,
+            authorizationRequestId: input.authorizationRequestId,
+            actorId: PREAUTH_SLA_SYSTEM_ACTOR_ID,
+            decision: ReviewAction.ESCALATE,
+            rationale: SLA_ESCALATION_RATIONALE,
+          },
+        });
+        await tx.authorizationRequest.update({
+          where: { id: input.authorizationRequestId, version: input.version },
+          data: {
+            reviewStatus: ReviewStatus.ESCALATED,
+            version: { increment: 1 },
+            eTag: randomUUID(),
+            updatedBy: PREAUTH_SLA_SYSTEM_ACTOR_ID,
+          },
+        });
+        await (tx as any).outboxEvent.create({
+          data: {
+            tenantId: input.tenantId,
+            topic: event.name,
+            payload: event as any,
+            published: false,
+          },
+        });
+      });
+    } catch (err) {
+      if (isCasLoss(err)) return false;
+      throw err;
+    }
+
+    this.logger.warn(
+      `SLA breach auto-escalation for order ${input.serviceOrderId} ` +
+        `(auth ${input.authorizationRequestId}, ${minutesOverdue}m overdue)`,
+    );
+    this.metrics?.record({
+      name: 'preauth_review_sla_breach',
+      tenantId: input.tenantId,
+      dimensions: {
+        serviceOrderId: input.serviceOrderId,
+        autoEscalated: 'true',
+        source: 'worker',
+      },
+    });
+
+    return true;
+  }
 }
 
 /**
@@ -333,10 +521,33 @@ export class PreauthReviewService {
  * adding a `ReviewAction` without deciding its resulting status is a compile
  * error instead of a silent fallthrough.
  */
+/**
+ * Reviewer action → LLD §3.5 `ReviewStatus`.
+ *
+ * ── The collapse this table used to encode ─────────────────────────────────
+ * `APPROVE` and `OVERRIDE` both mapped to `Approved`. Two different things a
+ * human can do — accept the agent's recommendation, or replace it — were stored
+ * as the same fact, so nothing downstream could tell them apart.
+ *
+ * That is not a labelling nicety. SOW Group N names six contract dimensions
+ * that are "never collapsed", the first two being *what the AI recommended* and
+ * *what the human did*; WP-133 gives Override its own status (`Changed`) and its
+ * own mandatory resolution category precisely so the divergence loop (WP-112)
+ * can mine disagreements into L3 learned rules. An override recorded as an
+ * approval is a disagreement that never happened: the agent's accuracy is
+ * overstated, the graduation gate (WP-163, assist ≥ 88% / autonomous ≥ 96%)
+ * measures against a corrupted denominator, and the rule that should have been
+ * learned never is.
+ *
+ * `REJECT` folds onto `Changed` for the same reason it has no §3.5 value of its
+ * own: a reviewer refusing the recommendation *is* replacing it. The
+ * distinction that matters is carried by the resolution category, not by a
+ * fourth status.
+ */
 const REVIEW_STATUS_FOR: Record<ReviewAction, ReviewStatus> = {
-  [ReviewAction.APPROVE]: ReviewStatus.APPROVED,
-  [ReviewAction.OVERRIDE]: ReviewStatus.APPROVED,
-  [ReviewAction.REJECT]: ReviewStatus.REJECTED,
+  [ReviewAction.APPROVE]: ReviewStatus.ACCEPTED,
+  [ReviewAction.OVERRIDE]: ReviewStatus.CHANGED,
+  [ReviewAction.REJECT]: ReviewStatus.CHANGED,
   [ReviewAction.ESCALATE]: ReviewStatus.ESCALATED,
 };
 

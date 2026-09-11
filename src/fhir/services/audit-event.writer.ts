@@ -39,6 +39,8 @@ export class AuditEventWriter {
         sequence,
         contentHash,
         prevHash,
+        occurredAt: new Date(),
+        hash: Buffer.from(contentHash, 'hex'),
       },
       include: { case: { select: { caseRef: true } } },
     });

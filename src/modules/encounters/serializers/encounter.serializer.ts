@@ -83,7 +83,7 @@ function serializeServiceLine(line: ServiceLine & { observations: ActivityObserv
     id: line.id,
     activityId: line.activityId || line.id,
     code: line.code,
-    codeSystem: DB_CODE_SYSTEM_TO_API[line.codeSystem],
+    codeSystem: DB_CODE_SYSTEM_TO_API[line.codeSystem as ActivityCodeSystem] ?? line.codeSystem,
     description: line.description,
     quantity: Number(line.quantity.toString()),
     net: Number(line.netAed.toString()),

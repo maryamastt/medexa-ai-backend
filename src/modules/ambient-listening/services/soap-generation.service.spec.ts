@@ -31,6 +31,7 @@ describe('SoapGenerationService (WP-29)', () => {
       create: jest.fn(),
     },
     modelInvocationLog: { create: jest.fn() },
+    outboxEvent: { create: jest.fn() },
     $transaction: jest.fn(),
   };
 
@@ -86,6 +87,11 @@ describe('SoapGenerationService (WP-29)', () => {
     expect(result.stub).toBe(true);
     expect(prismaMock.noteSection.create).toHaveBeenCalledTimes(4);
     expect(prismaMock.modelInvocationLog.create).toHaveBeenCalled();
+    expect(prismaMock.outboxEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ topic: 'scribe.note.generated' }),
+      }),
+    );
   });
 
   it('uses Bedrock JSON when not stub', async () => {
@@ -174,5 +180,47 @@ describe('SoapGenerationService (WP-29)', () => {
         }),
       }),
     );
+  });
+
+  it('emits scribe.failed outbox event on recordGenerationFailure', async () => {
+    prismaMock.scribeSession.findFirst.mockResolvedValue({
+      id: sessionId,
+      tenantId,
+      encounterId,
+    });
+    prismaMock.outboxEvent.create.mockResolvedValue({});
+
+    await service.recordGenerationFailure(sessionId, 'Bedrock unavailable');
+
+    expect(prismaMock.outboxEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ topic: 'scribe.failed' }),
+      }),
+    );
+  });
+
+  it('stores encrypted bodyEnc for note sections', async () => {
+    mockSession();
+    prismaMock.consultationNote.findFirst.mockResolvedValue(null);
+    prismaMock.consultationNote.create.mockResolvedValue({
+      id: noteId,
+      status: ConsultationNoteStatus.DRAFT,
+    });
+    prismaMock.noteSection.create.mockResolvedValue({});
+    prismaMock.modelInvocationLog.create.mockResolvedValue({});
+    prismaMock.outboxEvent.create.mockResolvedValue({});
+    bedrockMock.invoke.mockResolvedValue({
+      text: '[stub] Bedrock not configured',
+      modelId: 'stub',
+      stub: true,
+    });
+
+    await service.generateSoapNote(sessionId);
+
+    const createCall = prismaMock.noteSection.create.mock.calls[0]?.[0] as {
+      data: { bodyEnc: Uint8Array };
+    };
+    expect(createCall.data.bodyEnc).toBeInstanceOf(Uint8Array);
+    expect(createCall.data.bodyEnc.length).toBeGreaterThan(16);
   });
 });

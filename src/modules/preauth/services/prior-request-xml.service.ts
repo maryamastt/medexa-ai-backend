@@ -337,7 +337,9 @@ export class PriorRequestXmlService {
     const tpa = order.visit.coverage?.tpa;
     const receiverId = tpa?.tpaCode ?? payer?.payerCode ?? 'TPA-001';
 
-    const authReq = order.authorizationRequest;
+    const authReq = Array.isArray(order.authorizationRequest)
+      ? order.authorizationRequest[0]
+      : order.authorizationRequest;
     const priorRequestId = authReq
       ? `REQ-${authReq.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`
       : `REQ-${order.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;

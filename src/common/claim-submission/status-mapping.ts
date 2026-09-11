@@ -78,9 +78,11 @@ export function isAwaitRemittance(
 }
 
 export function mapDbSeverityToApi(
-  severity: ScrubSeverity,
+  severity: ScrubSeverity | string,
 ): 'BLOCKER' | 'WARNING' {
-  return severity === ScrubSeverity.Blocker ? 'BLOCKER' : 'WARNING';
+  return severity === ScrubSeverity.Blocker || severity === 'Blocker'
+    ? 'BLOCKER'
+    : 'WARNING';
 }
 
 export {

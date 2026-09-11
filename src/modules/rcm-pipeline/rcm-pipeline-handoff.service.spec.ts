@@ -257,7 +257,7 @@ describe('RcmPipelineHandoffService (WP-31)', () => {
     await service.attemptHandoff(baseInput());
     const serialized = JSON.stringify(dispatch.dispatch.mock.calls[0]![0]);
     expect(serialized).not.toMatch(/narrative|transcript|emirates/i);
-    expect(serialized).not.toContain('ChiefComplaint');
+    expect(serialized).not.toContain('CHIEF_COMPLAINT');
   });
 
   it('AWS failure does not mutate signed note', async () => {

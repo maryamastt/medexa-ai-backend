@@ -23,6 +23,7 @@ import {
 import { FhirPacketService } from './fhir-packet.service';
 import { PriorRequestXmlService } from './prior-request-xml.service';
 import { ReviewAction } from '../dto/review.dto';
+import { PreauthMetricsService } from './preauth-metrics.service';
 
 /** Upper bound on the `topFactors` audit trail carried on one request row. */
 const MAX_TOP_FACTORS = 20;
@@ -42,6 +43,7 @@ export class SubmissionService {
     private readonly priorRequestXml: PriorRequestXmlService,
     private readonly s3: S3ClientService,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly metrics?: PreauthMetricsService,
   ) {}
 
   async submit(input: {
@@ -96,7 +98,14 @@ export class SubmissionService {
       missingDocCount,
       hasPreauthReview,
     });
-    if (!gate.ok) throw new UnprocessableEntityException(gate.reason);
+    if (!gate.ok) {
+      this.metrics?.record({
+        name: 'preauth_submit_blocked',
+        tenantId: input.tenantId,
+        dimensions: { reason: gate.reason ?? 'blocked' },
+      });
+      throw new UnprocessableEntityException(gate.reason);
+    }
 
     const transition = canTransitionSubmission(
       auth.submissionStatus,
@@ -154,12 +163,36 @@ export class SubmissionService {
 
     const transport = uploadTransaction(priorRequest.xml);
 
-    const event = makeDomainEvent('preauth.packet.submitted', input.tenantId, {
-      authorizationRequestId: auth.id,
-      serviceOrderId: input.serviceOrderId,
-      transactionReference: transport.transactionReference,
-      caseId: packet.caseId,
-    });
+    /*
+      `preauth.submitted` is the name the §6.4 catalogue publishes for "Prior.Request
+      transmitted", and its documented payload is
+      `caseId · authorizationId · transactionReference`. The older
+      `preauth.packet.submitted` was this module's own name for the same fact, so a
+      consumer written against the catalogue subscribed to a topic that never fired.
+
+      Emitting the catalogue name — and keeping the old one declared in the union —
+      means new subscribers work as documented. Existing subscribers of the old
+      topic are named in the summary rather than silently migrated: switching the
+      emitted name is the point, and pretending otherwise by dual-publishing would
+      double every downstream side effect.
+    */
+    const event = makeDomainEvent(
+      'preauth.submitted',
+      input.tenantId,
+      {
+        authorizationRequestId: auth.id,
+        serviceOrderId: input.serviceOrderId,
+        transactionReference: transport.transactionReference,
+        caseId: packet.caseId,
+      },
+      {
+        subject: { type: 'ORDER', id: input.serviceOrderId },
+        links: {
+          self: `/v1/orders/${input.serviceOrderId}/authorization`,
+          response: `/v1/orders/${input.serviceOrderId}/authorization/response`,
+        },
+      },
+    );
 
     await this.prisma.withTenantTx(async (tx) => {
       /*
@@ -210,6 +243,12 @@ export class SubmissionService {
           published: false,
         },
       });
+    });
+
+    this.metrics?.record({
+      name: 'preauth_submit_total',
+      tenantId: input.tenantId,
+      dimensions: { submissionStatus: SubmissionStatus.SUBMITTED },
     });
 
     return {

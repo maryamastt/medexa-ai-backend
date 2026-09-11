@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn } from 'typeorm';
 import { EligibilityOutcome, VisitType } from '../../eligibility/eligibility.types';
 import { Coverage } from './coverage.entity';
 import { Patient } from './patient.entity';
@@ -7,7 +7,9 @@ import { Patient } from './patient.entity';
 @Index('visit_tenant_pat_dept_day', ['tenantId', 'patientId', 'departmentKey', 'registeredOn'])
 @Index(['tenantId', 'eligibilityState', 'registeredOn'])
 export class Visit {
-  @PrimaryGeneratedColumn('uuid')
+  // Prisma schema owns the table; there is no DB DEFAULT on id, so do not use
+  // PrimaryGeneratedColumn (TypeORM would omit id from INSERT).
+  @PrimaryColumn('uuid')
   id: string;
 
   @Column({ name: 'tenant_id', type: 'uuid' })
@@ -75,9 +77,16 @@ export class Visit {
   @Column({ name: 'closed_at', type: 'timestamptz', nullable: true })
   closedAt: Date | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  // Prisma audit columns are NOT NULL; always set in VisitService.create.
+  @Column({ name: 'created_by', type: 'varchar', length: 128 })
+  createdBy: string;
+
+  @Column({ name: 'updated_by', type: 'varchar', length: 128 })
+  updatedBy: string;
+
+  @Column({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @Column({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 }

@@ -16,15 +16,17 @@ const SUBMISSION_TRANSITIONS: Record<string, ReadonlySet<string>> = {
   ]),
   [SubmissionStatus.SUBMITTED]: new Set([
     SubmissionStatus.ACKNOWLEDGED,
-    SubmissionStatus.REJECTED_TECHNICAL,
-    SubmissionStatus.MORE_INFO,
+    SubmissionStatus.REJECTED,
   ]),
-  [SubmissionStatus.ACKNOWLEDGED]: new Set([SubmissionStatus.MORE_INFO]),
-  [SubmissionStatus.REJECTED_TECHNICAL]: new Set([
-    SubmissionStatus.READY,
-    SubmissionStatus.SUBMITTED,
-  ]),
-  [SubmissionStatus.MORE_INFO]: new Set([
+  /*
+    `Acknowledged → Ready` is the more-information path. The payer asking for
+    more is recorded on the *payer* axis (`MoreInformationRequired`); what it
+    means for the submission axis is simply that a corrected packet may be sent
+    again. Holding a `MoreInfo` value here as well would state one fact on two
+    axes, which is the collapse LLD §3.3.4 and the SOW both forbid.
+  */
+  [SubmissionStatus.ACKNOWLEDGED]: new Set([SubmissionStatus.READY]),
+  [SubmissionStatus.REJECTED]: new Set([
     SubmissionStatus.READY,
     SubmissionStatus.SUBMITTED,
   ]),
@@ -33,18 +35,21 @@ const SUBMISSION_TRANSITIONS: Record<string, ReadonlySet<string>> = {
 const PAYER_TRANSITIONS: Record<string, ReadonlySet<string>> = {
   [PayerDecision.PENDING]: new Set([
     PayerDecision.APPROVED,
-    PayerDecision.PARTIAL,
+    PayerDecision.PARTIALLY_APPROVED,
     PayerDecision.DENIED,
-    PayerDecision.MORE_INFO,
+    PayerDecision.MORE_INFORMATION_REQUIRED,
   ]),
-  [PayerDecision.MORE_INFO]: new Set([
+  [PayerDecision.MORE_INFORMATION_REQUIRED]: new Set([
     PayerDecision.APPROVED,
-    PayerDecision.PARTIAL,
+    PayerDecision.PARTIALLY_APPROVED,
     PayerDecision.DENIED,
     PayerDecision.PENDING,
   ]),
   [PayerDecision.APPROVED]: new Set(),
-  [PayerDecision.PARTIAL]: new Set([PayerDecision.APPROVED, PayerDecision.DENIED]),
+  [PayerDecision.PARTIALLY_APPROVED]: new Set([
+    PayerDecision.APPROVED,
+    PayerDecision.DENIED,
+  ]),
   [PayerDecision.DENIED]: new Set(),
 };
 
@@ -88,8 +93,7 @@ export function canSubmitPacket(input: {
   }
   if (
     input.submissionStatus !== SubmissionStatus.READY &&
-    input.submissionStatus !== SubmissionStatus.MORE_INFO &&
-    input.submissionStatus !== SubmissionStatus.REJECTED_TECHNICAL
+    input.submissionStatus !== SubmissionStatus.REJECTED
   ) {
     return {
       ok: false,

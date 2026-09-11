@@ -13,12 +13,26 @@ import { LineMatchingService } from './services/line-matching.service';
 import { PaymentPostingService } from './services/payment-posting.service';
 import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
-import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
-import { SqsClient } from '../../infrastructure/queue/sqs.client';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
 import { GraduationService } from './services/graduation.service';
+import { ReversalNettingService } from './services/reversal-netting.service';
+import { CrossEraMatcherService } from './services/cross-era-matcher.service';
+import { RemittanceAdjustmentLedgerService } from './services/remittance-adjustment-ledger.service';
+import { OverpaymentCaseService } from './services/overpayment-case.service';
+import { PlbAllocationService } from './services/plb-allocation.service';
+import { CrossEraSuggestionService } from './services/cross-era-suggestion.service';
+import { ReconStateService } from './services/recon-state.service';
+import { ReconVarianceManagerService } from './services/recon-variance-manager.service';
+import { ReconWorklistService } from './services/recon-worklist.service';
+import { ReconExecutionService } from './services/recon-execution.service';
+import { ReconExceptionResolutionService } from './services/recon-exception-resolution.service';
+import { ReconReviewService } from './services/recon-review.service';
 import { InvestigationStatus, ReconStatus, SubmissionStatus } from './enums';
+import {
+  DEMO_RECONCILIATION_EXECUTION_CONTEXT,
+  ReconciliationExecutionContext,
+} from './reconciliation-execution-context';
 
 const denialsStub = {
   ingestReconHandoff: jest.fn(async (input: Record<string, unknown>) => ({
@@ -44,21 +58,26 @@ const prismaStub = {
   canPersist: () => false,
 };
 
-describe('Reconciliation agent pipeline (contracts + automation)', () => {
+describe('Reconciliation Agent Full Pipeline (WP-87 / Phase 6 Spec)', () => {
   let agent: ReconciliationAgent;
   let service: ReconciliationService;
-  let prevAgentMode: string | undefined;
+  let graduation: GraduationService;
   let prevDemoRun: string | undefined;
+  let resolveAgentModeSpy: jest.SpyInstance;
 
   beforeAll(async () => {
-    prevAgentMode = process.env.RECON_DEFAULT_AGENT_MODE;
     prevDemoRun = process.env.DEMO_RUN_ENABLED;
     delete process.env.DEMO_RUN_ENABLED;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'AUTONOMOUS';
     const moduleRef = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true })],
       providers: [
         ReconciliationService,
+        ReconStateService,
+        ReconVarianceManagerService,
+        ReconWorklistService,
+        ReconExecutionService,
+        ReconExceptionResolutionService,
+        ReconReviewService,
         ReconciliationAgent,
         RemittanceIngestService,
         LineMatchingService,
@@ -68,14 +87,12 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
         PaymentPostingService,
         VarianceService,
         AppealScoringService,
-        RemittanceQueueConsumer,
-        {
-          provide: SqsClient,
-          useValue: {
-            enqueueAgentTask: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-            enqueueAppealGen: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-          },
-        },
+        ReversalNettingService,
+        CrossEraMatcherService,
+        RemittanceAdjustmentLedgerService,
+        OverpaymentCaseService,
+        PlbAllocationService,
+        CrossEraSuggestionService,
         { provide: DenialsService, useValue: denialsStub },
         {
           provide: ReconciliationRepository,
@@ -118,6 +135,16 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
             resolveDivergence: async () => null,
             listLearningEvents: async () => [],
             createLearningEvent: async () => undefined,
+            getTenantReconMateriality: async () => null,
+            appendReconAudit: async () => undefined,
+            updateShadowComparisonOutcome: async () => undefined,
+            loadWorklistContext: async () => ({
+              remittances: [],
+              reconciliations: [],
+              cases: [],
+              variances: [],
+              exceptions: [],
+            }),
           },
         },
         { provide: PrismaService, useValue: prismaStub },
@@ -127,15 +154,20 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
     delete process.env.DEMO_RUN_ENABLED;
     agent = moduleRef.get(ReconciliationAgent);
     service = moduleRef.get(ReconciliationService);
+    graduation = moduleRef.get(GraduationService);
+    resolveAgentModeSpy = jest
+      .spyOn(graduation, 'resolveAgentMode')
+      .mockResolvedValue(AgentMode.AUTONOMOUS);
   });
 
   beforeEach(() => {
     delete process.env.DEMO_RUN_ENABLED;
+    resolveAgentModeSpy.mockClear();
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
   });
 
   afterAll(() => {
-    if (prevAgentMode === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-    else process.env.RECON_DEFAULT_AGENT_MODE = prevAgentMode;
+    resolveAgentModeSpy.mockRestore();
     if (prevDemoRun === undefined) delete process.env.DEMO_RUN_ENABLED;
     else process.env.DEMO_RUN_ENABLED = prevDemoRun;
   });
@@ -169,6 +201,50 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
     openExceptionActivityIds: [],
     hasOpenVariance: false,
     ...over,
+  });
+
+  describe('reconciliation execution context mode resolution', () => {
+    const resolveMode = (context?: ReconciliationExecutionContext) =>
+      (
+        service as unknown as {
+          resolveAgentMode: (
+            tenantId: string,
+            payerId: string,
+            executionContext?: ReconciliationExecutionContext,
+          ) => Promise<AgentMode>;
+        }
+      ).resolveAgentMode('tenant-mode', 'payer-mode', context);
+
+    it('forces AUTONOMOUS for the trusted demo execution context', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+
+      await expect(
+        resolveMode(DEMO_RECONCILIATION_EXECUTION_CONTEXT),
+      ).resolves.toBe(AgentMode.AUTONOMOUS);
+      expect(resolveAgentModeSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      AgentMode.ASSIST,
+      AgentMode.SHADOW,
+      AgentMode.AUTONOMOUS,
+    ])('preserves GraduationService mode %s for normal reconciliation', async (mode) => {
+      resolveAgentModeSpy.mockResolvedValue(mode);
+
+      await expect(resolveMode()).resolves.toBe(mode);
+      expect(resolveAgentModeSpy).toHaveBeenCalledWith('tenant-mode', 'payer-mode');
+    });
+
+    it('does not trust a user-shaped demo marker from a normal request', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+      const userShapedContext = {
+        demoRun: true,
+        headers: { 'x-demo-run': 'true' },
+      };
+
+      await expect(resolveMode(userShapedContext)).resolves.toBe(AgentMode.SHADOW);
+      expect(resolveAgentModeSpy).toHaveBeenCalledWith('tenant-mode', 'payer-mode');
+    });
   });
 
   it('evaluate returns lean output keys (token-minimal contract)', () => {
@@ -318,10 +394,8 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
   });
 
   it('ASSIST ingest does not open variance; Accept applies side effects', async () => {
-    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'ASSIST';
-    try {
-      await service.ingestRemittance(
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.ASSIST);
+    await service.ingestRemittance(
         {
           paymentReference: 'BT-ASSIST',
           allowSyntheticClaim: true,
@@ -352,17 +426,11 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
       expect(accepted.human_review_status).toBe('accepted');
       const after = await service.getCaseReconciliation('CLM-ASSIST', 'tenant-assist');
       expect(after.variance_case).toBeTruthy();
-    } finally {
-      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
-    }
   });
 
   it('ASSIST Reject without category fails; with category does not apply', async () => {
-    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'ASSIST';
-    try {
-      await service.ingestRemittance(
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.ASSIST);
+    await service.ingestRemittance(
         {
           paymentReference: 'BT-ASSIST2',
           allowSyntheticClaim: true,
@@ -399,10 +467,6 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
       expect(rejected.human_review_status).toBe('rejected');
       const after = await service.getCaseReconciliation('CLM-ASSIST2', 'tenant-assist2');
       expect(after.variance_case).toBeFalsy();
-    } finally {
-      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
-    }
   });
 
   it('run() is not a stub', async () => {
@@ -489,10 +553,8 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
   });
 
   it('SHADOW ingest keeps decision but does not open variance or route denial', async () => {
-    const prev = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'SHADOW';
-    try {
-      const ingested = await service.ingestRemittance(
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+    const ingested = await service.ingestRemittance(
         {
           paymentReference: 'BT-SHADOW',
           allowSyntheticClaim: true,
@@ -513,11 +575,7 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
       expect(ingested.denialRouted).toBe(false);
       const detail = await service.getCaseReconciliation('CLM-SHADOW', 'tenant-shadow');
       expect(detail.decision).toBeTruthy();
-      expect(detail.variance_case).toBeFalsy();
-    } finally {
-      if (prev === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-      else process.env.RECON_DEFAULT_AGENT_MODE = prev;
-    }
+    expect(detail.variance_case).toBeFalsy();
   });
 
   it('worklist does not fall open across tenants', async () => {
@@ -532,5 +590,62 @@ describe('Reconciliation agent pipeline (contracts + automation)', () => {
     );
     const other = await service.getRemittanceWorklist('tenant-b-other');
     expect(other.every((r: { claimId?: string }) => r.claimId !== 'CLM-T1')).toBe(true);
+  });
+
+  it('blocks Assist Accept when confidence is below floor without override category', async () => {
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.ASSIST);
+    await service.ingestRemittance(
+      {
+        paymentReference: 'BT-LOWCONF',
+        allowSyntheticClaim: true,
+        claimRef: 'CLM-LOWCONF',
+        lines: [
+          {
+            activityId: 'EXTRA',
+            code: '99215',
+            netAed: 50,
+            paymentAmountAed: 0,
+            denialCode: 'CO-151',
+          },
+          { activityId: 'A1', code: '99213', netAed: 100, paymentAmountAed: 100 },
+        ],
+      },
+      'tenant-lowconf',
+    );
+    const loadRecon = (
+      service as unknown as {
+        loadRecon: (caseId: string, tenantId?: string) => Promise<Record<string, unknown>>;
+      }
+    ).loadRecon.bind(service);
+    const loadSpy = jest
+      .spyOn(
+        service as unknown as {
+          loadRecon: (caseId: string, tenantId?: string) => Promise<Record<string, unknown>>;
+        },
+        'loadRecon',
+      )
+      .mockImplementation(async (caseId: string, tenantId?: string) => ({
+        ...(await loadRecon(caseId, tenantId)),
+        confidence: 0.65,
+      }));
+    await expect(
+      service.reviewAgentDecision('CLM-LOWCONF', { decision: 'accept' }, 'tenant-lowconf'),
+    ).rejects.toThrow(/below 70/);
+    loadSpy.mockRestore();
+  });
+
+  it('emits remittance ingested domain event on ingest', async () => {
+    resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+    await service.ingestRemittance(
+      {
+        paymentReference: 'BT-EVT',
+        allowSyntheticClaim: true,
+        claimRef: 'CLM-EVT',
+        lines: [{ activityId: 'E1', code: '99213', netAed: 10, paymentAmountAed: 10 }],
+      },
+      'tenant-evt',
+    );
+    const events = service.getEmittedReconEvents();
+    expect(events.some((e) => e.name === 'reconciliation.remittance.ingested')).toBe(true);
   });
 });

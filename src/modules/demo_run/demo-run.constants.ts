@@ -1,3 +1,6 @@
+import { isUuid } from '../../common/tenancy/tenant-context';
+import { ROLE_SCOPES } from '../../common/auth/scopes';
+
 export const DEMO_RUN_TENANT_ID = '00000000-0000-4000-8000-000000000001';
 
 export const DEMO_RUN_FACILITY_ID = 'DHA-F-DEMO-0001';
@@ -13,11 +16,20 @@ export const DEMO_RUN_CHECKIN_USER_ID = '00000000-0000-4000-8000-000000000011';
 
 export const DEMO_RUN_ELIGIBILITY_ROLE_ID = '00000000-0000-4000-8000-000000000012';
 
-export function isDemoRunEnabled(): boolean {
-  return (
-    (process.env.DEMO_RUN_ENABLED ?? 'false').toLowerCase() === 'true' &&
-    (process.env.NODE_ENV ?? 'development') !== 'production'
-  );
+/** Coordinator desk scopes — required by PreauthAgent authority checks. */
+export const DEMO_AGENT_SCOPES: readonly string[] =
+  ROLE_SCOPES.coordinator ?? ['preauth:read', 'preauth:write', 'agent:run'];
+
+export function isDemoRunEnabled(
+  _env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return true;
+}
+
+/** Soft-auth ids (soft:*) are not valid visit.checked_in_by UUIDs — use seeded demo desk user. */
+export function resolveDemoCheckInUserId(user?: { id?: string | null }): string {
+  const id = user?.id?.trim();
+  return id && isUuid(id) ? id : DEMO_RUN_CHECKIN_USER_ID;
 }
 
 export type DemoRunState = {

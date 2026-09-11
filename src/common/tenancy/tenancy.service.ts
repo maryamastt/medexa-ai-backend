@@ -2,7 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   currentTenantId,
-  DEV_TENANT_UUID,
+  getProductionFallbackTenantId,
   isUuid,
   tenantAls,
   type TenantStore,
@@ -10,8 +10,7 @@ import {
 
 /**
  * Multi-tenancy helper. Aurora RLS enforces tenant_id at DB layer via app.tenant_id GUC.
- * Local: x-tenant-id header (mapped to DEV_TENANT_UUID when non-UUID in development).
- * When COGNITO_ISSUER is set: prefer JWT tenant_id claim.
+ * Requires explicit x-tenant-id UUID header, or falls back to production env variable.
  */
 @Injectable()
 export class TenancyService {
@@ -30,35 +29,31 @@ export class TenancyService {
 
   /**
    * Resolve a UUID tenant id for the request.
-   * Prefer JWT claim when Cognito is configured; else header; else dev default.
+   * Prefers request header; falls back to production environment variable if configured.
    */
-  resolveForRequest(opts: {
+  resolveForRequest(opts?: {
     headerTenant?: string | null;
     jwtTenant?: string | null;
   }): string {
-    const issuer = this.config.get<string>('cognito.issuer');
-    const isDev = this.config.get<string>('nodeEnv') !== 'production';
-
-    const candidates = issuer
-      ? [opts.jwtTenant, opts.headerTenant]
-      : [opts.headerTenant, opts.jwtTenant];
-
-    for (const c of candidates) {
-      if (!c) continue;
-      if (isUuid(c)) return c;
-      if (isDev) return DEV_TENANT_UUID;
+    const candidate = opts?.headerTenant ?? opts?.jwtTenant;
+    if (candidate && isUuid(candidate)) {
+      return candidate.trim();
+    }
+    if (candidate) {
       throw new ForbiddenException('tenant_id must be a UUID');
     }
-
-    if (isDev) return DEV_TENANT_UUID;
+    const fallback = getProductionFallbackTenantId();
+    if (fallback) {
+      return fallback;
+    }
     throw new ForbiddenException('tenant context required');
   }
 
   requireTenantId(): string {
     const fromAls = currentTenantId();
-    if (fromAls) return fromAls;
-    const isDev = this.config.get<string>('nodeEnv') !== 'production';
-    if (isDev) return DEV_TENANT_UUID;
+    if (fromAls && isUuid(fromAls)) return fromAls;
+    const fallback = getProductionFallbackTenantId();
+    if (fallback) return fallback;
     throw new ForbiddenException('tenant context required');
   }
 

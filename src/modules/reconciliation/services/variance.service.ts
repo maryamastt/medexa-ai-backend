@@ -46,6 +46,24 @@ export interface FlagVarianceResult {
   auditPayload: Record<string, unknown>;
 }
 
+export interface UnpaidMissingLineInput {
+  serviceLineId: string;
+  activityId: string;
+  netAed: number;
+}
+
+export interface FlagUnpaidMissingLinesInput {
+  reconciliation: ReconciliationEntity;
+  caseRef: CaseReference;
+  missingLines: UnpaidMissingLineInput[];
+  reviewerId?: string;
+  reasoning?: string;
+  existingOpenVariance?: VarianceEntity | null;
+  payerApprovalRate?: number | null;
+  appealWindowDays?: number;
+  openExceptionCount?: number;
+}
+
 export interface ResolveVarianceInput {
   variance: VarianceEntity;
   resolution: VarianceStatus;
@@ -178,6 +196,95 @@ export class VarianceService {
       variance,
       updatedCase,
       appealHandoff,
+      auditPayload,
+    };
+  }
+
+  /** WP-86 UnpaidActivity: billed line absent from ERA → full-billed variance, route to Denials. */
+  flagUnpaidMissingLines(input: FlagUnpaidMissingLinesInput): FlagVarianceResult {
+    this.exceptionGate.assertGateCleared(
+      input.reconciliation,
+      input.openExceptionCount ?? 0,
+    );
+
+    if (input.existingOpenVariance && input.existingOpenVariance.status === VarianceStatus.INVESTIGATING) {
+      throw new BadRequestException(
+        `Reconciliation ${input.reconciliation.id} already has an open investigating variance (${input.existingOpenVariance.id}).`,
+      );
+    }
+
+    const lines = input.missingLines.filter((l) => l.netAed > 0);
+    if (lines.length === 0) {
+      throw new BadRequestException('No billed service lines to flag as unpaid missing remit lines.');
+    }
+
+    let totalShortfallAed = 0;
+    for (const line of lines) {
+      totalShortfallAed += line.netAed;
+    }
+    totalShortfallAed = Math.round(totalShortfallAed * 100) / 100;
+
+    const primaryLine = lines[0];
+    const resolvedReasonCode = VarianceReasonCode.GENUINE_UNDERPAYMENT;
+    const now = new Date();
+    const windowDays = input.appealWindowDays ?? 30;
+    const defaultDueDate = new Date(now.getTime() + windowDays * 24 * 60 * 60 * 1000);
+
+    const varianceId = randomUUID();
+    let variance: VarianceEntity = {
+      id: varianceId,
+      tenantId: input.reconciliation.tenantId,
+      reconciliationId: input.reconciliation.id,
+      remitLineId: null,
+      serviceLineId: primaryLine.serviceLineId,
+      amountAed: totalShortfallAed,
+      denialCodeId: null,
+      reason:
+        input.reasoning ??
+        `Confirmed unpaid activity (missing remit line${lines.length > 1 ? 's' : ''})`,
+      reasonCode: resolvedReasonCode,
+      status: VarianceStatus.INVESTIGATING,
+      ownerId: null,
+      ownerDisplayName: null,
+      dueAt: defaultDueDate,
+      resolvedAed: null,
+      resolvedAt: null,
+      routedToAppeal: false,
+      appealId: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const appealHandoff = this.routeToAppeal({
+      variance,
+      reconciliation: input.reconciliation,
+      payerApprovalRate: input.payerApprovalRate,
+      windowDays,
+    });
+    variance = appealHandoff.routedVariance;
+
+    const targetPaymentStatus =
+      input.reconciliation.paidAed > 0 ? PaymentStatus.PARTIALLY_PAID : PaymentStatus.DENIED;
+
+    const updatedCase: CaseReference = {
+      ...input.caseRef,
+      paymentStatus: targetPaymentStatus,
+    };
+
+    const auditPayload = {
+      tenantId: input.reconciliation.tenantId,
+      caseId: input.caseRef.id,
+      claimId: input.reconciliation.claimId,
+      actor: input.reviewerId ?? 'system:reconciliation-agent',
+      action: 'VARIANCE_FLAGGED',
+      detail: `Unpaid missing remit variance of ${totalShortfallAed} AED flagged for claim ${input.reconciliation.claimId}. Routed to appeal: ${variance.routedToAppeal}`,
+      timestamp: now.toISOString(),
+    };
+
+    return {
+      variance,
+      updatedCase,
+      appealHandoff: variance.routedToAppeal ? appealHandoff : null,
       auditPayload,
     };
   }

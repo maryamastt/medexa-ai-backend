@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import { createHash } from 'crypto';
+import { ForbiddenException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 
-/** Local-dev default when Cognito is unset and header is missing / non-UUID. */
+/** Demo / fixture seed tenant UUID used for testing and database bootstrapping (not a fallback). */
 export const DEV_TENANT_UUID = '00000000-0000-4000-8000-000000000001';
 
 const UUID_RE =
@@ -55,15 +56,42 @@ export function uuidFromSeed(seed: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** Prefer request ALS/header tenant over JWT user home tenant (check-in + patient lookup). */
+/**
+ * Fallback tenant UUID strictly activated for production through an environment variable.
+ * Activated in production (NODE_ENV=production) or when PRODUCTION_FALLBACK_TENANT_ID / PROD_FALLBACK_TENANT_ID is provided.
+ */
+export function getProductionFallbackTenantId(): string | null {
+  const isProd = (process.env.NODE_ENV ?? '').toLowerCase() === 'production';
+  const configured =
+    process.env.PRODUCTION_FALLBACK_TENANT_ID?.trim() ||
+    process.env.PROD_FALLBACK_TENANT_ID?.trim() ||
+    process.env.FALLBACK_TENANT_ID?.trim();
+
+  if (!configured || !isUuid(configured)) {
+    return null;
+  }
+
+  if (isProd || process.env.PRODUCTION_FALLBACK_TENANT_ID || process.env.PROD_FALLBACK_TENANT_ID) {
+    return configured;
+  }
+
+  return null;
+}
+
+/** Prefer request ALS/header tenant over user home tenant (check-in + patient lookup). */
 export function resolveRequestTenantId(opts: {
   userTenantId?: string | null;
   headerTenant?: string | null;
 }): string {
-  for (const candidate of [currentTenantId(), opts.headerTenant, opts.userTenantId]) {
+  for (const candidate of [
+    currentTenantId(),
+    opts.headerTenant,
+    opts.userTenantId,
+    getProductionFallbackTenantId(),
+  ]) {
     if (candidate && isUuid(candidate)) return candidate.trim();
   }
-  return DEV_TENANT_UUID;
+  throw new ForbiddenException('tenant context required');
 }
 
 export function isPublicApiPath(url: string): boolean {

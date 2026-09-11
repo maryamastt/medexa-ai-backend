@@ -1,9 +1,9 @@
 /** WP-170 — canonical legal consultation note section identifiers. */
 export enum LegalNoteSection {
-  ChiefComplaint = 'ChiefComplaint',
+  ChiefComplaint = 'CHIEF_COMPLAINT',
   HPI = 'HPI',
-  Histories = 'Histories',
-  PhysicalExamination = 'PhysicalExamination',
+  Histories = 'HISTORIES',
+  PhysicalExamination = 'PHYSICAL_EXAMINATION',
   MDM = 'MDM',
 }
 

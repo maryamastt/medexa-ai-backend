@@ -8,6 +8,7 @@ import {
   ReconExceptionResolutionKind,
   ReconExceptionStatus,
   ReconStatus,
+  ReconciliationPaymentStatus,
   RemitLineStatus,
   SubmissionStatus,
   VarianceReasonCode,
@@ -23,11 +24,23 @@ import { LineMatchingService } from './services/line-matching.service';
 import { PaymentPostingService } from './services/payment-posting.service';
 import { ReconciliationAgent } from './services/reconciliation-agent';
 import { RemittanceIngestService } from './services/remittance-ingest.service';
-import { RemittanceQueueConsumer } from './services/remittance-queue.consumer';
 import { RollupService } from './services/rollup.service';
 import { VarianceService } from './services/variance.service';
 import { GraduationService } from './services/graduation.service';
-import { SqsClient } from '../../infrastructure/queue/sqs.client';
+import { ReversalNettingService } from './services/reversal-netting.service';
+import { CrossEraMatcherService } from './services/cross-era-matcher.service';
+import { RemittanceAdjustmentLedgerService } from './services/remittance-adjustment-ledger.service';
+import { OverpaymentCaseService } from './services/overpayment-case.service';
+import { PlbAllocationService } from './services/plb-allocation.service';
+import { CrossEraSuggestionService } from './services/cross-era-suggestion.service';
+import { ReconStateService } from './services/recon-state.service';
+import { ReconVarianceManagerService } from './services/recon-variance-manager.service';
+import { ReconWorklistService } from './services/recon-worklist.service';
+import { ReconExecutionService } from './services/recon-execution.service';
+import { ReconExceptionResolutionService } from './services/recon-exception-resolution.service';
+import { ReconReviewService } from './services/recon-review.service';
+import { AgentMode } from '../../common/enums';
+import { OverpaymentCaseStatus } from './enums';
 
 describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   let module: TestingModule;
@@ -40,15 +53,20 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
   let varianceService: VarianceService;
   let agent: ReconciliationAgent;
   let reconService: ReconciliationService;
-  let prevAgentMode: string | undefined;
+  let graduation: GraduationService;
+  let resolveAgentModeSpy: jest.SpyInstance;
 
   beforeAll(async () => {
-    prevAgentMode = process.env.RECON_DEFAULT_AGENT_MODE;
-    process.env.RECON_DEFAULT_AGENT_MODE = 'AUTONOMOUS';
     module = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true })],
       providers: [
         ReconciliationService,
+        ReconStateService,
+        ReconVarianceManagerService,
+        ReconWorklistService,
+        ReconExecutionService,
+        ReconExceptionResolutionService,
+        ReconReviewService,
         ReconciliationAgent,
         RemittanceIngestService,
         LineMatchingService,
@@ -58,14 +76,12 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
         PaymentPostingService,
         VarianceService,
         AppealScoringService,
-        RemittanceQueueConsumer,
-        {
-          provide: SqsClient,
-          useValue: {
-            enqueueAgentTask: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-            enqueueAppealGen: jest.fn(async () => ({ messageId: 'stub', stub: true })),
-          },
-        },
+        ReversalNettingService,
+        CrossEraMatcherService,
+        RemittanceAdjustmentLedgerService,
+        OverpaymentCaseService,
+        PlbAllocationService,
+        CrossEraSuggestionService,
         {
           provide: DenialsService,
           useValue: {
@@ -129,6 +145,16 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
             resolveDivergence: async () => null,
             listLearningEvents: async () => [],
             createLearningEvent: async () => undefined,
+            getTenantReconMateriality: async () => 5,
+            appendReconAudit: async () => undefined,
+            updateShadowComparisonOutcome: async () => undefined,
+            loadWorklistContext: async () => ({
+              remittances: [],
+              reconciliations: [],
+              cases: [],
+              variances: [],
+              exceptions: [],
+            }),
           },
         },
         GraduationService,
@@ -144,11 +170,14 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
     varianceService = module.get(VarianceService);
     agent = module.get(ReconciliationAgent);
     reconService = module.get(ReconciliationService);
+    graduation = module.get(GraduationService);
+    resolveAgentModeSpy = jest
+      .spyOn(graduation, 'resolveAgentMode')
+      .mockResolvedValue(AgentMode.AUTONOMOUS);
   });
 
   afterAll(() => {
-    if (prevAgentMode === undefined) delete process.env.RECON_DEFAULT_AGENT_MODE;
-    else process.env.RECON_DEFAULT_AGENT_MODE = prevAgentMode;
+    resolveAgentModeSpy.mockRestore();
   });
 
   describe('Appeal Priority Scoring (WP-91 / §5.9)', () => {
@@ -193,6 +222,18 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
 
       const classified = classificationService.classifyLines({ lines: matched.matchedLines });
       expect(classified.classifiedLines[0].status).toBe(RemitLineStatus.MATCHED);
+
+      const pennyShort = classificationService.classifyLines({
+        lines: [
+          {
+            ...matched.matchedLines[0],
+            paymentAmountAed: 349,
+            varianceAed: 1,
+          },
+        ],
+        materialityToleranceAed: 5,
+      });
+      expect(pennyShort.classifiedLines[0].status).toBe(RemitLineStatus.SHORT_PAID);
 
       const recon = {
         id: 'recon-1',
@@ -423,21 +464,21 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
 
       expect(ingested.lineCount).toBe(2);
       const detail = await reconService.getCaseReconciliation('CLM-WP79', 'tenant-1');
-      expect(detail.billedAed).toBe(510);
-      expect(detail.paidAed).toBe(300);
-      expect(detail.varianceAed).toBe(210);
-      expect(detail.status).toBe(ReconStatus.UNDERPAID);
+      expect(Number(detail.totalBilled.amount)).toBe(510);
+      expect(Number(detail.totalPaid.amount)).toBe(300);
+      expect(Number(detail.totalVariance.amount)).toBe(210);
+      expect(detail.status).toBe(ReconciliationPaymentStatus.UNDERPAID);
       const lines = detail.lines as Array<{
         activity_id: string;
-        variance: number;
+        variance: { amount: string; currency: string };
         denial_code: string;
         line_status: string;
       }>;
       const a1 = lines.find((l) => l.activity_id === 'A1');
       const a2 = lines.find((l) => l.activity_id === 'A2');
-      expect(a1?.variance).toBe(0);
+      expect(Number(a1?.variance.amount)).toBe(0);
       expect(a1?.line_status).toBe(RemitLineStatus.MATCHED);
-      expect(a2?.variance).toBe(210);
+      expect(Number(a2?.variance.amount)).toBe(210);
       expect(a2?.denial_code).toBe('CO-151');
       expect(a2?.line_status).toBe(RemitLineStatus.UNDERPAID);
       expect(detail.variance_case).toBeTruthy();
@@ -636,6 +677,441 @@ describe('Payment Reconciliation Engine (WP-79 – WP-86)', () => {
           openExceptionCount: 1,
         }),
       ).toThrow(/Investigation Gate/);
+    });
+
+    it('records audit payload when resolving the last open exception', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-EX-AUDIT',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-EX-AUDIT',
+          submittedActivities: [{ activityId: 'OK', code: '99213', netAed: 100 }],
+          lines: [
+            {
+              activityId: 'EXTRA-ONLY',
+              code: '99215',
+              netAed: 40,
+              paymentAmountAed: 0,
+            },
+            { activityId: 'OK', code: '99213', netAed: 100, paymentAmountAed: 100 },
+          ],
+        },
+        'tenant-ex',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-EX-AUDIT', 'tenant-ex');
+      const exceptions = (detail.exceptions as unknown[]) ?? [];
+      expect(exceptions.length).toBeGreaterThan(0);
+      const open = exceptions.find(
+        (e: { status: string }) => e.status === 'Open' || e.status === 'OPEN',
+      );
+      expect(open).toBeTruthy();
+      await reconService.resolveException(
+        'CLM-EX-AUDIT',
+        String((open as { id: string }).id),
+        { resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY, notes: 'confirmed' },
+        'tenant-ex',
+        'investigator-1',
+      );
+      const events = reconService.getEmittedReconEvents();
+      expect(events.some((e) => e.name === 'reconciliation.exception.resolved')).toBe(true);
+      const after = await reconService.getExceptions('CLM-EX-AUDIT', 'tenant-ex');
+      expect(after.every((e: { status: string }) => e.status !== 'Open')).toBe(true);
+      const afterDetail = await reconService.getCaseReconciliation('CLM-EX-AUDIT', 'tenant-ex');
+      expect(afterDetail.investigationStatus).toBe(InvestigationStatus.RESOLVED);
+    });
+
+    it('does not auto-post ExtraRemitLine resolved as UnpaidActivity in autonomous mode', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-EX-EXTRA-UNPAID',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-EX-EXTRA-UNPAID',
+          submittedActivities: [{ activityId: 'OK', code: '99213', netAed: 100 }],
+          lines: [
+            {
+              activityId: 'EXTRA-ONLY',
+              code: '99215',
+              netAed: 40,
+              paymentAmountAed: 40,
+            },
+            { activityId: 'OK', code: '99213', netAed: 100, paymentAmountAed: 100 },
+          ],
+        },
+        'tenant-extra-unpaid',
+      );
+      const detail = await reconService.getCaseReconciliation(
+        'CLM-EX-EXTRA-UNPAID',
+        'tenant-extra-unpaid',
+      );
+      const exceptions = (detail.exceptions as { id: string; kind: string; status: string }[]) ?? [];
+      const extra = exceptions.find(
+        (e) => e.kind === 'ExtraRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      expect(extra).toBeTruthy();
+      await reconService.resolveException(
+        'CLM-EX-EXTRA-UNPAID',
+        String(extra!.id),
+        { resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY, notes: 'confirmed' },
+        'tenant-extra-unpaid',
+        'investigator-1',
+      );
+      const after = await reconService.getCaseReconciliation(
+        'CLM-EX-EXTRA-UNPAID',
+        'tenant-extra-unpaid',
+      );
+      expect(after.postedAt).toBeNull();
+    });
+
+    it('routes UnpaidActivity missing remit line to Denials when gate clears', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-EX-UNPAID',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-EX-UNPAID',
+          submittedActivities: [
+            { activityId: 'BILLED-MISS', code: '99213', netAed: 200 },
+            { activityId: 'OK', code: '99214', netAed: 100 },
+          ],
+          lines: [{ activityId: 'OK', code: '99214', netAed: 100, paymentAmountAed: 100 }],
+        },
+        'tenant-unpaid',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-EX-UNPAID', 'tenant-unpaid');
+      const exceptions = (detail.exceptions as { id: string; kind: string; status: string }[]) ?? [];
+      const missing = exceptions.find(
+        (e) => e.kind === 'MissingRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      expect(missing).toBeTruthy();
+      const result = await reconService.resolveException(
+        'CLM-EX-UNPAID',
+        String(missing!.id),
+        { resolutionKind: 'UnpaidActivity' as unknown as ReconExceptionResolutionKind, notes: 'confirmed unpaid' },
+        'tenant-unpaid',
+        'investigator-1',
+      );
+      expect(result.denial_routed).toBe(true);
+      expect(result.variance?.amount_aed).toBe(200);
+      const after = await reconService.getCaseReconciliation('CLM-EX-UNPAID', 'tenant-unpaid');
+      expect(after.postedAt).toBeNull();
+    });
+
+    it('links Correlated missing remit line via ERA activity id before recompute', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-EX-CORR',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-EX-CORR',
+          submittedActivities: [{ activityId: 'A2', code: '99213', netAed: 200 }],
+          lines: [{ activityId: 'B9', code: '99213', netAed: 200, paymentAmountAed: 200 }],
+        },
+        'tenant-corr',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-EX-CORR', 'tenant-corr');
+      const exceptions = (detail.exceptions as { id: string; kind: string; status: string }[]) ?? [];
+      const missing = exceptions.find(
+        (e) => e.kind === 'MissingRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      expect(missing).toBeTruthy();
+      await reconService.resolveException(
+        'CLM-EX-CORR',
+        String(missing!.id),
+        {
+          resolutionKind: ReconExceptionResolutionKind.CORRELATED,
+          correlatedActivityId: 'B9',
+          notes: 'same service, different activity id',
+        },
+        'tenant-corr',
+        'investigator-1',
+      );
+      const after = await reconService.getCaseReconciliation('CLM-EX-CORR', 'tenant-corr');
+      const exAfter = await reconService.getExceptions('CLM-EX-CORR', 'tenant-corr');
+      expect(exAfter.every((e: { status: string }) => e.status !== 'Open' && e.status !== 'OPEN')).toBe(true);
+      expect(after.investigationStatus).toBe(InvestigationStatus.RESOLVED);
+      expect(Number(after.totalVariance.amount)).toBe(0);
+    });
+
+    it('requires correlatedActivityId for MissingRemitLine Correlated resolution', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.SHADOW);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-EX-CORR-REQ',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-EX-CORR-REQ',
+          submittedActivities: [{ activityId: 'A2', code: '99213', netAed: 200 }],
+          lines: [{ activityId: 'B9', code: '99213', netAed: 200, paymentAmountAed: 200 }],
+        },
+        'tenant-corr-req',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-EX-CORR-REQ', 'tenant-corr-req');
+      const exceptions = (detail.exceptions as { id: string; kind: string; status: string }[]) ?? [];
+      const missing = exceptions.find(
+        (e) => e.kind === 'MissingRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      expect(missing).toBeTruthy();
+      await expect(
+        reconService.resolveException(
+          'CLM-EX-CORR-REQ',
+          String(missing!.id),
+          { resolutionKind: ReconExceptionResolutionKind.CORRELATED, notes: 'no era id' },
+          'tenant-corr-req',
+          'investigator-1',
+        ),
+      ).rejects.toThrow(/correlatedActivityId/);
+    });
+
+    it('creates adjustment ledger entry when UnpaidActivity routes to Denials', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-LEDGER',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-LEDGER',
+          submittedActivities: [
+            { activityId: 'MISS', code: '99213', netAed: 150 },
+            { activityId: 'OK', code: '99214', netAed: 50 },
+          ],
+          lines: [{ activityId: 'OK', code: '99214', netAed: 50, paymentAmountAed: 50 }],
+        },
+        'tenant-ledger',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-LEDGER', 'tenant-ledger');
+      const missing = ((detail.exceptions as { id: string; kind: string; status: string }[]) ?? []).find(
+        (e) => e.kind === 'MissingRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      await reconService.resolveException(
+        'CLM-LEDGER',
+        String(missing!.id),
+        { resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY, notes: 'unpaid' },
+        'tenant-ledger',
+        'investigator-1',
+      );
+      const after = await reconService.getCaseReconciliation('CLM-LEDGER', 'tenant-ledger');
+      const expectations = (after as { adjustment_expectations?: unknown[] }).adjustment_expectations ?? [];
+      expect(expectations.length).toBe(1);
+      expect((expectations[0] as { activity_id: string }).activity_id).toBe('MISS');
+      expect((expectations[0] as { expected_aed: number }).expected_aed).toBe(150);
+    });
+
+    it('sets data issue hold on DataDiscrepancy and blocks post', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-DATA',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-DATA',
+          submittedActivities: [{ activityId: 'A1', code: '99213', netAed: 100 }],
+          lines: [
+            { activityId: 'A1', code: '99213', netAed: 100, paymentAmountAed: 100 },
+            { activityId: 'PHANTOM', code: '99215', netAed: 40, paymentAmountAed: 40 },
+          ],
+        },
+        'tenant-data',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-DATA', 'tenant-data');
+      const extra = ((detail.exceptions as { id: string; kind: string; status: string }[]) ?? []).find(
+        (e) => e.kind === 'ExtraRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      const result = await reconService.resolveException(
+        'CLM-DATA',
+        String(extra!.id),
+        { resolutionKind: ReconExceptionResolutionKind.DATA_DISCREPANCY, notes: 'bad era line' },
+        'tenant-data',
+        'investigator-1',
+      );
+      expect(result.data_issue_flag).toBe(true);
+      const after = await reconService.getCaseReconciliation('CLM-DATA', 'tenant-data');
+      expect((after as { dataIssueFlag?: boolean }).dataIssueFlag).toBe(true);
+      await expect(reconService.postPayment('CLM-DATA', {}, 'tenant-data')).rejects.toThrow(
+        /data issue hold/i,
+      );
+    });
+
+    it('applies exact supplemental payment on a later ERA to recover unpaid variance', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-SUP-1',
+          transactionReference: 'TX-SUP-1',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-SUP',
+          submittedActivities: [
+            { activityId: 'MISS', code: '99213', netAed: 200 },
+            { activityId: 'OK', code: '99214', netAed: 100 },
+          ],
+          lines: [{ activityId: 'OK', code: '99214', netAed: 100, paymentAmountAed: 100 }],
+        },
+        'tenant-sup',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-SUP', 'tenant-sup');
+      const missing = ((detail.exceptions as { id: string; kind: string; status: string }[]) ?? []).find(
+        (e) => e.kind === 'MissingRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      await reconService.resolveException(
+        'CLM-SUP',
+        String(missing!.id),
+        { resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY, notes: 'unpaid now' },
+        'tenant-sup',
+        'investigator-1',
+      );
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-SUP-2',
+          transactionReference: 'TX-SUP-2',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-SUP',
+          submittedActivities: [
+            { activityId: 'MISS', code: '99213', netAed: 200 },
+            { activityId: 'OK', code: '99214', netAed: 100 },
+          ],
+          lines: [{ activityId: '99999', code: '99213', netAed: 0, paymentAmountAed: 200 }],
+        },
+        'tenant-sup',
+      );
+      const after = await reconService.getCaseReconciliation('CLM-SUP', 'tenant-sup');
+      expect(after.variance_case?.status).toBe(VarianceStatus.RECOVERED);
+      expect(after.variance_case?.resolved_aed).toBe(200);
+      const expectations = (after as { adjustment_expectations?: { status: string; remaining_aed: number }[] })
+        .adjustment_expectations ?? [];
+      expect(expectations[0]?.status).toBe('CLOSED');
+      expect(expectations[0]?.remaining_aed).toBe(0);
+    });
+
+    it('detects overpayment when paid exceeds contracted on a matched line', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-OP-1',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-OP',
+          submittedActivities: [{ activityId: 'A1', code: '99213', netAed: 100 }],
+          lines: [{ activityId: 'A1', code: '99213', netAed: 100, paymentAmountAed: 120 }],
+        },
+        'tenant-op',
+      );
+      const after = await reconService.getCaseReconciliation('CLM-OP', 'tenant-op');
+      const cases = (after as { overpayment_cases?: { overpayment_aed: number; status: string }[] })
+        .overpayment_cases ?? [];
+      expect(cases.length).toBe(1);
+      expect(cases[0].overpayment_aed).toBe(20);
+      expect(cases[0].status).toBe(OverpaymentCaseStatus.OPEN);
+    });
+
+    it('allocates PLB credit to open unpaid ledger entry', async () => {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-PLB-1',
+          transactionReference: 'TX-PLB-1',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-PLB',
+          submittedActivities: [
+            { activityId: 'MISS', code: '99213', netAed: 80 },
+            { activityId: 'OK', code: '99214', netAed: 20 },
+          ],
+          lines: [{ activityId: 'OK', code: '99214', netAed: 20, paymentAmountAed: 20 }],
+        },
+        'tenant-plb',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-PLB', 'tenant-plb');
+      const missing = ((detail.exceptions as { id: string; kind: string; status: string }[]) ?? []).find(
+        (e) => e.kind === 'MissingRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      await reconService.resolveException(
+        'CLM-PLB',
+        String(missing!.id),
+        { resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY, notes: 'unpaid' },
+        'tenant-plb',
+        'investigator-1',
+      );
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-PLB-2',
+          transactionReference: 'TX-PLB-2',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-PLB',
+          submittedActivities: [
+            { activityId: 'MISS', code: '99213', netAed: 80 },
+            { activityId: 'OK', code: '99214', netAed: 20 },
+          ],
+          lines: [],
+          plbAdjustments: [{ reason: 'WO', amountAed: 80, claimRef: 'CLM-PLB' }],
+        },
+        'tenant-plb',
+      );
+      const after = await reconService.getCaseReconciliation('CLM-PLB', 'tenant-plb');
+      expect(after.variance_case?.status).toBe(VarianceStatus.RECOVERED);
+    });
+
+    it('stores pending cross-ERA match in Assist mode until human accept', async () => {
+      const prevDemo = process.env.DEMO_RUN_ENABLED;
+      process.env.DEMO_RUN_ENABLED = 'false';
+      try {
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.AUTONOMOUS);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-ASSIST-1',
+          transactionReference: 'TX-ASSIST-1',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-ASSIST',
+          submittedActivities: [
+            { activityId: 'MISS', code: '99213', netAed: 150 },
+            { activityId: 'OK', code: '99214', netAed: 50 },
+          ],
+          lines: [{ activityId: 'OK', code: '99214', netAed: 50, paymentAmountAed: 50 }],
+        },
+        'tenant-assist',
+      );
+      const detail = await reconService.getCaseReconciliation('CLM-ASSIST', 'tenant-assist');
+      const missing = ((detail.exceptions as { id: string; kind: string; status: string }[]) ?? []).find(
+        (e) => e.kind === 'MissingRemitLine' && (e.status === 'Open' || e.status === 'OPEN'),
+      );
+      await reconService.resolveException(
+        'CLM-ASSIST',
+        String(missing!.id),
+        { resolutionKind: ReconExceptionResolutionKind.UNPAID_ACTIVITY, notes: 'unpaid' },
+        'tenant-assist',
+        'investigator-1',
+      );
+
+      resolveAgentModeSpy.mockResolvedValue(AgentMode.ASSIST);
+      await reconService.ingestRemittance(
+        {
+          paymentReference: 'BT-ASSIST-2',
+          transactionReference: 'TX-ASSIST-2',
+          allowSyntheticClaim: true,
+          claimRef: 'CLM-ASSIST',
+          submittedActivities: [
+            { activityId: 'MISS', code: '99213', netAed: 150 },
+            { activityId: 'OK', code: '99214', netAed: 50 },
+          ],
+          lines: [{ activityId: '99999', code: '99213', netAed: 0, paymentAmountAed: 150 }],
+        },
+        'tenant-assist',
+      );
+      const pending = await reconService.getCaseReconciliation('CLM-ASSIST', 'tenant-assist');
+      const suggestions =
+        (pending as { pending_cross_era_matches?: { id: string; payment_aed: number }[] })
+          .pending_cross_era_matches ?? [];
+      expect(suggestions.length).toBe(1);
+      expect(suggestions[0].payment_aed).toBe(150);
+      expect(pending.variance_case?.status).toBe(VarianceStatus.INVESTIGATING);
+
+      await reconService.reviewCrossEraSuggestion(
+        'CLM-ASSIST',
+        { suggestionId: suggestions[0].id, decision: 'accept' },
+        'tenant-assist',
+        'reviewer-1',
+      );
+      const after = await reconService.getCaseReconciliation('CLM-ASSIST', 'tenant-assist');
+      expect(after.variance_case?.status).toBe(VarianceStatus.RECOVERED);
+      } finally {
+        if (prevDemo === undefined) delete process.env.DEMO_RUN_ENABLED;
+        else process.env.DEMO_RUN_ENABLED = prevDemo;
+      }
     });
   });
 

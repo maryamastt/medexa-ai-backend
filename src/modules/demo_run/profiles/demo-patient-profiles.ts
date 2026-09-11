@@ -71,7 +71,7 @@ export const DEMO_PATIENT_PROFILES: readonly DemoPatientProfile[] = [
       docReady: false,
       missingDocLabels: ['Clinical notes'],
     },
-    remittanceKnobSets: [{ payRatio: 0.85 }, { payRatio: 1.0 }],
+    remittanceKnobSets: [{ payRatio: 0.85, denialCode: 'PRCE-002' }, { payRatio: 1.0 }],
   },
   {
     key: 'DEMO-3',
@@ -113,7 +113,11 @@ export const DEMO_PATIENT_PROFILES: readonly DemoPatientProfile[] = [
       billedUnits: 2,
       authorizedUnits: 1,
     },
-    remittanceKnobSets: [{ payRatio: 0.6 }, { payRatio: 0.6 }, { payRatio: 1.0 }],
+    remittanceKnobSets: [
+      { payRatio: 0.6, denialCode: 'CO-151' },
+      { payRatio: 0.6, denialCode: 'CO-151' },
+      { payRatio: 1.0 },
+    ],
   },
 ] as const;
 

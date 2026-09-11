@@ -97,9 +97,6 @@ export class CreateEncounterDto {
   @IsUUID()
   patientId!: string;
 
-  @IsUUID()
-  visitId!: string;
-
   @IsOptional()
   @IsUUID()
   coverageId?: string;

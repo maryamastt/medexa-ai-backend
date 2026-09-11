@@ -1,13 +1,14 @@
 import { Decimal } from '@prisma/client/runtime/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
-  CaseStatus,
+  CaseSubmissionStatus,
   ClaimSubmissionStatus,
   DiagnosisType,
   EligibilityOutcome,
   PrismaClient,
   ScrubSeverity,
 } from '@prisma/client';
+import { CaseStatus } from '../../common/enums';
 import { Pool } from 'pg';
 import { ClaimAssemblyService } from './services/claim-assembly.service';
 import { BrvrScrubService } from './services/brvr-scrub.service';
@@ -110,6 +111,7 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
           emiratesIdEnc: Buffer.from('784-1990-1111111-1'),
           emiratesIdHash: `eid-${suffix}`,
           fullNameEnc: Buffer.from('Integration Patient'),
+          source: 'TEST',
         },
       });
 
@@ -117,6 +119,8 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
         data: {
           tenantId,
           patientId: patient.id,
+          facilityId: 'DHA-F-0009999',
+          clinicianId: 'DHA-P-1234567',
           startAt: new Date(),
         },
       });
@@ -142,6 +146,7 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
           memberId: `MEM-${suffix}`,
           memberIdEnc: Buffer.from(`MEM-${suffix}`),
           memberIdHash: `member-${suffix}`,
+          status: 'ACTIVE',
         },
       });
 
@@ -172,6 +177,7 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
           agentExplanation: 'Integration fixture',
           slaMinutesRemaining: 120,
           status: CaseStatus.Approved,
+          submissionStatus: CaseSubmissionStatus.Ready,
         },
       });
       caseId = kase.id;
@@ -190,8 +196,8 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
 
       await prisma.dictCpt.upsert({
         where: { code: '99213' },
-        create: { code: '99213', description: 'Office visit' },
-        update: {},
+        create: { code: '99213', description: 'Office visit', active: true },
+        update: { active: true },
       });
       await prisma.serviceLine.create({
         data: {
@@ -313,6 +319,8 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
         consultationNoteId: (
           await prisma.consultationNote.findFirstOrThrow({ where: { tenantId } })
         ).id,
+        coverageId: (await prisma.coverage.findFirstOrThrow({ where: { tenantId } })).id,
+        patientId: (await prisma.patient.findFirstOrThrow({ where: { tenantId } })).id,
         serviceSummary: 'Pending integration claim',
         riskLevel: 'LOW',
         readinessScore: 0,
@@ -320,6 +328,7 @@ describe('WP-71 / WP-72 integration (optional DB)', () => {
         agentExplanation: 'Pending reviewer approval',
         slaMinutesRemaining: 120,
         status: CaseStatus.Pending,
+        submissionStatus: CaseSubmissionStatus.NotReady,
       },
     });
     await expect(

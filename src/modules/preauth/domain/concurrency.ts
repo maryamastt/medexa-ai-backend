@@ -24,12 +24,21 @@
  * second, differently-shaped concurrency token on a neighbouring resource is a
  * defect waiting for a client to guess wrong. One pattern, mirrored.
  *
- * ── Why absent If-Match is permitted ───────────────────────────────────────
- * These routes are already live and already called. Making the header mandatory
- * would 400 every existing caller on deploy — a breaking change to other work
- * packages' clients, which is exactly what this sprint may not do. So: absent is
- * accepted and behaves as before; present is *honoured strictly*. That is purely
- * additive, and the compare-and-swap protects the row either way.
+ * ── Where absent If-Match is permitted, and where it is not ────────────────
+ * API Spec §3.7 requires the header on review-gated actions and answers 428
+ * without it. That is now enforced — but only on the spec-canonical surface
+ * (`/orders/{id}/authorization/*`), via `requirePrecondition` below.
+ *
+ * The legacy `/preauth/*` alias still accepts its absence, because the live
+ * frontend reviews without the header today (`lib/api/preauth.ts`,
+ * `reviewPreauth`). Requiring it there would 428 every review in the product on
+ * deploy and stall the human-in-the-loop gate — breaking the one path the SOW
+ * says must never be blocked, in the name of conforming to a contract about not
+ * losing decisions. The alias therefore keeps the old behaviour: absent is
+ * accepted, present is honoured strictly.
+ *
+ * Both surfaces share the compare-and-swap, so no write is lost either way. The
+ * header changes whether the loser of a race is *told*, not whether they lose.
  */
 
 /** The ETag value to return for a given row version. */
@@ -41,6 +50,30 @@ export function formatETag(version: number): string {
 export class MalformedIfMatchError extends Error {
   constructor(readonly raw: string) {
     super(`Invalid If-Match value: ${raw}`);
+  }
+}
+
+/**
+ * Raised when a route that *requires* a precondition was called without one;
+ * mapped to 428 `PRECONDITION_REQUIRED` by the caller.
+ *
+ * API Spec §3.7: *"Updates on review-gated resources (approve/override/escalate)
+ * must send If-Match; omitting it returns 428 … Two reviewers must never
+ * silently overwrite each other's decision on the same case."*
+ *
+ * The compare-and-swap already prevents the lost write, so this is not the
+ * safety mechanism — it is the *diagnosis*. Without the header the loser of a
+ * race is told "the resource moved" only if they happened to state a version;
+ * with it required, a client that never read the row before deciding is refused
+ * up front, which is the difference between a reviewer learning they acted on
+ * stale text and a reviewer never finding out.
+ */
+export class PreconditionRequiredError extends Error {
+  constructor(readonly resource: string) {
+    super(
+      `If-Match is required on ${resource}: read the current version and send it, ` +
+        `so a decision cannot be recorded against a representation that has moved.`,
+    );
   }
 }
 
@@ -137,4 +170,32 @@ export function isCasLoss(err: unknown): boolean {
     err !== null &&
     (err as { code?: unknown }).code === 'P2025'
   );
+}
+
+/**
+ * Assert that a caller stated a precondition, for routes that demand one.
+ *
+ * Separate from `reconcilePrecondition` rather than a flag on it, because the
+ * two surfaces genuinely differ and the difference is deliberate:
+ *
+ *   · The spec-canonical routes (`/orders/{id}/authorization/*`) require
+ *     `If-Match` and answer 428 without it, exactly as §3.7 states.
+ *   · The legacy `/preauth/*` alias does not, because the live frontend calls
+ *     `POST /preauth/orders/{id}/review` without the header today. Requiring it
+ *     there would 428 every review in the product on deploy — breaking the
+ *     human-in-the-loop gate, which is the one path the SOW says must never be
+ *     bypassed or blocked by our own tooling.
+ *
+ * So the contract is met on the surface that advertises it, and the alias keeps
+ * working until its clients send the header. Both surfaces share the same
+ * compare-and-swap underneath, so neither can lose a write either way.
+ */
+export function requirePrecondition(
+  resource: string,
+  ifMatch?: string | null,
+  expectedVersion?: number | null,
+): number {
+  const reconciled = reconcilePrecondition(ifMatch, expectedVersion);
+  if (reconciled == null) throw new PreconditionRequiredError(resource);
+  return reconciled;
 }

@@ -1,6 +1,6 @@
 import {
-  Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn,
-  Unique, UpdateDateColumn,
+  Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn,
+  Unique,
 } from 'typeorm';
 import { Coverage } from '../../encounters/entities/coverage.entity';
 import { Visit } from '../../encounters/entities/visit.entity';
@@ -10,7 +10,7 @@ import { EligibilityOutcome, EligibilityProcessingStatus, EligibilityScoreFactor
 @Unique('uniq_eligibility_visit_idempotency', ['visitId', 'idempotencyKey'])
 @Index(['tenantId', 'visitId', 'isCurrent', 'createdAt'])
 export class EligibilityCheck {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryColumn('uuid')
   id: string;
 
   @Column({ name: 'tenant_id', type: 'uuid' })
@@ -126,7 +126,7 @@ export class EligibilityCheck {
   @Column({ name: 'is_current', default: true })
   isCurrent: boolean;
 
-  @Column({ name: 'resolved_by_id', type: 'uuid', nullable: true })
+  @Column({ name: 'resolved_by', type: 'uuid', nullable: true })
   resolvedBy: string | null;
 
   @Column({ name: 'resolution_note', type: 'text', default: '' })
@@ -138,9 +138,15 @@ export class EligibilityCheck {
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt: Date | null;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @Column({ name: 'created_by', type: 'varchar', length: 128 })
+  createdBy: string;
+
+  @Column({ name: 'updated_by', type: 'varchar', length: 128 })
+  updatedBy: string;
+
+  @Column({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
-  @UpdateDateColumn({ name: 'updated_at' })
+  @Column({ name: 'updated_at', type: 'timestamptz' })
   updatedAt: Date;
 }

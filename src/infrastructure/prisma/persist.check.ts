@@ -53,6 +53,9 @@ async function main() {
           id: DEV_TENANT_UUID,
           name: 'Dev Tenant',
           slug: `tenant-${DEV_TENANT_UUID.slice(0, 8)}`,
+          status: 'ACTIVE',
+          region: 'me-central-1',
+          settings: {},
         },
         update: {},
       });

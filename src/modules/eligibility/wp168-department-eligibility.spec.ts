@@ -92,9 +92,12 @@ describe('WP-168 department-scoped Eligibility', () => {
     const physio = await fixture.service.run('tenant-a', 'visit-physio', fixture.user, 'eligible');
     const resolved = await fixture.service.resolve(
       'tenant-a', 'visit-ortho', ambiguous.candidates[0].id, fixture.user, 'Ortho match',
+      ambiguous.id,
     );
     expect(resolved.outcome).toBe(EligibilityOutcome.ELIGIBLE);
-    expect(resolved.id).toBe(ambiguous.id);
+    expect(resolved.id).not.toBe(ambiguous.id);
+    expect((await fixture.service.history('tenant-a', 'visit-ortho')).map((row) => row.id))
+      .toEqual([resolved.id, ambiguous.id]);
     expect((await fixture.service.current('tenant-a', 'visit-physio')).id).toBe(physio.id);
     expect((await fixture.service.current('tenant-a', 'visit-physio')).outcome).toBe(EligibilityOutcome.ELIGIBLE);
   });
