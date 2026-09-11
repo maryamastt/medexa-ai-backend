@@ -1,3 +1,4 @@
+import { RCM_SEED_PREREQUISITES } from './rcm-seed-required-schema';
 import {
   formatRemediationReport,
   runLiveDemoRemediation,
@@ -11,11 +12,13 @@ import {
   LIVE_AURORA_OBJECT_COUNT,
   LIVE_AURORA_UNIQUE_INDEXES,
   MEASURED_MINUTES_OBJECT,
+  compileLiveAuroraRepairStatements,
   type DriftObjectResult,
   type LiveAuroraDriftReport,
 } from './live-aurora-drift';
 import { APPEAL_DRAFT_CONVERSION_DDL, ddlHash, repairDefinitionFor } from './live-demo-schema';
 import { RCM_SCHEMA_CONTRACTS } from './rcm-seed-schema';
+import { PROVENANCE_UUID_GUARD_DDL, PROVENANCE_UUID_MIGRATION } from './provenance-uuid-repair';
 import type { LiveDemoDataInspection } from '../modules/demo_run/live-demo-data.bootstrap';
 
 const expression = `CASE
@@ -64,6 +67,7 @@ function schema(
     ...LIVE_AURORA_UNIQUE_INDEXES.map((entry) => entry.object),
     MEASURED_MINUTES_OBJECT,
     ...RCM_SCHEMA_CONTRACTS.map((c) => c.object),
+    ...RCM_SEED_PREREQUISITES.map((c) => c.object),
   ];
   return {
     expectedObjectCount: LIVE_AURORA_OBJECT_COUNT,
@@ -309,5 +313,51 @@ describe('canonical appeal conversion DDL execution', () => {
     const tx = { $executeRaw: jest.fn().mockResolvedValueOnce(0).mockRejectedValueOnce(new Error('cast failed')) };
     await expect(executeLiveAuroraSchemaRepairs(tx as never, [conversion()])).rejects.toThrow('cast failed');
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('actual compiled provenance DDL dispatch inside the outer transaction', () => {
+  it('propagates a dependent FK failure after conversion/index and never commits or continues to later RLS DDL', async () => {
+    const conversion = { ...result('provenance.model_invocation_id', 'MISMATCHED_SAFE_REPAIR'),
+      sourceMigration: PROVENANCE_UUID_MIGRATION, repairDdlHash: ddlHash(PROVENANCE_UUID_GUARD_DDL) };
+    const repairs = [conversion,
+      result('index:provenance.provenance_model_invocation_id_idx', 'MISSING_SAFE_ADDITIVE'),
+      result('fk:provenance.provenance_model_invocation_id_fkey', 'MISSING_SAFE_ADDITIVE'),
+      result('security:provenance.tenant_isolation', 'MISSING_SAFE_ADDITIVE')];
+    const compiled = compileLiveAuroraRepairStatements(repairs);
+    const failedAt = compiled.findIndex((sql) => sql.includes('ADD CONSTRAINT "provenance_model_invocation_id_fkey"'));
+    const commands: string[] = [];
+    const tx = { $executeRaw: jest.fn(async (query: { sql: string }) => {
+      commands.push(query.sql);
+      if (query.sql === compiled[failedAt]) throw new Error('dependent FK rejected');
+      return 0;
+    }) };
+    await expect(executeLiveAuroraSchemaRepairs(tx as never, repairs)).rejects.toThrow('dependent FK rejected');
+    expect(commands).toEqual(['SET LOCAL search_path = public', ...compiled.slice(0, failedAt + 1)]);
+    expect(commands).toContain(PROVENANCE_UUID_GUARD_DDL);
+    expect(commands.some((sql) => /^\s*(?:BEGIN|COMMIT|ROLLBACK)\s*;?\s*$/i.test(sql))).toBe(false);
+    expect(commands.some((sql) => sql.includes('ENABLE ROW LEVEL SECURITY'))).toBe(false);
+    // Actual rollback of this later-failure case is covered by the opt-in real
+    // PostgreSQL suite, not claimed from this SQL-dispatch mock.
+  });
+});
+
+describe('task 64 proven repairs with one known blocked key', () => {
+  const security = RCM_SCHEMA_CONTRACTS.filter((c) => c.kind === 'security').map((c) => c.object);
+  it('permits all eight proven RLS additions plus safe provenance dependencies while leaving rule_version blocked', async () => {
+    const repairs = [...security, 'provenance.model_invocation_id', 'index:provenance.provenance_model_invocation_id_idx', 'fk:provenance.provenance_model_invocation_id_fkey'];
+    const { dependencies } = fixture(repairs);
+    const report = await runLiveDemoRemediation(dependencies, { apply: true });
+    expect(report.failureCode).toBeNull();
+    expect(report.blockedObjects).toEqual([KNOWN_BLOCKED_RULE_VERSION_OBJECT]);
+    expect(report.repairedObjects).toEqual(['provenance.model_invocation_id', 'index:provenance.provenance_model_invocation_id_idx', 'fk:provenance.provenance_model_invocation_id_fkey', ...security]);
+  });
+  it('never skips the three provenance blockers to apply otherwise safe RLS repairs', async () => {
+    const { dependencies, state } = fixture(security);
+    state.currentSchema = schema(security, { unexpectedUnsafe: ['provenance.model_invocation_id',
+      'index:provenance.provenance_model_invocation_id_idx', 'fk:provenance.provenance_model_invocation_id_fkey'] });
+    const report = await runLiveDemoRemediation(dependencies, { apply: true });
+    expect(report.failureCode).toBe('SCHEMA_OBJECT_UNSAFE_TO_REPAIR');
+    expect(dependencies.applyTransaction).not.toHaveBeenCalled();
   });
 });

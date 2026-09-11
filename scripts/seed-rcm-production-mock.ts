@@ -172,6 +172,8 @@ const FIELD_ALIASES: Record<string, string> = {
   eclVrId: 'ecl_vr_id',
   // common
   payerCode: 'payer_code',
+  // ServiceOrder — old fixture used shortened key
+  authRequestId: 'authorization_request_id',
 };
 
 function camelToSnake(key: string): string {

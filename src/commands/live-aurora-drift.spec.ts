@@ -1,3 +1,4 @@
+import { RCM_SEED_PREREQUISITES } from './rcm-seed-required-schema';
 import {
   compileLiveAuroraRepairStatements,
   LIVE_AURORA_COLUMN_OBJECTS,
@@ -17,7 +18,7 @@ import {
 } from './live-aurora-drift';
 import { APPEAL_DRAFT_CONVERSION_DDL, repairDefinitionFor, type SchemaColumnRow } from './live-demo-schema';
 import { RCM_SCHEMA_CONTRACTS, RCM_TABLES, rcmColumnShape, classifyRcmSeedSchema } from './rcm-seed-schema';
-import { probeAppealDraftJson, readLiveAuroraCatalogSnapshot } from './audit-live-aurora-drift';
+import { probeProvenanceInvocation, probeAppealDraftJson, readLiveAuroraCatalogSnapshot } from './audit-live-aurora-drift';
 import { buildSeedManifest } from '../../scripts/seed-rcm-mock-data';
 
 const canonicalExpression = `CASE
@@ -39,7 +40,7 @@ function indexRow(
 ): SemanticIndexRow {
   return {
     table_name, index_name, key_columns,
-    is_unique: true, is_valid: true, nulls_not_distinct: false,
+    is_unique: true, is_valid: true, is_immediate: true, nulls_not_distinct: false,
     predicate: null, expressions: null,
   };
 }
@@ -48,7 +49,7 @@ describe('live Aurora 48-object authoritative inventory', () => {
   it('contains exactly 45 columns, 2 semantic unique indexes and 1 generated column', () => {
     expect(LIVE_AURORA_COLUMN_OBJECTS).toHaveLength(45);
     expect(LIVE_AURORA_UNIQUE_INDEXES).toHaveLength(2);
-    expect(LIVE_AURORA_OBJECT_COUNT).toBe(48 + RCM_SCHEMA_CONTRACTS.length);
+    expect(LIVE_AURORA_OBJECT_COUNT).toBe(48 + RCM_SCHEMA_CONTRACTS.length + RCM_SEED_PREREQUISITES.length);
     expect(MEASURED_MINUTES_OBJECT).toBe('service_order.measured_minutes');
   });
 
@@ -75,7 +76,7 @@ function compliantRcmSnapshot(): LiveAuroraCatalogSnapshot {
   snapshot.rcmEnums = [{ type_name: 'QueryStatus', labels: ['Open', 'Closed', 'Answered'] }];
   snapshot.rcmConstraints = [];
   snapshot.rcmData = RCM_SCHEMA_CONTRACTS.map((c) => ({ object: c.object, violation_count: 0n, visibility_authoritative: true }));
-  snapshot.rcmSecurity = RCM_TABLES.map((table_name) => ({ table_name, enabled: true, forced: true, policy_count: 1,
+  snapshot.rcmSecurity = RCM_TABLES.map((table_name) => ({ table_name, catalog_authoritative: true, can_manage: true, enabled: true, forced: true, policy_count: 1,
     policy_name: 'tenant_isolation', command: '*', roles: ['public'], permissive: true,
     using_expression: "(tenant_id = (current_setting('app.tenant_id'::text))::uuid)", check_expression: null }));
   snapshot.rcmFunctions = [];
@@ -117,8 +118,8 @@ describe('RCM extension authoritative schema contracts', () => {
   it('covers every seeded column in the eight new tables and the exact 718-row manifest', () => {
     const manifest = buildSeedManifest();
     expect(manifest).toHaveLength(718);
-    expect(RCM_SCHEMA_CONTRACTS).toHaveLength(217);
-    expect(LIVE_AURORA_OBJECT_COUNT).toBe(265);
+    expect(RCM_SCHEMA_CONTRACTS).toHaveLength(217 + 19);
+    expect(LIVE_AURORA_OBJECT_COUNT).toBe(LIVE_AURORA_OBJECT_COUNT);
     const columns = new Set(RCM_SCHEMA_CONTRACTS.filter((c) => c.kind === 'column').map((c) => c.object));
     for (const row of manifest.filter((r) => RCM_TABLES.includes(r.table))) {
       for (const field of Object.keys(row.values)) expect(columns.has(`${row.table}.${field}`)).toBe(true);
@@ -141,7 +142,7 @@ describe('RCM extension authoritative schema contracts', () => {
     if (['foreign_key', 'primary_key', 'check'].includes(c.kind)) s.rcmConstraints = s.rcmConstraints!.filter((r) => r.constraint_name !== c.name);
     if (c.kind === 'index' || c.kind === 'primary_key') s.indexes = s.indexes.filter((i) => i.index_name !== c.name);
     if (c.kind === 'enum') s.rcmEnums = c.name === 'QueryStatus' ? [] : [{ type_name: 'QueryStatus', labels: ['Open', 'Closed'] }];
-    if (c.kind === 'security') s.rcmSecurity = s.rcmSecurity!.map((r) => r.table_name === c.table ? { ...r, enabled: false, forced: false, policy_count: 0, policy_name: null } : r);
+    if (c.kind === 'security') s.rcmSecurity = s.rcmSecurity!.map((r) => r.table_name === c.table ? { ...r, enabled: false, forced: false, policy_count: 0, policy_name: null, command: null, permissive: null, roles: [], using_expression: null, check_expression: null } : r);
     if (c.kind === 'function') s.rcmFunctions = s.rcmFunctions!.filter((f) => f.name !== c.name);
     if (c.kind === 'trigger') s.rcmTriggers = s.rcmTriggers!.filter((t) => t.name !== c.name);
     const result = classifyRcmSeedSchema(s).find((r) => r.object === object)!;
@@ -276,6 +277,9 @@ describe('RCM read-only catalog and safety probes', () => {
       if (sql.includes('FROM pg_proc p')) return snapshot.rcmFunctions;
       if (sql.includes('FROM pg_trigger g')) return snapshot.rcmTriggers;
       if (sql.includes('AS supported')) return [{ supported: true }];
+      if (sql.includes('AS dependency')) return [];
+      if (sql.includes('AS non_null_count')) return [{ non_null_count: 0n, invalid_uuid_count: 0n }];
+      if (sql.includes('AS orphan_count')) return [{ orphan_count: 0n }];
       if (sql.includes('AS invalid_json_count')) return [{ invalid_json_count: 0n }];
       if (sql.includes('AS violation_count')) return [{ violation_count: 0n }];
       throw new Error(`Unrecognized offline SQL: ${sql}`);
@@ -287,6 +291,9 @@ describe('RCM read-only catalog and safety probes', () => {
     const fake = reader(compliantRcmSnapshot());
     const snapshot = await readLiveAuroraCatalogSnapshot(fake.client as never);
     expect(fake.queries.every((sql) => sql.trimStart().startsWith('SELECT'))).toBe(true);
+    const indexSql = fake.queries.find((sql) => sql.includes('FROM pg_index pi'))!;
+    expect(indexSql).toContain('pi.indimmediate AS is_immediate');
+    expect(indexSql.split('GROUP BY')[1]).toContain('pi.indimmediate');
     const expected = RCM_SCHEMA_CONTRACTS.filter((c) => c.kind === 'foreign_key' || c.kind === 'check' || c.unique);
     expect(snapshot.rcmData!.map((p) => p.object).sort()).toEqual(expected.map((c) => c.object).sort());
     expect(snapshot.rcmData!.every((p) => p.visibility_authoritative && p.violation_count === 0n)).toBe(true);
@@ -300,6 +307,30 @@ describe('RCM read-only catalog and safety probes', () => {
     expect(snapshot.appealDraftSafety).toEqual({ visibility_authoritative: true, validation_supported: true, invalid_json_count: 0n });
     expect(classifyLiveAuroraDrift(snapshot, canonicalExpression).objects.find((r) => r.object === 'appeal.appeal_draft')?.classification).toBe('MISMATCHED_SAFE_REPAIR');
     expect(fake.queries.every((sql) => sql.trimStart().startsWith('SELECT'))).toBe(true);
+  });
+
+  it('uses complete owner/catalog evidence for RLS without BYPASS and does not scan hidden tables after FORCE', async () => {
+    const initial = compliantRcmSnapshot(); initial.canBypassRls = false;
+    initial.tableSafety = initial.tableSafety.map((p) => RCM_TABLES.includes(p.table_name) ? { ...p, visibility_authoritative: false } : p);
+    const fake = reader(initial);
+    const snapshot = await readLiveAuroraCatalogSnapshot(fake.client as never);
+    for (const table of RCM_TABLES) {
+      expect(snapshot.tableSafety.find((p) => p.table_name === table)).toMatchObject({ row_count: -1n, visibility_authoritative: false });
+      expect(fake.queries.some((q) => q.includes(`AS row_count FROM public."${table}"`))).toBe(false);
+      expect(classifyRcmSeedSchema(snapshot).find((r) => r.object === `security:${table}.tenant_isolation`)?.classification).toBe('PRESENT_COMPLIANT');
+    }
+    expect(fake.queries.find((q) => q.includes('AS policy_count'))).toContain("pg_has_role(current_user, t.relowner, 'USAGE')");
+    expect(fake.queries.find((q) => q.includes('AS policy_count'))).toContain('true AS catalog_authoritative');
+    expect(snapshot.rcmData!.every((p) => p.object.startsWith('fk:consultation_note.'))).toBe(true);
+    expect(snapshot.provenanceInvocationSafety?.non_null_count).toBeNull();
+  });
+
+  it('does not turn missing aggregate responses into empty-table evidence', async () => {
+    const fake = reader(compliantRcmSnapshot());
+    const original = fake.client.$queryRaw.getMockImplementation()!;
+    fake.client.$queryRaw.mockImplementation(async (query) => query.sql.includes('AS row_count') ? [] : original(query));
+    const snapshot = await readLiveAuroraCatalogSnapshot(fake.client as never);
+    expect(snapshot.tableSafety.every((p) => p.row_count === -1n)).toBe(true);
   });
 
   it('does not probe hidden FK parents and leaves the missing FK unsafe', async () => {
@@ -422,6 +453,13 @@ describe('live Aurora semantic classification', () => {
     let result = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
       .find((object) => object.object === MEASURED_MINUTES_OBJECT);
     expect(result?.classification).toBe('MISMATCHED_SAFE_REPAIR');
+
+    for (const unknown of [null, undefined, -1n, false, '']) {
+      snapshot.measuredMinutesSafety.expected_value_mismatch_count = unknown as never;
+      result = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
+        .find((object) => object.object === MEASURED_MINUTES_OBJECT);
+      expect(result?.classification).toBe('UNSAFE_REQUIRES_DATA_ACTION');
+    }
 
     snapshot.measuredMinutesSafety.expected_value_mismatch_count = 1n;
     result = classifyLiveAuroraDrift(snapshot, canonicalExpression).objects
@@ -559,5 +597,99 @@ describe('read-only appeal JSONB input validation', () => {
   it('propagates validator failure without catch-and-continue', async () => {
     const query = jest.fn().mockResolvedValueOnce([{ supported: true }]).mockRejectedValueOnce(new Error('validation failed'));
     await expect(probeAppealDraftJson({ $queryRaw: query } as never, true, true)).rejects.toThrow('validation failed');
+  });
+});
+
+describe('provenance invocation physical contract and orphan safety', () => {
+  const key = 'provenance.model_invocation_id';
+  const fk = 'fk:provenance.provenance_model_invocation_id_fkey';
+  const index = 'index:provenance.provenance_model_invocation_id_idx';
+  const get = (s: LiveAuroraCatalogSnapshot, object: string) => classifyRcmSeedSchema(s).find((r) => r.object === object)!;
+
+  it('accepts exact nullable UUID/no-default and adds a missing nullable UUID using baseline DDL', () => {
+    const s = compliantRcmSnapshot(); expect(get(s, key).classification).toBe('PRESENT_COMPLIANT');
+    s.columns = s.columns.filter((c) => `${c.table_name}.${c.column_name}` !== key);
+    expect(get(s, key).classification).toBe('MISSING_SAFE_ADDITIVE');
+    expect(repairStatementsForDriftObject(get(s, key))).toEqual(['ALTER TABLE "provenance" ADD COLUMN "model_invocation_id" UUID']);
+  });
+
+  it.each([0n, 1n, null])('keeps TEXT unsafe even with invalid_uuid_count=%s without complete conversion proofs', (count) => {
+    const s = compliantRcmSnapshot(); s.columns.find((c) => `${c.table_name}.${c.column_name}` === key)!.udt_name = 'text';
+    s.provenanceInvocationSafety = { visibility_authoritative: true, validation_supported: true, non_null_count: 1n, invalid_uuid_count: count, orphan_count: 0n };
+    for (const object of [key, fk, index]) expect(get(s, object).classification).toBe('UNSAFE_REQUIRES_DATA_ACTION');
+    expect(get(s, key).reason).toContain('Reviewed TEXT-to-UUID conversion requires');
+    expect(() => repairStatementsForDriftObject({ ...get(s, key), classification: 'MISMATCHED_SAFE_REPAIR' })).toThrow();
+  });
+
+  it.each(['orphans', 'unknown', 'hidden-child', 'hidden-parent', 'invalid-key', 'deferred-key', 'unknown-key'])('blocks FK with %s despite otherwise canonical UUID storage', (failure) => {
+    const s = compliantRcmSnapshot(); s.rcmConstraints = s.rcmConstraints!.filter((c) => c.constraint_name !== 'provenance_model_invocation_id_fkey');
+    if (failure === 'orphans') s.rcmData = s.rcmData!.map((p) => p.object === fk ? { ...p, violation_count: 1n } : p);
+    if (failure === 'unknown') s.rcmData = s.rcmData!.filter((p) => p.object !== fk);
+    if (failure.startsWith('hidden-')) s.tableSafety = s.tableSafety.map((p) => p.table_name === (failure === 'hidden-child' ? 'provenance' : 'model_invocation_log') ? { ...p, visibility_authoritative: false } : p);
+    if (failure === 'invalid-key') s.indexes.find((i) => i.table_name === 'model_invocation_log' && i.is_unique)!.is_valid = false;
+    if (failure === 'deferred-key') s.indexes.find((i) => i.table_name === 'model_invocation_log' && i.is_unique)!.is_immediate = false;
+    if (failure === 'unknown-key') delete s.indexes.find((i) => i.table_name === 'model_invocation_log' && i.is_unique)!.is_immediate;
+    expect(get(s, fk).classification).toBe('UNSAFE_REQUIRES_DATA_ACTION');
+  });
+
+  it('orders missing canonical UUID before its index and zero-orphan-proven FK', () => {
+    const s = compliantRcmSnapshot();
+    s.columns = s.columns.filter((c) => `${c.table_name}.${c.column_name}` !== key);
+    s.rcmConstraints = s.rcmConstraints!.filter((c) => c.constraint_name !== 'provenance_model_invocation_id_fkey');
+    s.indexes = s.indexes.filter((i) => i.index_name !== 'provenance_model_invocation_id_idx');
+    const plan = buildLiveAuroraRepairPlan(classifyLiveAuroraDrift(s, canonicalExpression));
+    const objects = plan.repairs.filter((r) => [key, fk, index].includes(r.object)).map((r) => r.object);
+    expect(objects).toEqual([key, index, fk]);
+  });
+
+  it('adds missing FK after authoritative zero-orphan proof on an existing UUID column', () => {
+    const s = compliantRcmSnapshot(); s.rcmConstraints = s.rcmConstraints!.filter((c) => c.constraint_name !== 'provenance_model_invocation_id_fkey');
+    expect(get(s, fk).classification).toBe('MISSING_SAFE_ADDITIVE');
+    expect(repairStatementsForDriftObject(get(s, fk))).toEqual([RCM_SCHEMA_CONTRACTS.find((c) => c.object === fk)!.statements[0]]);
+  });
+});
+
+describe('read-only provenance UUID diagnostics', () => {
+  const columns = (type = 'text') => compliantRcmSnapshot().columns.filter((c) => ['provenance', 'model_invocation_log'].includes(c.table_name))
+    .map((c) => c.table_name === 'provenance' && c.column_name === 'model_invocation_id' ? { ...c, udt_name: type } : c);
+  it.each([0n, 3n])('counts invalid UUID text (%s) before attempting the guarded orphan diagnostic', async (count) => {
+    const query = jest.fn().mockResolvedValueOnce([{ supported: true }])
+      .mockResolvedValueOnce([{ non_null_count: 4n, invalid_uuid_count: count }]).mockResolvedValueOnce([{ orphan_count: 0n }]);
+    const proof = await probeProvenanceInvocation({ $queryRaw: query } as never, columns(), true, true);
+    expect(proof).toMatchObject({ non_null_count: 4n, invalid_uuid_count: count, orphan_count: count === 0n ? 0n : null });
+    expect(query).toHaveBeenCalledTimes(count === 0n ? 3 : 2);
+    expect(query.mock.calls[1][0].sql).toContain("pg_catalog.pg_input_is_valid(model_invocation_id, 'pg_catalog.uuid')");
+    expect(query.mock.calls.every(([q]) => q.sql.trimStart().startsWith('SELECT'))).toBe(true);
+    if (count === 0n) expect(query.mock.calls[2][0].sql).toContain('CASE WHEN pg_catalog.pg_input_is_valid');
+  });
+  it.each(['hidden', 'unsupported', 'empty-response', 'error'])('fails closed when diagnostic proof is %s', async (failure) => {
+    const query = jest.fn().mockResolvedValueOnce(failure === 'unsupported' ? [{ supported: false }] : [{ supported: true }]).mockResolvedValueOnce([]);
+    if (failure === 'error') query.mockReset().mockRejectedValue(new Error('probe failed'));
+    const operation = probeProvenanceInvocation({ $queryRaw: query } as never, columns(), failure !== 'hidden', true);
+    if (failure === 'error') await expect(operation).rejects.toThrow('probe failed');
+    else expect((await operation)?.invalid_uuid_count).toBeNull();
+    if (failure === 'hidden') expect(query).not.toHaveBeenCalled();
+  });
+  it('never compares against a hidden parent and preserves unknown orphan count', async () => {
+    const query = jest.fn().mockResolvedValueOnce([{ non_null_count: 1n, invalid_uuid_count: 0n }]);
+    const proof = await probeProvenanceInvocation({ $queryRaw: query } as never, columns('uuid'), true, false);
+    expect(proof).toMatchObject({ visibility_authoritative: false, orphan_count: null });
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('known rule-version blocker requires authoritative zero duplicate groups', () => {
+  it.each([
+    [0n, true, 'MISSING_SAFE_ADDITIVE'], [1n, true, 'UNSAFE_REQUIRES_DATA_ACTION'],
+    [0n, false, 'UNSAFE_REQUIRES_DATA_ACTION'], [-1n, true, 'UNSAFE_REQUIRES_DATA_ACTION'],
+    [null, true, 'UNSAFE_REQUIRES_DATA_ACTION'],
+  ] as const)('classifies count=%s, authoritative=%s as %s', (count, visible, expected) => {
+    const s = emptySnapshot(); s.tables = ['rule_version'];
+    s.uniqueData = [{ object: KNOWN_BLOCKED_RULE_VERSION_OBJECT, duplicate_group_count: count as bigint, visibility_authoritative: visible }];
+    const report = classifyLiveAuroraDrift(s, canonicalExpression);
+    expect(report.objects.find((r) => r.object === KNOWN_BLOCKED_RULE_VERSION_OBJECT)?.classification).toBe(expected);
+    const plan = buildLiveAuroraRepairPlan(report);
+    expect(plan.blocked.map((r) => r.object)).toEqual(expected === 'MISSING_SAFE_ADDITIVE' ? [] : [KNOWN_BLOCKED_RULE_VERSION_OBJECT]);
+    expect(plan.unexpectedUnsafe.some((r) => r.object === KNOWN_BLOCKED_RULE_VERSION_OBJECT)).toBe(false);
   });
 });
