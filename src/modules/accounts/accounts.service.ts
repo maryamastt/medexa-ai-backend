@@ -198,6 +198,14 @@ export class AccountsService {
   private async ensureApprovedDemoUser(
     email: string,
   ): Promise<AuthenticatedAccount | null> {
+    /**
+     * Demo / default-login auto-provisioning is ONLY active when the production
+     * fallback tenant is explicitly configured via PRODUCTION_FALLBACK_TENANT_ID
+     * (or PROD_FALLBACK_TENANT_ID). When the variable is absent or empty, every
+     * login must resolve through a real database row — no auto-provisioning.
+     */
+    if (!getProductionFallbackTenantId()) return null;
+
     const lower = email.toLowerCase().trim();
     const approvedMap: Record<
       string,

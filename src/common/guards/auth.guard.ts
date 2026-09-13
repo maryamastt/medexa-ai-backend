@@ -111,6 +111,7 @@ export class AuthGuard implements CanActivate {
     const tenantId = candidateTenant.trim();
 
     if (!sub) {
+      // No identity provided: only allowed in dev when AUTH_REQUIRED is unset.
       if (authRequired()) {
         throw new UnauthorizedException('Missing user identity');
       }
@@ -123,12 +124,9 @@ export class AuthGuard implements CanActivate {
     }
 
     if (!user) {
-      const account = softAccount(sub, tenantId);
-      attachIdentity(request, account, {
-        subject: sub,
-        authMode: 'dev-local',
-      });
-      return true;
+      // x-user-sub was provided but does not match any row in the database.
+      // Do NOT fall back to a soft-auth mock — require real credentials.
+      throw new UnauthorizedException('User not found');
     }
 
     if (
