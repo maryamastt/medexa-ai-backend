@@ -256,17 +256,43 @@ describe('AccountsService.findByCognitoSub (canonical app_user)', () => {
       });
     });
 
-    it('auto-provisions demo@medexa.com when missing in database', async () => {
+    it('auto-provisions demo@medexa.com when PRODUCTION_FALLBACK_TENANT_ID is configured', async () => {
       const { service } = buildService({
         prismaEnabled: false,
         typeormUser: null,
       });
 
-      const account = await service.findByEmail('demo@medexa.com');
-      expect(account).not.toBeNull();
-      expect(account?.email).toBe('demo@medexa.com');
-      expect(account?.role.name).toBe('Reviewer');
-      expect(account?.tenant.id).toBeDefined();
+      // Demo / default-login provisioning only works when the production
+      // fallback tenant is explicitly configured.
+      const prevFallback = process.env.PRODUCTION_FALLBACK_TENANT_ID;
+      process.env.PRODUCTION_FALLBACK_TENANT_ID = '00000000-0000-4000-8000-000000000001';
+      try {
+        const account = await service.findByEmail('demo@medexa.com');
+        expect(account).not.toBeNull();
+        expect(account?.email).toBe('demo@medexa.com');
+        expect(account?.role.name).toBe('Reviewer');
+        expect(account?.tenant.id).toBeDefined();
+      } finally {
+        if (prevFallback === undefined) delete process.env.PRODUCTION_FALLBACK_TENANT_ID;
+        else process.env.PRODUCTION_FALLBACK_TENANT_ID = prevFallback;
+      }
+    });
+
+    it('returns null for demo@medexa.com when PRODUCTION_FALLBACK_TENANT_ID is not configured', async () => {
+      const { service } = buildService({
+        prismaEnabled: false,
+        typeormUser: null,
+      });
+
+      const prevFallback = process.env.PRODUCTION_FALLBACK_TENANT_ID;
+      delete process.env.PRODUCTION_FALLBACK_TENANT_ID;
+      try {
+        const account = await service.findByEmail('demo@medexa.com');
+        expect(account).toBeNull();
+      } finally {
+        if (prevFallback !== undefined)
+          process.env.PRODUCTION_FALLBACK_TENANT_ID = prevFallback;
+      }
     });
 
     it('returns null for unknown email', async () => {

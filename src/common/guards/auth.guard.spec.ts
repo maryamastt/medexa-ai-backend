@@ -197,7 +197,7 @@ describe('AuthGuard', () => {
     expect(accounts.findByCognitoSub).toHaveBeenCalledWith('array-user');
   });
 
-  it('authenticates unknown users cleanly across all environments', async () => {
+  it('rejects unknown users with 401 even when AUTH_REQUIRED is true', async () => {
     const prev = process.env.AUTH_REQUIRED;
     process.env.AUTH_REQUIRED = 'true';
     reflector.getAllAndOverride.mockReturnValue(false);
@@ -205,13 +205,14 @@ describe('AuthGuard', () => {
     request.headers = { 'x-user-sub': 'missing-user', 'x-tenant-id': tenantId };
     accounts.findByCognitoSub.mockResolvedValue(null);
 
-    await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect(request.user).toBeDefined();
-    expect((request.user as { cognitoSub: string }).cognitoSub).toBe('missing-user');
+    await expect(guard.canActivate(context)).rejects.toThrow('User not found');
+    expect(request.user).toBeUndefined();
     process.env.AUTH_REQUIRED = prev;
   });
 
-  it('soft-auths unknown users when AUTH_REQUIRED is unset', async () => {
+  it('rejects unknown users with 401 even when AUTH_REQUIRED is unset', async () => {
+    // x-user-sub was provided but not found in DB — always a hard 401,
+    // regardless of AUTH_REQUIRED. AUTH_REQUIRED only gates the no-sub path.
     const prev = process.env.AUTH_REQUIRED;
     delete process.env.AUTH_REQUIRED;
     reflector.getAllAndOverride.mockReturnValue(false);
@@ -219,8 +220,8 @@ describe('AuthGuard', () => {
     request.headers = { 'x-user-sub': 'missing-user', 'x-tenant-id': tenantId };
     accounts.findByCognitoSub.mockResolvedValue(null);
 
-    await expect(guard.canActivate(context)).resolves.toBe(true);
-    expect((request.user as { cognitoSub: string }).cognitoSub).toBe('missing-user');
+    await expect(guard.canActivate(context)).rejects.toThrow('User not found');
+    expect(request.user).toBeUndefined();
     process.env.AUTH_REQUIRED = prev;
   });
 });
