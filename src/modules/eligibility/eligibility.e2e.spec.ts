@@ -2,8 +2,14 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import { createCorsOptions } from '../../config/cors.config';
 import { AddressInfo } from 'net';
 import { AccountsService } from '../accounts/accounts.service';
+import { PatientsController } from '../patients/patients.controller';
+import { PatientsService } from '../patients/patients.service';
+import { CheckInReadController } from '../encounters/check-in-read.controller';
+import { CheckInReadService } from '../encounters/check-in-read.service';
+import { ContinuityOfCareService } from '../encounters/services/continuity-of-care.service';
 import { AuditService } from '../audit/audit.service';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { AuthGuard } from '../../common/guards/auth.guard';
@@ -24,6 +30,12 @@ describe('Eligibility HTTP contract (e2e)', () => {
   let app: INestApplication;
   const auditLog = jest.fn();
   const result = eligibilityResult();
+  const patients = {
+    lookupPatient: jest.fn(async () => ({ id: 'patient-a', fullName: 'Synthetic Patient', dateOfBirth: null })),
+  };
+  const checkInReads = {
+    listFacilities: jest.fn(async () => [{ id: 'FAC-A', name: 'Synthetic Facility' }]),
+  };
   const service = {
     status: jest.fn(() => ({ module: 'eligibility', status: 'active' })),
     run: jest.fn(async () => ({ ...result, idempotentReplay: false })),
@@ -62,8 +74,11 @@ describe('Eligibility HTTP contract (e2e)', () => {
     process.env.AUTH_REQUIRED = 'true';
     delete process.env.COGNITO_ISSUER;
     const module = await Test.createTestingModule({
-      controllers: [EligibilityController],
+      controllers: [EligibilityController, PatientsController, CheckInReadController],
       providers: [
+        { provide: PatientsService, useValue: patients },
+        { provide: CheckInReadService, useValue: checkInReads },
+        { provide: ContinuityOfCareService, useValue: {} },
         { provide: EligibilityService, useValue: service },
         { provide: AccountsService, useValue: accounts },
         { provide: AuditService, useValue: { log: auditLog } },
@@ -86,6 +101,7 @@ describe('Eligibility HTTP contract (e2e)', () => {
     }).compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
+    app.enableCors(createCorsOptions(new ConfigService({ CORS_ALLOWED_ORIGINS: 'https://medexa-fe-ast-team-ryvg.vercel.app' })));
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     app.useGlobalFilters(new HttpExceptionFilter());
     await app.listen(0, '127.0.0.1');
@@ -101,6 +117,8 @@ describe('Eligibility HTTP contract (e2e)', () => {
   });
 
   beforeEach(() => {
+    patients.lookupPatient.mockClear();
+    checkInReads.listFacilities.mockClear();
     auditLog.mockClear();
     service.run.mockClear();
   });
@@ -152,6 +170,73 @@ describe('Eligibility HTTP contract (e2e)', () => {
     const response = await request('/visits/visit-a/eligibility', 'GET', 'tenant-b-admin');
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: { code: 'VISIT_NOT_FOUND', message: 'The Visit was not found.', details: [] } });
+  });
+
+  it.each([['/facilities', 'GET'], ['/patients/lookup', 'POST']])(
+    'handles browser preflight before auth and keeps the actual %s read tenant-scoped', async (path, method) => {
+      const origin = 'https://medexa-fe-ast-team-ryvg.vercel.app';
+      const preflight = await fetch(`${httpBaseUrl}${path}`, {
+        method: 'OPTIONS', headers: { origin, 'access-control-request-method': method,
+          'access-control-request-headers': 'content-type,x-user-sub,x-tenant-id' },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe(origin);
+      expect(preflight.headers.get('access-control-allow-credentials')).toBe('true');
+      expect(preflight.headers.get('vary')).toContain('Origin');
+      expect(await preflight.text()).toBe('');
+      expect(patients.lookupPatient).not.toHaveBeenCalled();
+      expect(checkInReads.listFacilities).not.toHaveBeenCalled();
+      expect(service.run).not.toHaveBeenCalled();
+
+      const response = await request(path, method, 'reader', { mrn: 'SYNTHETIC-MRN' }, { origin });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+      if (method === 'GET') {
+        expect(await response.json()).toEqual([{ id: 'FAC-A', name: 'Synthetic Facility' }]);
+        expect(checkInReads.listFacilities).toHaveBeenCalledWith(TENANT_A_ID, undefined);
+      } else {
+        expect(await response.json()).toMatchObject({ id: 'patient-a', name: { text: 'Synthetic Patient' } });
+        expect(patients.lookupPatient).toHaveBeenCalledWith(expect.objectContaining({ mrn: 'SYNTHETIC-MRN' }), TENANT_A_ID);
+      }
+      expect(service.run).not.toHaveBeenCalled();
+    },
+  );
+
+  it('loads the selected visit as canonical JSON without starting another verification', async () => {
+    const origin = 'https://medexa-fe-ast-team-ryvg.vercel.app';
+    const response = await request('/visits/visit-a/eligibility', 'GET', 'reader', undefined, { origin });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+    expect(response.headers.get('etag')).toBe('"check-1"');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({
+      id: 'check-1', visitId: 'visit-a', department: 'Radiology',
+      outcome: 'ELIGIBLE', checks: [], checkedAt: '2026-08-24T00:00:01.000Z',
+    });
+    expect(service.current).toHaveBeenLastCalledWith(TENANT_A_ID, 'visit-a');
+    expect(service.run).not.toHaveBeenCalled();
+  });
+
+  it('does not substitute a patient ID for the selected visit or return empty success', async () => {
+    const response = await request('/visits/patient-a/eligibility', 'GET', 'reader');
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ error: { code: 'VISIT_NOT_FOUND' } });
+    expect(service.run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [new EligibilityError('NOT_FOUND', 'No Eligibility result exists for this Visit.', 404), 404, 'NOT_FOUND'],
+    [new EligibilityError('UPSTREAM_UNAVAILABLE', 'Service unavailable.', 503), 503, 'UPSTREAM_UNAVAILABLE'],
+  ])('preserves read failures instead of returning empty success (%s)', async (error, status, code) => {
+    service.current.mockRejectedValueOnce(error);
+    const response = await request('/visits/visit-a/eligibility', 'GET', 'reader', undefined, {
+      origin: 'https://medexa-fe-ast-team-ryvg.vercel.app',
+    });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('access-control-allow-origin')).toBe('https://medexa-fe-ast-team-ryvg.vercel.app');
+    expect(await response.json()).toMatchObject({ error: { code } });
+    expect(service.run).not.toHaveBeenCalled();
   });
 
   it('mounts every canonical and current reviewer compatibility endpoint', async () => {

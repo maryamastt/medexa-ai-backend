@@ -5,6 +5,7 @@ import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import { createCorsOptions } from './config/cors.config';
 import { assertSecurityConfiguration } from './common/auth/security.bootstrap';
 
 /** Dev-only: nest --watch on Windows orphans the previous listener on :PORT. */
@@ -54,49 +55,7 @@ async function bootstrap() {
     }),
   );
 
-  const configuredOrigins = config
-    .get<string>('CORS_ALLOWED_ORIGINS', 'http://localhost:3001')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-
-  // Local FE often uses 127.0.0.1 or Vite :5173; browsers treat those as
-  // different origins from localhost:3001 → "Failed to fetch" without CORS.
-  const localDevOrigins = [
-    'http://localhost:3001',
-    'http://127.0.0.1:3001',
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-  ];
-  const origins = Array.from(new Set([...configuredOrigins, ...localDevOrigins]));
-
-  app.enableCors({
-    origin: (
-      requestOrigin: string | undefined,
-      callback: (err: Error | null, allow?: boolean | string) => void,
-    ) => {
-      if (!requestOrigin) {
-        callback(null, true);
-        return;
-      }
-      if (origins.includes(requestOrigin)) {
-        callback(null, requestOrigin);
-        return;
-      }
-      // Dev convenience: any localhost / 127.0.0.1 port
-      if (
-        process.env.NODE_ENV !== 'production' &&
-        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(requestOrigin)
-      ) {
-        callback(null, requestOrigin);
-        return;
-      }
-      callback(null, false);
-    },
-    credentials: true,
-  });
+  app.enableCors(createCorsOptions(config));
 
   const swagger = new DocumentBuilder()
     .setTitle('Medexa API')
